@@ -1,0 +1,118 @@
+:root {
+  --ink: #131118;
+  --muted: #55515c;
+  --blue: #2c7cff;
+  --paper: #fff;
+  --radius: 8px;
+  --gutter: 32px;
+  --header: 37px;
+  --status: 88px;
+  /* The folded steps column floats here; the page stops before it. */
+  --rail: 41px;
+  /* White on the left, light blue on the right: the header and the status line. */
+  --wash: linear-gradient(90deg, #fff 48%, #eaf3ff 72%, #e6f0ff);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  min-height: 100vh;
+  font-size: 13px;
+  color: var(--ink);
+  /* White behind the tree on the left, so that the network lines do not cross its lines. */
+  background:
+    linear-gradient(90deg, var(--paper) 52%, transparent 72%),
+    var(--paper) url("/network.svg") repeat-y center top / max(1440px, 100%) auto;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+/* Stays at the top while the page scrolls; full width, so that nothing shows beside it. */
+.header {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  padding-inline: var(--gutter);
+  /* As tall as the status line's offset, or a slit opens between them. */
+  min-height: var(--header);
+  background: var(--wash) fixed;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding-block: 7px;
+}
+
+.brand {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.header nav {
+  display: flex;
+  gap: 24px;
+  font-weight: 500;
+}
+
+.header a:hover {
+  color: var(--blue);
+}
+
+.button {
+  display: inline-block;
+  padding: 1px 10px;
+  border: 1px solid var(--blue);
+  border-radius: 6px;
+  background: var(--blue);
+  color: var(--paper);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.button:hover {
+  filter: brightness(0.92);
+}
+
+.section {
+  /* A link from the header must not put the title under the header and the status line. */
+  scroll-margin-top: calc(48px + var(--status));
+  margin-inline: var(--gutter) calc(var(--rail) + var(--gutter));
+  padding-block: 20px 40px;
+}
+
+.section h2 {
+  font-size: 19px;
+}
+
+.section > p,
+.treeMain > p {
+  max-width: 620px;
+  color: var(--muted);
+}
+
+button.button {
+  font-family: inherit;
+  line-height: inherit;
+  cursor: pointer;
+}
+
+.button.outline {
+  background: var(--paper);
+  color: var(--blue);
+}
+
+a.button.outline:hover {
+  color: var(--blue);
+}

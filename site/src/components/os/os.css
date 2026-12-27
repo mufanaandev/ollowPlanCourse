@@ -1,0 +1,23 @@
+.osSwitch {
+  display: inline-flex;
+  overflow: hidden;
+  border: 1px solid var(--blue);
+  border-radius: 8px;
+  margin-right: 8px;
+}
+
+.osSwitch button {
+  padding: 1px 16px;
+  border: 0;
+  background: var(--paper);
+  color: var(--blue);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.osSwitch button[aria-pressed="true"] {
+  background: var(--blue);
+  color: var(--paper);
+  font-weight: 600;
+}

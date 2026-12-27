@@ -1,0 +1,2 @@
+# The copied app files stay byte for byte, with their own line endings.
+site/public/code/** -text
