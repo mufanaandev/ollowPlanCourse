@@ -1,0 +1,13 @@
+import { internalPath } from "@/core/internalPath";
+import { LandingScreen } from "@/web/screens/landing/LandingScreen";
+
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ next?: string | string[] }>;
+}) {
+  const { next } = await searchParams;
+  const path = internalPath(next);
+  // somebody sent here from a page they asked for gets the sign in card at once
+  return <LandingScreen next={path} askNow={path !== "/"} />;
+}

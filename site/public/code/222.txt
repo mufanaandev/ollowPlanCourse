@@ -1,0 +1,155 @@
+"use client";
+
+import { useState } from "react";
+import { addCalendarDays, parseIsoDate } from "@/core/engine/calendar";
+import { MAX_HOLIDAYS, type Holiday } from "@/core/project";
+import { Button } from "@/web/ui/Button";
+import { DateField, TextField } from "@/web/ui/fields";
+import { formatDate } from "@/core/format";
+import styles from "./schedule.module.css";
+
+/** The week as it runs here, Saturday first; the numbers are weekdays with 0 = Sunday. */
+const WEEK = [
+  { day: 6, label: "Saturday" },
+  { day: 0, label: "Sunday" },
+  { day: 1, label: "Monday" },
+  { day: 2, label: "Tuesday" },
+  { day: 3, label: "Wednesday" },
+  { day: 4, label: "Thursday" },
+  { day: 5, label: "Friday" },
+] as const;
+
+const WEEKDAY_NAMES = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+];
+
+/** The longest run of days added in one go. */
+const MAX_RANGE = 31;
+const DAY_MS = 86_400_000;
+
+interface Props {
+  weekdays: readonly number[];
+  onWeekdays: (days: number[]) => void;
+  holidays: readonly Holiday[];
+  onHolidays: (holidays: Holiday[]) => void;
+}
+
+/** The working week and the days off of the whole project. */
+export function CalendarTab({ weekdays, onWeekdays, holidays, onHolidays }: Props) {
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [name, setName] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
+
+  const toggleDay = (day: number) => {
+    if (weekdays.includes(day)) {
+      if (weekdays.length === 1)
+        return setProblem("A project needs at least one working day a week");
+      onWeekdays(weekdays.filter((d) => d !== day));
+    } else onWeekdays([...weekdays, day]);
+    setProblem(null);
+  };
+
+  const add = () => {
+    if (from === "") return setProblem("Choose the first day");
+    const last = to === "" ? from : to;
+    const days = datesBetween(from, last);
+    if (days === null) return setProblem("The last day cannot be before the first day");
+    if (days.length > MAX_RANGE)
+      return setProblem(`A run of days off is at most ${MAX_RANGE} days`);
+    const kept = holidays.filter((h) => !days.includes(h.date));
+    if (kept.length + days.length > MAX_HOLIDAYS)
+      return setProblem(`A project lists at most ${MAX_HOLIDAYS} days off`);
+    onHolidays(
+      [...kept, ...days.map((date) => ({ date, name: name.trim() }))].sort((a, b) =>
+        a.date.localeCompare(b.date),
+      ),
+    );
+    setFrom("");
+    setTo("");
+    setName("");
+    setProblem(null);
+  };
+
+  return (
+    <div className={styles.calendarPane}>
+      <div className={styles.calendarSide}>
+        <div className={styles.weekdays} role="group" aria-labelledby="working-days">
+          <div className={styles.weekdaysHead} id="working-days">
+            Working days
+          </div>
+          <div className={styles.weekdaysBody}>
+            {WEEK.map(({ day, label }) => (
+              <label key={day}>
+                <input
+                  type="checkbox"
+                  checked={weekdays.includes(day)}
+                  onChange={() => toggleDay(day)}
+                />
+                {label}
+              </label>
+            ))}
+          </div>
+        </div>
+        <div className={styles.holidayForm}>
+          <DateField label="From" value={from} onChange={setFrom} />
+          <DateField label="To (Optional)" value={to} onChange={setTo} />
+          <TextField label="Name" value={name} onChange={setName} maxLength={60} optional />
+          <Button type="button" onClick={add}>
+            Add
+          </Button>
+        </div>
+        {problem ? (
+          <p className={styles.calendarProblem} role="alert">
+            {problem}
+          </p>
+        ) : null}
+      </div>
+      <table className={styles.paneTable}>
+        <thead>
+          <tr>
+            <th>Day off</th>
+            <th>Weekday</th>
+            <th>Name</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {holidays.map((h) => (
+            <tr
+              key={h.date}
+              className={h.date === picked ? styles.selected : undefined}
+              onClick={() => setPicked(h.date)}
+            >
+              <td>{formatDate(h.date)}</td>
+              <td>{WEEKDAY_NAMES[parseIsoDate(h.date).getUTCDay()]}</td>
+              <td>{h.name}</td>
+              <td className={styles.num}>
+                <Button
+                  type="button"
+                  onClick={() => onHolidays(holidays.filter((x) => x.date !== h.date))}
+                >
+                  Remove
+                </Button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Every date from `first` to `last`, or null when `last` is before `first`. */
+function datesBetween(first: string, last: string): string[] | null {
+  const span = Math.round((parseIsoDate(last).getTime() - parseIsoDate(first).getTime()) / DAY_MS);
+  if (span < 0) return null;
+  return Array.from({ length: Math.min(span, MAX_RANGE) + 1 }, (_, i) => addCalendarDays(first, i));
+}

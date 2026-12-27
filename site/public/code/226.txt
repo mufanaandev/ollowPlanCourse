@@ -1,0 +1,47 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect, useRef } from "react";
+import { askLeave } from "@/web/ui/Ask";
+import { Button } from "@/web/ui/Button";
+import { hasUnsaved } from "@/web/ui/useUnsavedGuard";
+import styles from "./noQuantities.module.css";
+
+/** Says why Recommend had nothing to work from, and takes the user to where quantities are typed. */
+export function NoQuantities(props: { projectId: string; onClose: () => void }) {
+  const router = useRouter();
+  const box = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    if (!box.current?.open) box.current?.showModal();
+  }, []);
+
+  async function openBoq() {
+    props.onClose();
+    if (hasUnsaved() && !(await askLeave())) return;
+    router.push(`/projects/${props.projectId}`);
+  }
+
+  return (
+    <dialog
+      ref={box}
+      className={styles.box}
+      aria-labelledby="no-quantities"
+      onClose={props.onClose}
+    >
+      <span className={styles.icon} aria-hidden="true">
+        i
+      </span>
+      <h2 id="no-quantities">Nothing to recommend yet</h2>
+      <p>Enter the quantities in the BOQ first.</p>
+      <div className={styles.actions}>
+        <Button type="button" autoFocus onClick={props.onClose}>
+          Close
+        </Button>
+        <Button type="button" primary onClick={() => void openBoq()}>
+          Open BOQ
+        </Button>
+      </div>
+    </dialog>
+  );
+}

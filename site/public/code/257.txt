@@ -1,0 +1,21 @@
+import type { ReactNode } from "react";
+import { BrandMark } from "./BrandMark";
+import styles from "./ComputerOnly.module.css";
+
+/**
+ * The screens are drawn for a computer. A phone or a tablet gets "Made for computers" in their place; the
+ * style sheet decides which of the two shows, so the server sends the same page to every device.
+ */
+export function ComputerOnly({ children }: { children: ReactNode }) {
+  return (
+    <>
+      <div className={styles.app}>{children}</div>
+      <main className={styles.soon}>
+        <BrandMark className={styles.mark} />
+        <p className={styles.name}>Ollow Plan</p>
+        <h1 className={styles.title}>Made for computers</h1>
+        <p className={styles.note}>Its tables need a wide screen</p>
+      </main>
+    </>
+  );
+}

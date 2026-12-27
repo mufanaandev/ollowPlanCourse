@@ -1,0 +1,69 @@
+// The right panel: planned, earned and actual cost as they move to the status date.
+import { actual, BAC, date, earned, planned } from "./sample";
+import { COLOR, type Pen } from "./pen";
+
+const X0 = 937;
+const X1 = 1434;
+const Y0 = 798;
+const Y1 = 632;
+const px = (t: number) => X0 + t * (X1 - X0);
+const py = (v: number) => Y0 - (v / (BAC * 1.08)) * (Y0 - Y1);
+
+function path(g: CanvasRenderingContext2D, of: (t: number) => number, to: number) {
+  g.beginPath();
+  g.moveTo(px(0), py(of(0)));
+  for (let t = 0.005; t < to; t += 0.005) g.lineTo(px(t), py(of(t)));
+  g.lineTo(px(to), py(of(to)));
+}
+
+function axes({ line, text }: Pen) {
+  const tick = { color: COLOR.muted, size: 10, mono: true } as const;
+  for (let k = 0; k <= 5; k++) {
+    const v = (BAC / 5) * k;
+    line(X0, py(v), X1, py(v), COLOR.line);
+    text(`$${v / 1000}k`, X0 - 7, py(v) + 4, { ...tick, align: "right" });
+  }
+  for (let m = 0; m < 12; m += 2)
+    text(date(m / 12, false), px(m / 12), 815, { ...tick, align: m ? "center" : "left" });
+}
+
+export function drawCurves(pen: Pen, p: number) {
+  const { g, box, line, dot, text, panel } = pen;
+  panel(886, 564, "EVM");
+  const keys: [string, string][] = [
+    ["Planned", COLOR.plan],
+    ["Earned", COLOR.accent],
+    ["Actual", COLOR.actual],
+  ];
+  keys.forEach(([name, color], i) => {
+    const x = 1200 + i * 78;
+    box(x, 602, 10, 10, color);
+    text(name, x + 15, 611, { color: COLOR.ink, size: 12 });
+  });
+  axes(pen);
+
+  path(g, earned, p);
+  g.lineTo(px(p), Y0);
+  g.lineTo(X0, Y0);
+  g.fillStyle = `${COLOR.accentFill}b3`;
+  g.fill();
+  g.setLineDash([4, 4]);
+  line(X0, py(BAC), X1, py(BAC), COLOR.muted);
+  g.setLineDash([]);
+  text("Budget $250k", X0 + 6, py(BAC) - 5, { color: COLOR.muted, size: 11, mono: true });
+
+  // the whole plan stands from the start, as in the app
+  const curves: [(t: number) => number, string, number, number][] = [
+    [planned, COLOR.plan, 1, 2],
+    [actual, COLOR.actual, p, 2.5],
+    [earned, COLOR.accent, p, 2.5],
+  ];
+  for (const [of, color, to, width] of curves) {
+    path(g, of, to);
+    g.strokeStyle = color;
+    g.lineWidth = width;
+    g.stroke();
+  }
+  line(px(p), Y1 - 8, px(p), Y0, COLOR.gold, 2);
+  for (const [of, color] of curves) dot(px(p), py(of(p)), 3.5, color);
+}

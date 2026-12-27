@@ -1,0 +1,32 @@
+.switch {
+  display: flex;
+}
+
+.choice {
+  min-height: var(--control-min);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: var(--type-s);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.choice[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-fill);
+}
+
+.choice:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (min-width: 900px) {
+  .choice {
+    min-height: 28px;
+  }
+}

@@ -1,0 +1,42 @@
+import { startOfWeek, type Calendar, type IsoDate } from "@/core/engine/calendar";
+import { periodsAfter, type Period } from "@/core/manpower";
+import { chartDays, MONTH_NAMES } from "../schedule/model";
+
+/**
+ * The columns of a chart and its table, as Cash flow draws them: the project's own days, weeks or
+ * months, then empty ones up to the edge of the window, every other column tinted: by day, week or
+ * month, whichever is chosen.
+ */
+export function periodColumns(
+  periods: ReadonlyArray<{ from: IsoDate; to: IsoDate }>,
+  period: Period,
+  calendar: Calendar,
+  /** The narrowest a column may be, and the width there is for all of them. */
+  narrowest: number,
+  room: number,
+) {
+  const own = periods.length;
+  const fits = own > 0 && own * narrowest < room;
+  const count = fits ? Math.floor(room / narrowest) : own;
+  const all = fits
+    ? [...periods, ...periodsAfter(calendar, periods[own - 1]!.to, period, count - own)]
+    : [...periods];
+  const width = fits ? Math.floor((room / all.length) * 1000) / 1000 : narrowest;
+
+  // the head: the day, week or month on the top line, and under it the month or year it belongs to
+  const tops: string[] = [];
+  const bands: { label: string; span: number }[] = [];
+  for (const p of all) {
+    const cell = chartDays(period === "week" ? startOfWeek(p.from) : p.from, 1)[0]!;
+    tops.push(period === "month" ? MONTH_NAMES[cell.month]!.slice(0, 3) : String(cell.day));
+    const label =
+      period === "month"
+        ? String(cell.year)
+        : `${MONTH_NAMES[cell.month]!.slice(0, 3)} ${cell.year}`;
+    const last = bands[bands.length - 1];
+    if (last && last.label === label) last.span += 1;
+    else bands.push({ label, span: 1 });
+  }
+  const tinted = all.map((_, i) => i % 2 === 1);
+  return { all, width, tops, bands, tinted, empty: all.slice(own) };
+}

@@ -1,0 +1,6 @@
+import { MAX_SHEET_BYTES, protectedRoute, readJson } from "@/server/http";
+import { saveLibrary } from "@/server/library";
+
+export const PATCH = protectedRoute("library:write", async ({ request, user }) =>
+  saveLibrary(user.id, await readJson(request, MAX_SHEET_BYTES)),
+);

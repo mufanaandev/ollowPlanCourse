@@ -1,0 +1,132 @@
+import "server-only";
+import { z } from "zod";
+import type { IsoDate } from "@/core/engine/calendar";
+import { formatDate } from "@/core/format";
+import { allWorkers } from "@/core/library/workers";
+import {
+  buildReport,
+  REPORT_INFO,
+  REPORT_KINDS,
+  type ReportCard,
+  type ReportInput,
+  type ReportRow,
+} from "@/core/reports";
+import { Download } from "./http";
+import { getProject, type ProjectView } from "./projects";
+import { reportXlsx } from "./report-excel";
+import { reportPdf } from "./report-pdf";
+import { parseInput } from "./schemas";
+import { getSettings } from "./workers";
+
+/** The day on the clock of this computer (not the UTC day): the status date of a project that has none chosen. */
+export const todayIso = (): IsoDate => {
+  const d = new Date();
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+};
+
+/** A project, read by id AND user, and what a report is worked out from; a bad id is "not found". */
+export async function reportSource(
+  userId: string,
+  id: string,
+): Promise<{ project: ProjectView; input: ReportInput }> {
+  const project = await getProject(userId, id);
+  const { workers } = await getSettings(userId);
+  return {
+    project,
+    input: {
+      name: project.name,
+      sheet: project.sheet,
+      productivity: project.productivity,
+      schedule: project.schedule,
+      settings: project.settings,
+      payment: project.payment,
+      progress: project.progress,
+      workers: allWorkers(workers),
+    },
+  };
+}
+
+const MOST_BARS = 10;
+
+/** Up to ten activity bars, evenly from the first to the last. */
+function sampleBars(rows: readonly ReportRow[]): ReportCard["bars"] {
+  const bars = rows.flatMap((r) => (r.style === "activity" && r.bar ? [r.bar] : []));
+  const step = Math.max(1, bars.length / MOST_BARS);
+  const picked: ReportCard["bars"] = [];
+  for (let i = 0; i < bars.length && picked.length < MOST_BARS; i += step) {
+    const bar = bars[Math.floor(i)]!;
+    picked.push({ start: bar.start, finish: bar.finish, critical: bar.tone === "critical" });
+  }
+  return picked;
+}
+
+export async function reportCards(
+  userId: string,
+  id: string,
+): Promise<{
+  project: ProjectView;
+  cards: ReportCard[];
+  statusDate: IsoDate | null;
+}> {
+  const { project, input } = await reportSource(userId, id);
+  const today = todayIso();
+  const built = REPORT_KINDS.map((kind) => buildReport(kind, input, today));
+  return {
+    project,
+    statusDate: built.find((r) => r.kind === "earned")?.statusDate ?? null,
+    cards: built.map((r) => ({
+      kind: r.kind,
+      title: r.title.replace(/ \(.*\)$/, ""),
+      figures: r.figures.slice(0, 3),
+      chart: r.chart,
+      bars: r.kind === "schedule" ? sampleBars(r.table.rows) : [],
+    })),
+  };
+}
+
+const exportQuery = z.strictObject({
+  report: z.enum(REPORT_KINDS),
+  format: z.enum(["xlsx", "pdf"]),
+});
+
+const MIME = {
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  pdf: "application/pdf",
+} as const;
+
+/**
+ * The part of a project's name that is safe in a file name: words of letters and digits with one
+ * space between, each word starting with a capital. No dashes or underscores.
+ */
+const fileWords = (name: string): string =>
+  (name.normalize("NFKD").match(/[A-Za-z0-9]+/g) ?? [])
+    .map((word) => word[0]!.toUpperCase() + word.slice(1))
+    .join(" ")
+    .slice(0, 40)
+    .trim() || "Project";
+
+/** One report of a project as an Excel or PDF file; the project is read by id AND user. */
+export async function exportReport(
+  userId: string,
+  id: string,
+  report: unknown,
+  format: unknown,
+): Promise<Download> {
+  const query = parseInput(exportQuery, { report, format });
+  const { project, input } = await reportSource(userId, id);
+  const today = todayIso();
+  const data = buildReport(query.report, input, today);
+  const block = {
+    company: project.companyName,
+    project: project.name,
+    client: project.client,
+    location: project.location,
+    preparedBy: project.preparedBy,
+    date: formatDate(today),
+  };
+  const file = `${fileWords(project.name)} ${REPORT_INFO[query.report].file}.${query.format}`;
+  const body =
+    query.format === "xlsx" ? await reportXlsx(data, block) : await reportPdf(data, block);
+  return new Download(body, MIME[query.format], file);
+}

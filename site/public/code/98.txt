@@ -1,0 +1,83 @@
+import { createCalendar, workingDaysBetween, type IsoDate } from "@/core/engine/calendar";
+import type { Cents } from "@/core/engine";
+import { periodKey, type Period } from "@/core/manpower";
+import { calculate } from "@/core/schedule";
+import { activitiesOf, activityAmount, type Sheet } from "@/core/sheet";
+import type { Plan, ReportInput } from "./types";
+
+export function planOf(input: ReportInput): Plan {
+  const { settings, schedule } = input;
+  const calendar = createCalendar({
+    workingWeekdays: settings.workingWeekdays,
+    holidays: (settings.holidays ?? []).map((h) => h.date),
+  });
+  const calculated = calculate(calendar, settings.startDate, schedule.durations, schedule.links);
+  const axis =
+    calculated.start && calculated.finish
+      ? workingDaysBetween(calendar, calculated.start, calculated.finish)
+      : [];
+  return { calendar, calculated, axis };
+}
+
+/** A priced activity that has a place in the Schedule. */
+export interface ScheduledCost {
+  id: string;
+  code: number;
+  name: string;
+  cents: Cents;
+  group: string;
+  dates: IsoDate[];
+}
+
+/** The priced activities that are scheduled, in the order of the sheet; the others are counted, as the pages do. */
+export function scheduledCosts(
+  sheet: Sheet,
+  plan: Plan,
+): { items: ScheduledCost[]; skipped: number; leftOut: Cents } {
+  const items: ScheduledCost[] = [];
+  let skipped = 0;
+  let leftOut = 0;
+  const uses = new Map<string, number>();
+  for (const activity of activitiesOf(sheet))
+    uses.set(activity.name, (uses.get(activity.name) ?? 0) + 1);
+  for (const group of sheet.groups)
+    for (const part of group.parts)
+      for (const activity of part.activities) {
+        const cents = activityAmount(activity);
+        if (cents <= 0) continue;
+        const placed = plan.calculated.placed.get(activity.id);
+        if (!placed) {
+          skipped += 1;
+          leftOut += cents;
+          continue;
+        }
+        items.push({
+          id: activity.id,
+          code: activity.code,
+          // the same name on several floors: the part says which one
+          name:
+            uses.get(activity.name)! > 1
+              ? `${activity.name}, ${part.name ?? group.name}`
+              : activity.name,
+          cents,
+          group: group.id,
+          dates: workingDaysBetween(plan.calendar, placed.start, placed.finish),
+        });
+      }
+  return { items, skipped, leftOut };
+}
+
+/** What a report says about work it could not place, in the words of the pages. */
+export const leftOutNotes = (skipped: number): string[] =>
+  skipped === 0
+    ? []
+    : [
+        `${skipped} ${skipped === 1 ? "activity has" : "activities have"} no Duration and ${skipped === 1 ? "is" : "are"} not counted.`,
+      ];
+
+/** Weeks while they are few enough to be columns of a page, months after that. */
+export const MOST_WEEK_COLUMNS = 16;
+export function periodOf(axis: readonly IsoDate[]): Period {
+  const weeks = new Set(axis.map((date) => periodKey(date, "week"))).size;
+  return weeks <= MOST_WEEK_COLUMNS ? "week" : "month";
+}

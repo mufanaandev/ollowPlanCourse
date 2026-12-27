@@ -1,0 +1,417 @@
+import type { Unit } from "@/core/library";
+import type { Sheet, SheetActivity, SheetGroup, SheetLine, SheetPart } from "./types";
+
+export const CODE_STEP = 100;
+
+/** The most of each level, so a sheet stays something a screen can show. */
+export const LIMITS = {
+  groups: 50,
+  parts: 200,
+  activities: 1000,
+  lines: 100,
+  linesInSheet: 20_000,
+};
+
+export const lineAmount = (line: SheetLine): number =>
+  line.unit === null ? 0 : Math.round(line.qty * line.rateCents);
+const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
+export const activityAmount = (a: SheetActivity): number => sum(a.lines.map(lineAmount));
+export const partAmount = (p: SheetPart): number => sum(p.activities.map(activityAmount));
+export const groupAmount = (g: SheetGroup): number => sum(g.parts.map(partAmount));
+export const sheetAmount = (s: Sheet): number => sum(s.groups.map(groupAmount));
+
+export const activitiesOf = (sheet: Sheet): SheetActivity[] =>
+  sheet.groups.flatMap((g) => g.parts.flatMap((p) => p.activities));
+export const linesInSheet = (sheet: Sheet): number =>
+  sum(activitiesOf(sheet).map((a) => a.lines.length));
+/** How the table names its rows, so one of them can be found again. */
+export const rowKey = {
+  group: (id: string) => `g:${id}`,
+  part: (id: string) => `p:${id}`,
+  activity: (id: string) => `a:${id}`,
+  line: (activityId: string, lineId: string) => `l:${activityId}:${lineId}`,
+};
+
+const rowKeys = (sheet: Sheet): string[] => [
+  ...sheet.groups.map((g) => rowKey.group(g.id)),
+  ...sheet.groups.flatMap((g) => g.parts.map((p) => rowKey.part(p.id))),
+  ...activitiesOf(sheet).map((a) => rowKey.activity(a.id)),
+  ...activitiesOf(sheet).flatMap((a) => a.lines.map((l) => rowKey.line(a.id, l.id))),
+];
+
+/** The highest level or line that `after` has and `before` did not, or null when nothing was added. */
+export function addedRow(before: Sheet, after: Sheet): string | null {
+  const had = new Set(rowKeys(before));
+  return rowKeys(after).find((key) => !had.has(key)) ?? null;
+}
+
+/** A heading (no unit) or a line still at zero. */
+export const lacksRate = (line: SheetLine): boolean => line.unit === null || line.rateCents === 0;
+
+/** The lines that carry a unit and a rate. */
+export const pricedLines = (sheet: Sheet): number =>
+  sum(activitiesOf(sheet).map((a) => a.lines.filter((l) => !lacksRate(l)).length));
+
+/** An id made of a name: lower case letters and digits joined by hyphens, never empty. */
+export function idFromName(name: string): string {
+  const id = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40)
+    .replace(/-+$/, "");
+  return id === "" ? "item" : id;
+}
+
+function freshId(taken: readonly string[], wanted: string): string {
+  if (!taken.includes(wanted)) return wanted;
+  for (let n = 2; ; n++) if (!taken.includes(`${wanted}-${n}`)) return `${wanted}-${n}`;
+}
+
+const cleanName = (name: string, what: string): string => {
+  const clean = name.trim();
+  if (!clean) throw new RangeError(`${what} needs a name`);
+  return clean;
+};
+
+const allParts = (s: Sheet) => s.groups.flatMap((g) => g.parts);
+
+/** Two names are the same when only capitals or outer spaces differ. */
+const nameKey = (name: string) => name.trim().toLowerCase();
+
+/** A name is used once among its neighbours: groups of a sheet, parts of a group, activities of a part. */
+const refuseTaken = (names: readonly (string | null)[], name: string, message: string) => {
+  if (names.some((n) => n !== null && nameKey(n) === nameKey(name))) throw new RangeError(message);
+};
+
+/** Every name written twice (once each). */
+const repeated = (names: readonly (string | null)[]): { name: string; count: number }[] => {
+  const seen = new Map<string, { name: string; count: number }>();
+  for (const name of names) {
+    if (name === null) continue;
+    const found = seen.get(nameKey(name));
+    if (found) found.count += 1;
+    else seen.set(nameKey(name), { name: name.trim(), count: 1 });
+  }
+  return [...seen.values()].filter((n) => n.count > 1);
+};
+
+/**
+ * The names used twice in a sheet, each with a key that says where. A rename is typed letter by
+ * letter, so it is not refused there: it is named here and blocks Save.
+ */
+function nameClashes(sheet: Sheet): { key: string; count: number; message: string }[] {
+  const found: { key: string; count: number; message: string }[] = [];
+  for (const { name, count } of repeated(sheet.groups.map((g) => g.name)))
+    found.push({ key: `g:${nameKey(name)}`, count, message: `Two groups are named ${name}` });
+  for (const g of sheet.groups)
+    for (const { name, count } of repeated(g.parts.map((p) => p.name)))
+      found.push({
+        key: `p:${g.id}:${nameKey(name)}`,
+        count,
+        message: `${g.name} has two parts named ${name}`,
+      });
+  for (const p of allParts(sheet))
+    for (const { name, count } of repeated(p.activities.map((a) => a.name)))
+      found.push({
+        key: `a:${p.id}:${nameKey(name)}`,
+        count,
+        message: `Two activities are named ${name}`,
+      });
+  return found;
+}
+
+/**
+ * The activity codes again, in the order of the table: 100, 200, 300. For a new sheet only; a code
+ * that was given to a saved activity never changes.
+ */
+export function numberActivities(sheet: Sheet): Sheet {
+  let last = 0;
+  const groups = sheet.groups.map((g) => ({
+    ...g,
+    parts: g.parts.map((p) => ({
+      ...p,
+      activities: p.activities.map((a) => ({ ...a, code: (last += CODE_STEP) })),
+    })),
+  }));
+  return { ...sheet, groups, nextCode: last + CODE_STEP };
+}
+
+const mapGroup = (s: Sheet, id: string, change: (g: SheetGroup) => SheetGroup): Sheet => {
+  if (!s.groups.some((g) => g.id === id)) throw new RangeError("Unknown group");
+  return { ...s, groups: s.groups.map((g) => (g.id === id ? change(g) : g)) };
+};
+const mapPart = (s: Sheet, id: string, change: (p: SheetPart) => SheetPart): Sheet => {
+  if (!allParts(s).some((p) => p.id === id)) throw new RangeError("Unknown part");
+  return {
+    ...s,
+    groups: s.groups.map((g) => ({
+      ...g,
+      parts: g.parts.map((p) => (p.id === id ? change(p) : p)),
+    })),
+  };
+};
+const mapActivity = (s: Sheet, id: string, change: (a: SheetActivity) => SheetActivity): Sheet => {
+  if (!activitiesOf(s).some((a) => a.id === id)) throw new RangeError("Unknown activity");
+  return {
+    ...s,
+    groups: s.groups.map((g) => ({
+      ...g,
+      parts: g.parts.map((p) => ({
+        ...p,
+        activities: p.activities.map((a) => (a.id === id ? change(a) : a)),
+      })),
+    })),
+  };
+};
+
+export function addGroup(sheet: Sheet, name: string): { sheet: Sheet; id: string } {
+  if (sheet.groups.length >= LIMITS.groups) throw new RangeError("No room for another group");
+  const clean = cleanName(name, "A group");
+  refuseTaken(
+    sheet.groups.map((g) => g.name),
+    clean,
+    "A group with this name already exists",
+  );
+  const id = freshId(
+    sheet.groups.map((g) => g.id),
+    idFromName(clean),
+  );
+  return { sheet: { ...sheet, groups: [...sheet.groups, { id, name: clean, parts: [] }] }, id };
+}
+
+export function addPart(sheet: Sheet, groupId: string, name: string): { sheet: Sheet; id: string } {
+  const clean = cleanName(name, "A part");
+  if (allParts(sheet).length >= LIMITS.parts) throw new RangeError("No room for another part");
+  refuseTaken(
+    sheet.groups.find((g) => g.id === groupId)?.parts.map((p) => p.name) ?? [],
+    clean,
+    "This group already has a part with this name",
+  );
+  const id = freshId(
+    allParts(sheet).map((p) => p.id),
+    `${groupId}-${idFromName(clean)}`,
+  );
+  return {
+    sheet: mapGroup(sheet, groupId, (g) => ({
+      ...g,
+      parts: [...g.parts, { id, name: clean, activities: [] }],
+    })),
+    id,
+  };
+}
+
+/** A new activity at the end of a part; it gets the next code. */
+export function addActivity(
+  sheet: Sheet,
+  partId: string,
+  name: string,
+): { sheet: Sheet; id: string } {
+  const clean = cleanName(name, "An activity");
+  if (activitiesOf(sheet).length >= LIMITS.activities)
+    throw new RangeError("No room for another activity");
+  refuseTaken(
+    allParts(sheet)
+      .find((p) => p.id === partId)
+      ?.activities.map((a) => a.name) ?? [],
+    clean,
+    "An activity with this name is already there",
+  );
+  const id = freshId(
+    activitiesOf(sheet).map((a) => a.id),
+    idFromName(clean),
+  );
+  const activity: SheetActivity = { id, code: sheet.nextCode, name: clean, lines: [] };
+  const next = mapPart(sheet, partId, (p) => ({ ...p, activities: [...p.activities, activity] }));
+  return { sheet: { ...next, nextCode: sheet.nextCode + CODE_STEP }, id };
+}
+
+const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+/** The label of a position: A to Z, then AA, AB, and so on (a spreadsheet's column names). */
+function refAt(position: number): string {
+  let label = "";
+  for (let n = position + 1; n > 0; n = Math.floor((n - 1) / 26))
+    label = LETTERS[(n - 1) % 26]! + label;
+  return label;
+}
+
+/** The first label no line of the activity uses yet. */
+/**
+ * The letters again, A, B, C in the order shown, after a line came or went. A line without a letter
+ * (a heading) stays without one; the ready sheet's few lettered headings keep theirs.
+ */
+function reletter(lines: readonly SheetLine[]): SheetLine[] {
+  let position = 0;
+  return lines.map((line) => (line.ref === "" ? line : { ...line, ref: refAt(position++) }));
+}
+
+/** Waiting for its letter: `reletter` gives the real one. */
+const UNLETTERED = "?";
+
+export interface NewLine {
+  text: string;
+  /** Left out: the unit and trade of the priced line above; null: a heading. */
+  unit?: Unit | null;
+  trade?: string;
+  rateCents?: number;
+}
+
+export function addLine(
+  sheet: Sheet,
+  activityId: string,
+  input: NewLine,
+): { sheet: Sheet; id: string } {
+  const text = cleanName(input.text, "A line");
+  if (linesInSheet(sheet) >= LIMITS.linesInSheet) throw new RangeError("No room for another line");
+  let id = "";
+  const next = mapActivity(sheet, activityId, (a) => {
+    if (a.lines.length >= LIMITS.lines) throw new RangeError("No room for another line");
+    // "n", not the ready sheet's "l": a new line never takes the id of a removed ready line
+    let n = a.lines.length + 1;
+    while (a.lines.some((l) => l.id === `n${n}`)) n++;
+    id = `n${n}`;
+    const above =
+      input.unit === undefined ? [...a.lines].reverse().find((l) => l.unit !== null) : undefined;
+    const unit = input.unit === undefined ? (above?.unit ?? null) : input.unit;
+    const line: SheetLine = {
+      id,
+      ref: unit === null ? "" : UNLETTERED,
+      trade: input.trade ?? above?.trade ?? "",
+      text,
+      qty: 0,
+      unit,
+      rateCents: input.rateCents ?? 0,
+    };
+    return { ...a, lines: reletter([...a.lines, line]) };
+  });
+  return { sheet: next, id };
+}
+
+// The names are kept as typed, because the screen calls these on every key (a trim would eat the space
+// between two words); the server trims them when the sheet is saved.
+export function renameGroup(sheet: Sheet, id: string, name: string): Sheet {
+  return mapGroup(sheet, id, (g) => ({ ...g, name }));
+}
+export function renamePart(sheet: Sheet, id: string, name: string): Sheet {
+  return mapPart(sheet, id, (p) => ({ ...p, name }));
+}
+export function renameActivity(sheet: Sheet, id: string, name: string): Sheet {
+  return mapActivity(sheet, id, (a) => ({ ...a, name }));
+}
+
+export type LineChange = Partial<Pick<SheetLine, "trade" | "text" | "qty" | "unit" | "rateCents">>;
+
+export function changeLine(
+  sheet: Sheet,
+  activityId: string,
+  lineId: string,
+  change: LineChange,
+): Sheet {
+  const changed = (l: SheetLine): SheetLine => {
+    const next = { ...l, ...change };
+    // a line that turns into a heading loses its letter, one that gets a unit gets a letter
+    if (change.unit === undefined || (change.unit === null) === (l.unit === null)) return next;
+    return { ...next, ref: change.unit === null ? "" : UNLETTERED };
+  };
+  return mapActivity(sheet, activityId, (a) => {
+    const lines = a.lines.map((l) => (l.id === lineId ? changed(l) : l));
+    return { ...a, lines: change.unit === undefined ? lines : reletter(lines) };
+  });
+}
+
+export function removeLine(sheet: Sheet, activityId: string, lineId: string): Sheet {
+  return mapActivity(sheet, activityId, (a) => ({
+    ...a,
+    lines: reletter(a.lines.filter((l) => l.id !== lineId)),
+  }));
+}
+export function removeActivity(sheet: Sheet, id: string): Sheet {
+  if (!activitiesOf(sheet).some((a) => a.id === id)) throw new RangeError("Unknown activity");
+  return {
+    ...sheet,
+    groups: sheet.groups.map((g) => ({
+      ...g,
+      parts: g.parts.map((p) => ({ ...p, activities: p.activities.filter((a) => a.id !== id) })),
+    })),
+  };
+}
+export function removePart(sheet: Sheet, id: string): Sheet {
+  if (!allParts(sheet).some((p) => p.id === id)) throw new RangeError("Unknown part");
+  return {
+    ...sheet,
+    groups: sheet.groups.map((g) => ({ ...g, parts: g.parts.filter((p) => p.id !== id) })),
+  };
+}
+export function removeGroup(sheet: Sheet, id: string): Sheet {
+  if (!sheet.groups.some((g) => g.id === id)) throw new RangeError("Unknown group");
+  return { ...sheet, groups: sheet.groups.filter((g) => g.id !== id) };
+}
+
+/**
+ * Throws a RangeError with a plain message when the sheet is not usable. A name used twice that the
+ * `saved` sheet already had is let through, so a sheet saved before names were checked can still be
+ * saved with an unrelated change; only a clash the change makes is refused.
+ */
+export function validateSheet(sheet: Sheet, saved?: Sheet): void {
+  const unique = (ids: readonly string[], what: string) => {
+    if (new Set(ids).size !== ids.length) throw new RangeError(`${what} must have different ids`);
+  };
+  unique(
+    sheet.groups.map((g) => g.id),
+    "Groups",
+  );
+  unique(
+    allParts(sheet).map((p) => p.id),
+    "Parts",
+  );
+  const activities = activitiesOf(sheet);
+  unique(
+    activities.map((a) => a.id),
+    "Activities",
+  );
+  const codes = activities.map((a) => a.code);
+  if (codes.some((c) => !Number.isInteger(c) || c < 1))
+    throw new RangeError("An activity code must be a whole number, one or more");
+  unique(codes.map(String), "Activities must have different codes");
+  if (!Number.isInteger(sheet.nextCode) || sheet.nextCode <= Math.max(0, ...codes))
+    throw new RangeError("The next activity code must be above every code given");
+  for (const g of sheet.groups) cleanName(g.name, "A group");
+  for (const p of allParts(sheet)) if (p.name !== null) cleanName(p.name, "A part");
+  // a name the saved sheet already used twice may stay as it is, but not be used one more time
+  const had = new Map((saved ? nameClashes(saved) : []).map((c) => [c.key, c.count]));
+  const clash = nameClashes(sheet).find((c) => c.count > (had.get(c.key) ?? 1));
+  if (clash) throw new RangeError(clash.message);
+  for (const a of activities) {
+    cleanName(a.name, "An activity");
+    unique(
+      a.lines.map((l) => l.id),
+      `${a.name}: lines`,
+    );
+    for (const l of a.lines) {
+      cleanName(l.text, "A line");
+      if (!Number.isInteger(l.rateCents) || l.rateCents < 0)
+        throw new RangeError("A rate is whole cents, 0 or more");
+      if (!(l.qty >= 0)) throw new RangeError("A quantity is 0 or more");
+    }
+  }
+}
+
+/** Our own names for the kinds of work, shown in the Trade column of a line. */
+export const SHEET_TRADES = [
+  "General",
+  "Site work",
+  "Concrete",
+  "Masonry",
+  "Metals",
+  "Doors and windows",
+  "Finishes",
+  "Special construction",
+  "Conveying",
+  "Mechanical",
+  "Electrical",
+] as const;
+
+/** The unit of every line that has one (a heading has none); a unit is listed once per line. */
+export const unitsInSheet = (sheet: Sheet): string[] =>
+  activitiesOf(sheet).flatMap((a) => a.lines.flatMap((l) => (l.unit === null ? [] : [l.unit])));

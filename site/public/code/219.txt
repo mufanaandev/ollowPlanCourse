@@ -1,0 +1,143 @@
+"use client";
+
+import { type KeyboardEvent, memo, useEffect, useRef, useState } from "react";
+import { parseFigure } from "@/core/productivity/figures";
+import type { Figure } from "@/core/resources";
+import { afterClick } from "@/web/ui/afterClick";
+import { formatAmount } from "@/core/format";
+import styles from "./resources.module.css";
+
+/** Where a key takes the open box: down or up the same trade, or along the line to the next trade. */
+export type Step = "down" | "up" | "next" | "previous";
+
+interface Props {
+  figure: Figure;
+  label: string;
+  active: boolean;
+  onOpen: () => void;
+  /** Gives the figure the user typed, or null for an emptied box. */
+  onCommit: (value: number | null) => void;
+  onMove: (step: Step) => void;
+  onClose: () => void;
+  /** Says on the screen why a typed figure was not kept; null takes the words away. */
+  onRefuse: (why: string | null) => void;
+}
+
+const REFUSAL = "Prod./Unit is a number from 0.01 to 100,000, with up to three decimals";
+
+const RING: Record<Figure["kind"], string> = {
+  system: styles.system,
+  user: styles.user,
+  emptied: styles.emptied,
+  none: styles.none,
+};
+
+/**
+ * A box of Prod./Unit: the units one worker of a trade does in a day on this line. The ring says who
+ * filled it (green: the system, orange: the user). A click opens it to type; Enter, Tab and the arrows
+ * keep the figure and move on, Escape leaves it as it was.
+ */
+export const FigureCell = memo(function FigureCell(props: Props) {
+  const { figure, label, active, onOpen } = props;
+  if (active) return <FigureInput {...props} />;
+  return (
+    <button
+      type="button"
+      className={`${styles.box} ${RING[figure.kind]}`}
+      tabIndex={-1}
+      aria-label={`${label}: type here`}
+      data-system={figure.kind === "emptied" && figure.system !== null ? figure.system : undefined}
+      onClick={onOpen}
+    >
+      {figure.value === null ? null : formatAmount(figure.value)}
+    </button>
+  );
+});
+
+/** The text of a typed box as a figure; empty is null (the trade does not work here), undefined is not a figure. */
+function parseTyped(text: string): number | null | undefined {
+  if (text.trim() === "") return null;
+  return parseFigure(text) ?? undefined;
+}
+
+function FigureInput({ figure, label, onCommit, onMove, onClose, onRefuse }: Props) {
+  const field = useRef<HTMLInputElement>(null);
+  const [text, setText] = useState(figure.value === null ? "" : String(figure.value));
+  const [bad, setBad] = useState(false);
+  // a key that leaves the box also makes it lose focus: only the first of the two counts
+  const left = useRef(false);
+
+  useEffect(() => {
+    field.current?.focus({ preventScroll: true });
+    field.current?.select();
+    field.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, []);
+
+  /** True when the box may be left: the figure was kept, or it did not change. */
+  const keep = (): boolean => {
+    const typed = parseTyped(text);
+    if (typed === undefined) {
+      setBad(true);
+      return false;
+    }
+    if (typed !== figure.value) onCommit(typed);
+    return true;
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      left.current = true;
+      onRefuse(null);
+      onClose();
+      return;
+    }
+    const step: Step | null =
+      e.key === "Enter"
+        ? e.shiftKey
+          ? "up"
+          : "down"
+        : e.key === "Tab"
+          ? e.shiftKey
+            ? "previous"
+            : "next"
+          : e.key === "ArrowDown"
+            ? "down"
+            : e.key === "ArrowUp"
+              ? "up"
+              : null;
+    if (step === null) return;
+    e.preventDefault();
+    if (!keep()) {
+      onRefuse(REFUSAL);
+      return;
+    }
+    left.current = true;
+    onMove(step);
+  };
+
+  return (
+    <input
+      ref={field}
+      className={styles.input}
+      type="text"
+      inputMode="decimal"
+      aria-label={label}
+      aria-invalid={bad ? true : undefined}
+      value={text}
+      onChange={(e) => {
+        setText(e.target.value);
+        setBad(false);
+        onRefuse(null);
+      }}
+      onKeyDown={onKeyDown}
+      onBlur={() => {
+        if (left.current) return;
+        left.current = true;
+        // a figure is kept when the user clicks away; text that is not a figure is dropped, and said
+        if (!keep()) afterClick(() => onRefuse(REFUSAL));
+        onClose();
+      }}
+    />
+  );
+}

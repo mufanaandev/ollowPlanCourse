@@ -1,0 +1,45 @@
+"use client";
+
+import { useSyncExternalStore } from "react";
+import { parseTheme, themeCookie, type Theme } from "./theme";
+import styles from "./ThemeSwitch.module.css";
+
+const CHOICES: readonly { id: Theme; label: string }[] = [
+  { id: "light", label: "Light" },
+  { id: "dark", label: "Dark" },
+];
+
+// The attribute on <html> is the one truth: the server sets it from the cookie, a click changes it.
+function subscribe(onChange: () => void) {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, { attributeFilter: ["data-theme"] });
+  return () => observer.disconnect();
+}
+
+const current = () => parseTheme(document.documentElement.dataset.theme);
+const onServer = (): Theme => "light";
+
+function choose(next: Theme) {
+  document.documentElement.dataset.theme = next;
+  document.cookie = themeCookie(next);
+}
+
+export function ThemeSwitch() {
+  const theme = useSyncExternalStore(subscribe, current, onServer);
+
+  return (
+    <div className={styles.switch} role="group" aria-label="Theme">
+      {CHOICES.map((choice) => (
+        <button
+          key={choice.id}
+          type="button"
+          className={styles.choice}
+          aria-pressed={theme === choice.id}
+          onClick={() => choose(choice.id)}
+        >
+          {choice.label}
+        </button>
+      ))}
+    </div>
+  );
+}

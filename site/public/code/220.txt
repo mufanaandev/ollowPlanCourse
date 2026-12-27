@@ -1,0 +1,567 @@
+"use client";
+
+import { Fragment, memo, useCallback, useMemo, useRef, useState } from "react";
+import type { WorkerId } from "@/core/library/workers";
+import {
+  figureKey,
+  figureOf,
+  lineDays,
+  linesWithoutFigure,
+  setFigure,
+  sheetDays,
+  unitChanged,
+  type Days,
+  type LineEdit,
+  type LineFigures,
+  type ProjectProductivity,
+} from "@/core/resources";
+import {
+  activitiesOf,
+  type Sheet,
+  type SheetActivity,
+  type SheetGroup,
+  type SheetLine,
+  type SheetPart,
+} from "@/core/sheet";
+import { AppShell } from "@/web/ui/AppShell";
+import { Button } from "@/web/ui/Button";
+import { ClipName } from "@/web/ui/ClipName";
+import { formatAmount, formatNumber } from "@/core/format";
+import { lineFigures } from "@/web/ui/lineFigures";
+import { Kpis } from "@/web/ui/Kpis";
+import { unitLabel } from "@/web/ui/labels";
+import list from "@/web/ui/list.module.css";
+import { usePhone } from "@/web/ui/usePhone";
+import { useSave } from "@/web/ui/useSave";
+import { useWorkers } from "@/web/ui/WorkersContext";
+import { useRowWindow, drawRows } from "@/web/ui/useRowWindow";
+import { useUnsavedGuard } from "@/web/ui/useUnsavedGuard";
+import { PhoneHead } from "../sheet/PhoneHead";
+import { ProjectTabs } from "../sheet/ProjectTabs";
+import sheetStyles from "../sheet/sheet.module.css";
+import { FigureCell, type Step } from "./FigureCell";
+import styles from "./resources.module.css";
+import { EmptyRow } from "@/web/ui/EmptyNote";
+
+interface Props {
+  saved: {
+    id: string;
+    name: string;
+    revision: number;
+    sheet: Sheet;
+    productivity: ProjectProductivity;
+  };
+}
+
+type Edits = ProjectProductivity["edits"];
+
+/** One box: a trade on a line. */
+interface CellKey {
+  key: string;
+  trade: WorkerId;
+}
+
+/** A line the boxes can be typed on, in the order of the table. */
+interface Typable {
+  key: string;
+  unit: NonNullable<SheetLine["unit"]>;
+}
+
+/** One row of the table, in the order drawn; a long table draws only the rows in sight. */
+type Row =
+  | { kind: "group"; key: string; group: SheetGroup }
+  | { kind: "part"; key: string; part: SheetPart }
+  | { kind: "activity"; key: string; activity: SheetActivity }
+  | { kind: "line"; key: string; line: SheetLine; lineKey: string };
+
+/** The rows that share a height: a heading line has no boxes, so it is lower than a line. */
+const heightKind = (row: Row) =>
+  row.kind === "line" && row.line.unit === null ? "heading" : row.kind;
+
+/** The rows of the sheet, leaving out the lines that are not listed when a short list is switched on. */
+function rowsOf(sheet: Sheet, listed: ReadonlySet<string> | null): Row[] {
+  const rows: Row[] = [];
+  for (const group of sheet.groups) {
+    if (listed && !group.parts.some((p) => partListed(p, listed))) continue;
+    rows.push({ kind: "group", key: group.id, group });
+    for (const part of group.parts) {
+      if (listed && !partListed(part, listed)) continue;
+      if (part.name !== null) rows.push({ kind: "part", key: part.id, part });
+      for (const activity of part.activities) {
+        if (listed && !activityListed(activity, listed)) continue;
+        rows.push({ kind: "activity", key: activity.id, activity });
+        for (const line of activity.lines) {
+          const lineKey = figureKey(activity, line.id);
+          if (listed && !listed.has(lineKey)) continue;
+          rows.push({ kind: "line", key: lineKey, line, lineKey });
+        }
+      }
+    }
+  }
+  return rows;
+}
+
+/** Man Days of one place: 0 is shown faintly so the figures that count stand out. */
+const days = (value: number) =>
+  value === 0 ? <span className={styles.zero}>0</span> : formatAmount(value);
+
+/** The Man Days cells of a row that is not a line: one blank Prod./Unit and one total per worker. */
+function WorkerTotals({ of }: { of: Days }) {
+  const { workers } = useWorkers();
+  return (
+    <>
+      {workers.map((w) => (
+        <TotalCells key={w.id} value={of.trades[w.id] ?? 0} />
+      ))}
+    </>
+  );
+}
+
+function TotalCells({ value }: { value: number }) {
+  return (
+    <>
+      <td className={styles.blank} />
+      <td className={`${list.num} ${styles.sum}`}>{days(value)}</td>
+    </>
+  );
+}
+
+/** Resource loading: Man Days of every line, activity and worker, from the project's BOQ and the Prod./Unit boxes. */
+export function ResourceScreen({ saved }: Props) {
+  const { sheet, productivity: base } = saved;
+  const [edits, setEdits] = useState<Edits>(base.edits);
+  const [cell, setCell] = useState<CellKey | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  // "No productivity" switched on: the lines that had no figure at that moment. They stay listed while
+  // their boxes are filled, or a line would leave the table after its first worker
+  const [listed, setListed] = useState<ReadonlySet<string> | null>(null);
+  const save = useSave();
+  const frame = useRef<HTMLDivElement>(null);
+  const { workers } = useWorkers();
+  const unsaved = useMemo(
+    () => JSON.stringify(edits) !== JSON.stringify(base.edits),
+    [edits, base.edits],
+  );
+  useUnsavedGuard(unsaved);
+
+  const productivity = useMemo(() => ({ base: base.base, edits }), [base.base, edits]);
+  const totals = useMemo(() => sheetDays(sheet, productivity), [sheet, productivity]);
+  const without = useMemo(() => linesWithoutFigure(sheet, productivity), [sheet, productivity]);
+  const typable = useMemo<Typable[]>(
+    () =>
+      activitiesOf(sheet).flatMap((a) =>
+        a.lines.flatMap((l) => {
+          const key = figureKey(a, l.id);
+          return l.unit === null || (listed && !listed.has(key)) ? [] : [{ key, unit: l.unit }];
+        }),
+      ),
+    [sheet, listed],
+  );
+  const lineUnits = useMemo(() => new Map(typable.map((t) => [t.key, t.unit])), [typable]);
+
+  const open = useCallback((next: CellKey) => setCell(next), []);
+  const close = useCallback(() => setCell(null), []);
+  const commit = useCallback(
+    (at: CellKey, value: number | null) => {
+      const unit = lineUnits.get(at.key);
+      if (unit === undefined) return;
+      setEdits((now) => setFigure(now, base.base[at.key], at.key, unit, at.trade, value));
+      setProblem(null);
+    },
+    [lineUnits, base.base],
+  );
+  const move = useCallback(
+    (from: CellKey, step: Step) => {
+      const line = typable.findIndex((t) => t.key === from.key);
+      const count = workers.length;
+      const place = line * count + workers.findIndex((w) => w.id === from.trade);
+      const to =
+        step === "down"
+          ? place + count
+          : step === "up"
+            ? place - count
+            : step === "next"
+              ? place + 1
+              : place - 1;
+      const next = typable[Math.floor(to / count)];
+      setCell(to < 0 || !next ? null : { key: next.key, trade: workers[to % count]!.id });
+    },
+    [typable, workers],
+  );
+  const control = useMemo(
+    () => ({ open, close, commit, move, refuse: setProblem }),
+    [open, close, commit, move],
+  );
+  const rows = useMemo(() => rowsOf(sheet, listed), [sheet, listed]);
+  // the row of the open box stays drawn, wherever the table is scrolled to
+  const open_ = cell ? rows.findIndex((r) => r.kind === "line" && r.lineKey === cell.key) : -1;
+  const kinds = useMemo(() => rows.map(heightKind), [rows]);
+  const { runs, offsets } = useRowWindow(frame, kinds, [open_]);
+  const span = 7 + 2 * workers.length;
+
+  const message = problem ?? save.message;
+
+  return (
+    <AppShell
+      active="projects"
+      rail={
+        <ProjectTabs
+          projectId={saved.id}
+          active="resources"
+          locked={unsaved}
+          onLocked={() =>
+            setProblem("Save or Cancel your changes before you leave Resource loading")
+          }
+        />
+      }
+    >
+      <div
+        className={`${list.layout} ${list.closed} ${unsaved || save.saving ? sheetStyles.barred : ""}`}
+      >
+        <div className={list.main}>
+          <div className={`${list.head} ${sheetStyles.figures} ${sheetStyles.strip}`}>
+            <div className={`${list.toolbar} ${sheetStyles.lead}`}>
+              <span className={styles.projectName} title={saved.name}>
+                {saved.name}
+              </span>
+            </div>
+            <Kpis
+              items={[
+                { label: "Activities", value: formatNumber(activitiesOf(sheet).length, 0) },
+                ...lineFigures(sheet),
+                {
+                  label: "No productivity",
+                  value: formatNumber(without.length, 0),
+                  pressed: listed !== null,
+                  onPress: () => {
+                    setCell(null);
+                    setListed((now) => (now ? null : new Set(without)));
+                  },
+                },
+                { label: "Total Man Days", value: formatAmount(totals.total.total), wide: true },
+              ]}
+            />
+            {unsaved || save.saving ? (
+              <div className={`${list.toolbar} ${sheetStyles.saveBar}`}>
+                <span
+                  className={sheetStyles.unsavedDot}
+                  role="img"
+                  aria-label="Not saved"
+                  title="Not saved"
+                />
+                <Button
+                  type="button"
+                  disabled={save.saving}
+                  onClick={() => {
+                    setEdits(base.edits);
+                    setCell(null);
+                    setProblem(null);
+                    save.clear();
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  primary
+                  disabled={save.saving}
+                  onClick={() =>
+                    void save.save(`/api/projects/${saved.id}`, "PATCH", {
+                      revision: saved.revision,
+                      resourceEdits: edits,
+                    })
+                  }
+                >
+                  Save
+                </Button>
+              </div>
+            ) : null}
+          </div>
+          {message ? (
+            <p className={`${list.failed} ${sheetStyles.problem}`} role="alert">
+              {message}
+            </p>
+          ) : null}
+          <PhoneHead frame={frame} className={styles.phoneHead}>
+            <span className={sheetStyles.headQty}>Qty</span>
+            <span className={sheetStyles.headUnit}>Unit</span>
+            <span className={styles.headTotal}>Man Days</span>
+            {workers.map((w) => (
+              <span key={w.id} className={styles.headWorker}>
+                <b>{w.name}</b>
+                <small>Prod./Unit · Man Days</small>
+              </span>
+            ))}
+          </PhoneHead>
+          <div ref={frame} className={list.frame}>
+            <table
+              className={`${list.table} ${styles.table}`}
+              style={{ "--workers": workers.length } as React.CSSProperties}
+            >
+              <colgroup>
+                <col className={styles.refCol} />
+                <col className={styles.codeCol} />
+                <col className={styles.nameCol} />
+                <col className={styles.descCol} />
+                <col className={styles.qtyCol} />
+                <col className={styles.unitCol} />
+                <col className={styles.totalCol} />
+                {workers.map((w) => (
+                  <WorkerCols key={w.id} />
+                ))}
+              </colgroup>
+              <thead>
+                <tr>
+                  <th rowSpan={2} className={`${styles.s1} ${styles.stay}`}>
+                    Ref
+                  </th>
+                  <th rowSpan={2} className={`${styles.s2} ${styles.stay}`}>
+                    Activity ID
+                  </th>
+                  <th rowSpan={2} className={`${styles.s3} ${styles.stay}`}>
+                    Activity name
+                  </th>
+                  <th rowSpan={2} className={`${styles.s4} ${styles.stay}`}>
+                    Description
+                  </th>
+                  <th rowSpan={2} className={`${styles.s5} ${styles.stay} ${list.num}`}>
+                    Qty
+                  </th>
+                  <th rowSpan={2} className={`${styles.s6} ${styles.stay}`}>
+                    Unit
+                  </th>
+                  <th
+                    rowSpan={2}
+                    className={`${styles.s7} ${styles.stay} ${styles.centered} ${styles.edge}`}
+                  >
+                    <span className={styles.stack}>
+                      <span>Total</span>
+                      <span>Man Days</span>
+                    </span>
+                  </th>
+                  {workers.map((w) => (
+                    <th key={w.id} colSpan={2} className={styles.tradeHead}>
+                      {w.name}
+                    </th>
+                  ))}
+                </tr>
+                <tr>
+                  {workers.map((w) => (
+                    <SubHeads key={w.id} />
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {drawRows(rows, runs, offsets, span, (row) => {
+                  switch (row.kind) {
+                    case "group":
+                      return <GroupRow key={row.key} group={row.group} totals={totals} />;
+                    case "part":
+                      return <PartRow key={row.key} part={row.part} totals={totals} />;
+                    case "activity":
+                      return <ActivityRow key={row.key} activity={row.activity} totals={totals} />;
+                    case "line":
+                      return (
+                        <LineRow
+                          key={row.key}
+                          lineKey={row.lineKey}
+                          line={row.line}
+                          base={productivity.base[row.lineKey]}
+                          edit={productivity.edits[row.lineKey]}
+                          active={cell !== null && cell.key === row.lineKey ? cell.trade : null}
+                          control={control}
+                        />
+                      );
+                  }
+                })}
+                {listed?.size === 0 ? (
+                  <EmptyRow span={span} title="Every line has a figure" size="small" />
+                ) : null}
+                {sheet.groups.length === 0 ? (
+                  <EmptyRow
+                    span={span}
+                    title="No groups yet"
+                    hint="Add the first group in the BOQ"
+                  />
+                ) : (
+                  <tr className={styles.grand}>
+                    <LevelName>
+                      <span>Total Man Days per worker</span>
+                    </LevelName>
+                    <td className={`${styles.s7} ${styles.edge} ${list.num}`}>
+                      {formatAmount(totals.total.total)}
+                    </td>
+                    <WorkerTotals of={totals.total} />
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </AppShell>
+  );
+}
+
+/** Two columns of a worker in the colgroup. */
+function WorkerCols() {
+  return (
+    <>
+      <col className={styles.prodCol} />
+      <col className={styles.daysCol} />
+    </>
+  );
+}
+
+function SubHeads() {
+  return (
+    <>
+      <th className={styles.subHead}>Prod./Unit</th>
+      <th className={`${styles.subHead} ${list.num}`}>Man Days</th>
+    </>
+  );
+}
+
+interface Control {
+  open: (at: CellKey) => void;
+  close: () => void;
+  commit: (at: CellKey, value: number | null) => void;
+  move: (from: CellKey, step: Step) => void;
+  refuse: (why: string | null) => void;
+}
+
+interface RowProps {
+  totals: ReturnType<typeof sheetDays>;
+}
+
+const activityListed = (activity: SheetActivity, listed: ReadonlySet<string>) =>
+  activity.lines.some((line) => listed.has(figureKey(activity, line.id)));
+const partListed = (part: SheetPart, listed: ReadonlySet<string>) =>
+  part.activities.some((a) => activityListed(a, listed));
+
+/**
+ * The name of a level over the columns from Ref to Unit. On a phone it spans Ref and Description
+ * only and stays with them, so it is not cut when the workers are slid to.
+ */
+function LevelName({ children }: { children: React.ReactNode }) {
+  const phone = usePhone();
+  return (
+    <>
+      <td colSpan={phone ? 4 : 6} className={`${styles.s1} ${styles.spanName}`}>
+        {children}
+      </td>
+      {phone ? <td colSpan={2} /> : null}
+    </>
+  );
+}
+
+function GroupRow({ group, totals }: RowProps & { group: SheetGroup }) {
+  const of = totals.groups.get(group.id)!;
+  return (
+    <tr data-kind="group" className={styles.group}>
+      <LevelName>
+        <ClipName name={group.name} />
+      </LevelName>
+      <td className={`${styles.s7} ${styles.edge} ${list.num}`}>{days(of.total)}</td>
+      <WorkerTotals of={of} />
+    </tr>
+  );
+}
+
+function PartRow({ part, totals }: RowProps & { part: SheetPart }) {
+  const of = totals.parts.get(part.id)!;
+  return (
+    <tr data-kind="part" className={styles.part}>
+      <LevelName>
+        <ClipName name={part.name ?? ""} />
+      </LevelName>
+      <td className={`${styles.s7} ${styles.edge} ${list.num}`}>{days(of.total)}</td>
+      <WorkerTotals of={of} />
+    </tr>
+  );
+}
+
+function ActivityRow({ activity, totals }: RowProps & { activity: SheetActivity }) {
+  const phone = usePhone();
+  const of = totals.activities.get(activity.id)!;
+  return (
+    <tr data-kind="activity" className={styles.activity}>
+      <td className={styles.s1}>
+        <span className={styles.phoneCode}>{activity.code}</span>
+      </td>
+      <td className={`${styles.s2} ${list.mono} ${styles.off}`}>{activity.code}</td>
+      <td colSpan={phone ? 2 : 4} className={`${styles.s3} ${styles.spanName}`}>
+        <ClipName name={activity.name} />
+      </td>
+      {phone ? <td colSpan={2} /> : null}
+      <td className={`${styles.s7} ${styles.edge} ${list.num}`}>{days(of.total)}</td>
+      <WorkerTotals of={of} />
+    </tr>
+  );
+}
+
+interface LineProps {
+  lineKey: string;
+  line: SheetLine;
+  base: LineFigures | undefined;
+  edit: LineEdit | undefined;
+  /** The trade whose box is open on this line. */
+  active: WorkerId | null;
+  control: Control;
+}
+
+/** One BOQ line. It draws again only when its own figures or its open box change. */
+const LineRow = memo(function LineRow({ lineKey, line, base, edit, active, control }: LineProps) {
+  const unit = line.unit;
+  const of = lineDays(line, base, edit);
+  const { workers } = useWorkers();
+  const changed = unit !== null && unitChanged(base, edit, unit);
+  return (
+    <tr data-kind={unit === null ? "heading" : "line"} className={styles.line}>
+      <td className={`${styles.s1} ${list.mono} ${list.muted}`}>{line.ref}</td>
+      <td className={`${styles.s2} ${styles.off}`} />
+      <td className={`${styles.s3} ${styles.off}`} />
+      <td className={`${styles.s4} ${line.unit === null ? styles.heading : ""}`}>
+        <ClipName name={line.text} />
+      </td>
+      <td className={`${styles.s5} ${list.num}`}>
+        {unit === null || line.qty === 0 ? null : formatAmount(line.qty)}
+      </td>
+      <td className={`${styles.s6} ${list.mono}`}>{unit === null ? "" : unitLabel(unit)}</td>
+      <td className={`${styles.s7} ${styles.edge} ${list.num}`}>
+        {unit === null ? null : changed && of.total === 0 ? (
+          <span className={styles.changed}>Unit changed</span>
+        ) : (
+          days(of.total)
+        )}
+      </td>
+      {workers.map(({ id: trade, name }) => {
+        if (unit === null)
+          return (
+            <Fragment key={trade}>
+              <td className={styles.blank} />
+              <td className={styles.blank} />
+            </Fragment>
+          );
+        const at: CellKey = { key: lineKey, trade };
+        return (
+          <Fragment key={trade}>
+            <td className={styles.prod}>
+              <FigureCell
+                figure={figureOf(base, edit, unit, trade)}
+                label={`${name} Prod./Unit`}
+                active={active === trade}
+                onOpen={() => control.open(at)}
+                onCommit={(value) => control.commit(at, value)}
+                onMove={(step) => control.move(at, step)}
+                onClose={control.close}
+                onRefuse={control.refuse}
+              />
+            </td>
+            <td className={`${list.num} ${styles.sum}`}>{days(of.trades[trade] ?? 0)}</td>
+          </Fragment>
+        );
+      })}
+    </tr>
+  );
+});

@@ -1,0 +1,146 @@
+import "server-only";
+import { ObjectId } from "mongodb";
+import {
+  allWorkers,
+  isBuiltinWorker,
+  MAX_OWN_WORKERS,
+  type OwnWorker,
+  type SettingsState,
+  type Worker,
+  type WorkerId,
+} from "@/core/library/workers";
+import { isBuiltinUnit } from "@/core/library/units";
+import { toNameKey } from "@/core/project";
+import { DUPLICATE_KEY, getDb, settingsOf } from "./db";
+import { ConflictError, InvalidInputError, NameTakenError, NotFoundError } from "./errors";
+import { createWorkerSchema, parseInput, renameWorkerSchema } from "./schemas";
+
+/** What the user has set in Settings; a user who set nothing has revision 0. */
+export async function getSettings(userId: string): Promise<SettingsState> {
+  const doc = await settingsOf(await getDb()).findOne({ userId });
+  if (!doc) return { revision: 0, workers: [], units: [] };
+  return { revision: doc.revision, workers: doc.workers, units: doc.units ?? [] };
+}
+
+/**
+ * Refuses a unit that is neither built in nor in this user's list. A unit the saved record already
+ * holds (`held`) is let through: if one ever got out of the list, the record can still be saved and
+ * the unit changed, instead of every save failing.
+ */
+export async function assertKnownUnits(
+  userId: string,
+  units: Iterable<string | null>,
+  field: string,
+  held: ReadonlySet<string> = new Set(),
+): Promise<void> {
+  const own = [...units].filter((u): u is string => u !== null && !isBuiltinUnit(u));
+  if (own.length === 0) return;
+  const known = new Set((await getSettings(userId)).units);
+  if (own.some((u) => !known.has(u) && !held.has(u)))
+    throw new InvalidInputError("Unknown unit", [field]);
+}
+
+export async function listWorkers(userId: string): Promise<Worker[]> {
+  return allWorkers((await getSettings(userId)).workers);
+}
+
+/** Refuses a worker that is neither built in nor in this user's list; `held` as for units. */
+export async function assertKnownWorkers(
+  userId: string,
+  ids: Iterable<WorkerId>,
+  field: string,
+  held: ReadonlySet<string> = new Set(),
+): Promise<void> {
+  const own = [...ids].filter((id) => !isBuiltinWorker(id));
+  if (own.length === 0) return;
+  const known = new Set((await getSettings(userId)).workers.map((w) => w.id));
+  if (own.some((id) => !known.has(id) && !held.has(id)))
+    throw new InvalidInputError("Unknown worker", [field]);
+}
+
+export async function readSettingsAt(userId: string, revision: number): Promise<SettingsState> {
+  const current = await getSettings(userId);
+  if (current.revision !== revision) throw new ConflictError();
+  return current;
+}
+
+/** `was` is the revision the caller read: a change made since is a conflict. */
+export async function writeSettings(
+  userId: string,
+  was: number,
+  next: Omit<SettingsState, "revision">,
+): Promise<SettingsState> {
+  const collection = settingsOf(await getDb());
+  const values = { workers: next.workers, units: next.units, updatedAt: new Date() };
+  if (was === 0) {
+    try {
+      await collection.insertOne({ _id: new ObjectId(), userId, revision: 1, ...values });
+    } catch (error) {
+      if ((error as { code?: number }).code !== DUPLICATE_KEY) throw error;
+      throw new ConflictError();
+    }
+    return { revision: 1, ...next };
+  }
+  const result = await collection.updateOne(
+    { userId, revision: was },
+    { $set: values, $inc: { revision: 1 } },
+  );
+  if (result.matchedCount === 0) throw new ConflictError();
+  return { revision: was + 1, ...next };
+}
+
+/**
+ * Takes a unit or a worker out of the lists (or renames it) and then looks once more whether something
+ * started to use it in the meantime: a project, the Library or Productivity may have been saved
+ * between the first look and the write. If so, the old lists are put back and the change is refused.
+ * (The projects and the settings are separate documents, so one step cannot cover both.)
+ */
+export async function writeSettingsChecked(
+  userId: string,
+  was: number,
+  before: Omit<SettingsState, "revision">,
+  next: Omit<SettingsState, "revision">,
+  nowUsed: () => Promise<boolean>,
+  refusal: string,
+): Promise<SettingsState> {
+  const written = await writeSettings(userId, was, next);
+  if (!(await nowUsed())) return written;
+  try {
+    await writeSettings(userId, written.revision, before);
+  } catch (error) {
+    // somebody changed Settings again: the list stays as that change left it
+    if (!(error instanceof ConflictError)) throw error;
+  }
+  throw new InvalidInputError(refusal);
+}
+
+function assertNameFree(own: readonly OwnWorker[], id: WorkerId, name: string): void {
+  const wanted = toNameKey(name);
+  if (allWorkers(own).some((w) => w.id !== id && toNameKey(w.name) === wanted))
+    throw new NameTakenError();
+}
+
+export async function createWorker(userId: string, input: unknown): Promise<SettingsState> {
+  const { revision, name } = parseInput(createWorkerSchema, input);
+  const { workers, units } = await readSettingsAt(userId, revision);
+  if (workers.length >= MAX_OWN_WORKERS) throw new InvalidInputError("The list is full");
+  const id = `wk-${new ObjectId().toHexString()}`;
+  assertNameFree(workers, id, name);
+  return writeSettings(userId, revision, { workers: [...workers, { id, name }], units });
+}
+
+/** Only the user's own can be renamed; what they typed for this worker stays, it is kept by id. */
+export async function renameWorker(
+  userId: string,
+  id: string,
+  input: unknown,
+): Promise<SettingsState> {
+  const { revision, name } = parseInput(renameWorkerSchema, input);
+  const { workers, units } = await readSettingsAt(userId, revision);
+  if (!workers.some((w) => w.id === id)) throw new NotFoundError();
+  assertNameFree(workers, id, name);
+  return writeSettings(userId, revision, {
+    workers: workers.map((w) => (w.id === id ? { id, name } : w)),
+    units,
+  });
+}

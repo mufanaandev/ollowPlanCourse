@@ -1,0 +1,29 @@
+import type { NextConfig } from "next";
+
+// Security headers on every answer. The Content-Security-Policy needs a nonce for each request, so
+// src/proxy.ts sets it.
+const securityHeaders = [
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "X-Frame-Options", value: "DENY" },
+  { key: "Referrer-Policy", value: "same-origin" },
+  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+  // a browser heeds it over HTTPS only
+  ...(process.env.NODE_ENV === "production"
+    ? [{ key: "Strict-Transport-Security", value: "max-age=31536000" }]
+    : []),
+];
+
+const nextConfig: NextConfig = {
+  poweredByHeader: false,
+  // pdfkit reads its font files from its own folder at run time, so it is not bundled
+  serverExternalPackages: ["pdfkit"],
+  // the round N badge of the dev server sat over the bottom corner of the screens (errors still show)
+  devIndicators: false,
+  // the most of a request body that is held in memory on its way to a route
+  experimental: { proxyClientMaxBodySize: "5mb" },
+  async headers() {
+    return [{ source: "/:path*", headers: securityHeaders }];
+  },
+};
+
+export default nextConfig;

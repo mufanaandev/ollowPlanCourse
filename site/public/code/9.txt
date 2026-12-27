@@ -1,0 +1,42 @@
+// Gives the records made before login (userId "local") to an account. Writes a backup first.
+//   npm run claim-local-data               shows what would move
+//   npm run claim-local-data -- --apply    moves it
+import { mkdirSync, writeFileSync } from "node:fs";
+import { BSON } from "mongodb";
+import { normalizeEmail } from "../src/server/credentials.ts";
+import { ask, connect } from "./account.mjs";
+
+const COLLECTIONS = ["projects", "library_sheets", "productivity", "settings"];
+const apply = process.argv.includes("--apply");
+
+const { client, db } = await connect();
+try {
+  const email = normalizeEmail(await ask("Account email: "));
+  const user = await db.collection("users").findOne({ email });
+  if (!user) throw new Error("No account has that email: run create-admin first");
+  const userId = user._id.toHexString();
+
+  const backup = {};
+  for (const name of COLLECTIONS) {
+    backup[name] = await db.collection(name).find({ userId: "local" }).toArray();
+    console.log(`${name}: ${backup[name].length}`);
+    // projects are one per name; the others are one record per user
+    const clash =
+      name === "projects" ? { nameKey: { $in: backup[name].map((record) => record.nameKey) } } : {};
+    if (backup[name].length && (await db.collection(name).countDocuments({ userId, ...clash })))
+      throw new Error(`The account already has its own ${name}: nothing was moved`);
+  }
+
+  if (!apply) console.log("Nothing changed. Add -- --apply to move them.");
+  else {
+    mkdirSync("backups", { recursive: true });
+    const file = `backups/local-data-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
+    writeFileSync(file, BSON.EJSON.stringify(backup, { relaxed: false }));
+    console.log(`Backup: ${file}`);
+    for (const name of COLLECTIONS)
+      await db.collection(name).updateMany({ userId: "local" }, { $set: { userId } });
+    console.log("Moved");
+  }
+} finally {
+  await client.close();
+}

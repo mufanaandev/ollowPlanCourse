@@ -1,0 +1,19 @@
+"use client";
+
+import { createContext, type ReactNode, useContext } from "react";
+import { allUnits } from "@/core/library/units";
+
+const Context = createContext<readonly string[]>(allUnits());
+
+/** A page gives its screen the user's units: the built-in ones and the ones added in Settings. */
+export function UnitsProvider({
+  units,
+  children,
+}: {
+  units: readonly string[];
+  children: ReactNode;
+}) {
+  return <Context.Provider value={units}>{children}</Context.Provider>;
+}
+
+export const useUnits = (): readonly string[] => useContext(Context);

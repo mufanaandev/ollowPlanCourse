@@ -1,0 +1,65 @@
+"use client";
+
+import { type ReactNode, useState } from "react";
+import type { ProjectSummary } from "@/core/project";
+import { AppShell } from "@/web/ui/AppShell";
+import list from "@/web/ui/list.module.css";
+import { SidePanel } from "@/web/ui/SidePanel";
+import { usePanelFocus } from "@/web/ui/usePanelFocus";
+import { NewProjectForm, type ReportHeader } from "./NewProjectForm";
+import { ProjectRegister } from "./ProjectRegister";
+import styles from "./ProjectsScreen.module.css";
+
+interface Props {
+  figures: ReactNode;
+  projects: ProjectSummary[];
+  /** The report header of the newest project: a new project starts with it. */
+  header: ReportHeader;
+  /** The time the page was made on the server. */
+  now: string;
+}
+
+export function ProjectsScreen({ figures, projects, header, now }: Props) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const { panel, show } = usePanelFocus();
+
+  const search = (
+    <input
+      className={list.search}
+      type="search"
+      value={query}
+      placeholder="Search projects"
+      aria-label="Search projects"
+      onChange={(e) => setQuery(e.target.value)}
+    />
+  );
+
+  return (
+    <AppShell active="projects" tools={search}>
+      <div className={open ? styles.layout : `${styles.layout} ${styles.closed}`}>
+        <div className={styles.left}>
+          <ProjectRegister
+            figures={figures}
+            projects={projects}
+            query={query}
+            now={now}
+            formOpen={open}
+            onNew={() => {
+              setOpen(true);
+              show();
+            }}
+          />
+        </div>
+        <SidePanel open={open} onClose={() => setOpen(false)} ref={panel} className={styles.right}>
+          {/* the form starts from the header words, so new words (another project made) start it again */}
+          <NewProjectForm
+            key={`${header.companyName}|${header.preparedBy}`}
+            header={header}
+            onCancel={() => setOpen(false)}
+          />
+        </SidePanel>
+      </div>
+    </AppShell>
+  );
+}

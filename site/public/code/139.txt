@@ -1,0 +1,493 @@
+import "server-only";
+import PDFDocument from "pdfkit";
+import { formatDate } from "@/core/format";
+import {
+  cellText,
+  type Column,
+  type ColumnKind,
+  type ReportData,
+  type ReportRow,
+} from "@/core/reports";
+import { dayNumber, drawChart, fit, INK, type Rect } from "./report-charts";
+
+/** What the foot of every sheet says, besides the report itself. */
+export interface TitleBlock {
+  company: string;
+  project: string;
+  client: string;
+  location: string;
+  preparedBy: string;
+  /** The day the report was made. */
+  date: string;
+}
+
+const A4 = { w: 595.28, h: 841.89 };
+const OUTER = 14;
+const INNER = 22;
+const TITLE_H = 50;
+const STRIP_H = 38;
+const BLOCK_H = 52;
+const GAP = 10;
+const ROW_H = 14;
+const HEAD_H = 16;
+const GANTT_HEAD_H = 33;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const UNIT = 4.4;
+
+const NO_FILL = null;
+const FILL: Record<ReportRow["style"], { fill: string | null; color: string; bold: boolean }> = {
+  project: { fill: INK.blue, color: "#ffffff", bold: true },
+  group: { fill: INK.plan, color: "#ffffff", bold: true },
+  part: { fill: INK.light, color: INK.text, bold: true },
+  activity: { fill: NO_FILL, color: INK.text, bold: false },
+  line: { fill: NO_FILL, color: INK.muted, bold: false },
+  total: { fill: "#d9eef5", color: INK.text, bold: true },
+  sub: { fill: "#eef2f4", color: INK.muted, bold: false },
+  plain: { fill: NO_FILL, color: INK.text, bold: false },
+};
+const BAR: Record<string, string> = {
+  project: INK.blue,
+  group: INK.plan,
+  part: INK.light,
+  activity: INK.accent,
+  critical: INK.red,
+};
+
+interface Page {
+  chart: boolean;
+  block: number;
+  from: number;
+  to: number;
+}
+
+/** The columns of a table cut into parts that each fit the width: the fixed columns repeat in every part. */
+function blocksOf(
+  columns: readonly Column[],
+  fixed: number,
+  width: number,
+  w: (i: number) => number,
+): number[][] {
+  const base = Array.from({ length: fixed }, (_, i) => i);
+  const baseWidth = base.reduce((s, i) => s + w(i), 0);
+  const blocks: number[][] = [];
+  let current = [...base];
+  let used = baseWidth;
+  for (let i = fixed; i < columns.length; i += 1) {
+    if (used + w(i) > width && current.length > base.length) {
+      blocks.push(current);
+      current = [...base];
+      used = baseWidth;
+    }
+    current.push(i);
+    used += w(i);
+  }
+  blocks.push(current);
+  // a last column is never left alone on its own sheets: it takes the column before it along
+  const last = blocks[blocks.length - 1]!;
+  const before = blocks[blocks.length - 2];
+  if (before && last.length === base.length + 1 && before.length > base.length + 2)
+    last.splice(base.length, 0, before.pop()!);
+  return blocks;
+}
+
+/** The report as a PDF: A4, the double frame, the six figures, the chart and the table, the title block at the foot. */
+export function reportPdf(report: ReportData, block: TitleBlock): Promise<Buffer> {
+  const landscape = report.landscape;
+  const W = landscape ? A4.h : A4.w;
+  const H = landscape ? A4.w : A4.h;
+  const doc = new PDFDocument({
+    size: [W, H],
+    margin: 0,
+    autoFirstPage: false,
+    info: { Title: `${report.title} - ${block.project}`, Creator: "Ollow Plan" },
+  });
+  const chunks: Buffer[] = [];
+  doc.on("data", (c: Buffer) => chunks.push(c));
+  const done = new Promise<Buffer>((resolve, reject) => {
+    doc.on("end", () => resolve(Buffer.concat(chunks)));
+    doc.on("error", reject);
+  });
+
+  const x0 = INNER;
+  const x1 = W - INNER;
+  const y0 = INNER;
+  const y1 = H - INNER;
+  const bodyX = x0 + 12;
+  const bodyW = x1 - x0 - 24;
+  // the first sheet has the title, the figures and the title block; the others are the frame and the rows
+  const FIRST_TOP = y0 + TITLE_H + STRIP_H + GAP;
+  const FIRST_BOTTOM = y1 - BLOCK_H - GAP;
+  const LATER_TOP = y0 + 12;
+  const LATER_BOTTOM = y1 - 28; // keeps the page number clear of the last row
+  const bodyTop = (sheet: number) => (sheet === 0 ? FIRST_TOP : LATER_TOP);
+  const bodyBottom = (sheet: number) => (sheet === 0 ? FIRST_BOTTOM : LATER_BOTTOM);
+  const gantt = report.chart?.kind === "gantt" ? report.chart : null;
+  const { columns, fixed } = report.table;
+  const chartOnly = report.chartOnly === true && report.chart !== null;
+  const chartFirst =
+    report.chartFirst === true &&
+    report.chart !== null &&
+    !chartOnly &&
+    report.table.rows.length > 0;
+  const rows = chartOnly ? [] : report.table.rows;
+
+  // the columns: a Schedule keeps all of them beside its Gantt, the others are cut to the width of the paper
+  const tableWidth = gantt ? bodyW * 0.54 : bodyW;
+  // a column is at least as wide as its widest text, so a big amount is never cut
+  const layoutAt = (size: number) => {
+    const ratio = gantt ? 1 : size / 7.2;
+    const need = columns.map((column, c) => {
+      doc.font("Helvetica-Bold").fontSize(size);
+      let widest = doc.widthOfString(column.label);
+      for (const row of rows) {
+        const cell = row.cells[c] ?? null;
+        widest = Math.max(widest, doc.widthOfString(cellText(row.kind ?? column.kind, cell)));
+      }
+      // the text is written inside the column less 4 on each side, so the column needs 8 more
+      return widest + 8.5;
+    });
+    const widthOf = (i: number) => Math.max(columns[i]!.weight * UNIT * ratio, need[i]!);
+    // a chart-only report has no table to cut into parts
+    const blocks =
+      gantt || chartOnly
+        ? [columns.map((_, i) => i)]
+        : blocksOf(columns, fixed, tableWidth, widthOf);
+    return { size, widthOf, blocks };
+  };
+  // a table too wide for the paper gets a smaller text, down to a floor, before its columns are cut into parts
+  let layout = layoutAt(gantt ? 6.6 : 7.2);
+  if (!gantt)
+    for (const size of [6.6, 6, 5.6]) {
+      if (layout.blocks.length === 1) break;
+      layout = layoutAt(size);
+    }
+  const { size: textSize, widthOf, blocks } = layout;
+  const headH = gantt ? GANTT_HEAD_H : HEAD_H;
+  const rowH = gantt ? 12 : ROW_H;
+  const notesH = report.notes.length * 11 + (report.notes.length > 0 ? 6 : 0);
+  // the chart with its notes takes 55% of the first sheet, the table the other 45% and goes on below
+  const body = FIRST_BOTTOM - FIRST_TOP;
+  // a table that is short and whole on the first sheet leaves its unused part to the chart
+  const tableAll = headH + rows.length * rowH;
+  const chartH =
+    report.chart && !gantt
+      ? Math.round(
+          chartOnly || chartFirst
+            ? body - notesH - GAP
+            : blocks.length === 1 && tableAll < body * 0.45
+              ? body - tableAll - notesH - 2 * GAP
+              : body * 0.55 - notesH - GAP,
+        )
+      : 0;
+
+  // the pages: the first holds the chart, the others only rows
+  const pages: Page[] = [];
+  // the chart alone on sheet one, the table from sheet two
+  if (chartFirst) pages.push({ chart: true, block: 0, from: 0, to: 0 });
+  blocks.forEach((_, b) => {
+    let at = 0;
+    do {
+      const sheet = pages.length;
+      const first = sheet === 0;
+      const top = bodyTop(sheet) + (first ? (chartH > 0 ? chartH + GAP : 0) + notesH : 0);
+      const fits = Math.max(1, Math.floor((bodyBottom(sheet) - top - headH) / rowH));
+      // a table that would start with fewer than three rows on the first sheet goes to the next one
+      const rest = Math.min(fits, rows.length - at);
+      if (first && fits < 3 && rows.length > fits && chartH > 0) {
+        pages.push({ chart: true, block: b, from: at, to: at });
+      } else {
+        pages.push({ chart: first, block: b, from: at, to: at + rest });
+        at += rest;
+      }
+    } while (at < rows.length);
+  });
+
+  const line = (
+    xa: number,
+    ya: number,
+    xb: number,
+    yb: number,
+    width = 0.6,
+    color: string = INK.frame,
+  ) => doc.moveTo(xa, ya).lineTo(xb, yb).lineWidth(width).strokeColor(color).stroke();
+  const write = (
+    value: string,
+    x: number,
+    y: number,
+    size: number,
+    o: { bold?: boolean; color?: string; width: number; align?: "left" | "right" | "center" },
+  ) => {
+    doc
+      .font(o.bold ? "Helvetica-Bold" : "Helvetica")
+      .fontSize(size)
+      .fillColor(o.color ?? INK.text);
+    doc.text(fit(doc, value, o.width), x, y, {
+      width: o.width,
+      align: o.align ?? "left",
+      lineBreak: false,
+    });
+  };
+
+  pages.forEach((page, index) => {
+    doc.addPage({ size: [W, H], margin: 0 });
+    // the double frame
+    doc
+      .rect(OUTER, OUTER, W - 2 * OUTER, H - 2 * OUTER)
+      .lineWidth(1.4)
+      .strokeColor(INK.frame)
+      .stroke();
+    doc
+      .rect(x0, y0, x1 - x0, y1 - y0)
+      .lineWidth(0.8)
+      .strokeColor(INK.frame)
+      .stroke();
+    if (index === 0) drawHeader();
+    let y = bodyTop(index);
+    if (page.chart && report.chart && !gantt) {
+      drawChart(doc, { x: bodyX, y, w: bodyW, h: chartH } satisfies Rect, report.chart);
+      y += chartH + GAP;
+    }
+    if (page.chart)
+      for (const note of report.notes) {
+        write(note, bodyX, y, 8, { color: INK.muted, width: bodyW });
+        y += 11;
+      }
+    if (page.chart && report.notes.length > 0) y += 6;
+    if (!chartOnly && (page.to > page.from || rows.length === 0)) {
+      // on the first sheet the table stands at the foot, just above the title block
+      const height = headH + (page.to - page.from) * rowH;
+      drawTable(page, index === 0 && !gantt ? Math.max(y, FIRST_BOTTOM - height) : y);
+    }
+    // a page number on every sheet after the first (the first has it in the title block)
+    if (index > 0)
+      write(`Sheet ${index + 1} of ${pages.length}`, x1 - 12 - 120, y1 - 18, 8, {
+        color: INK.muted,
+        width: 120,
+        align: "right",
+      });
+  });
+
+  /** The title, the status date and the six figures, then the title block at the foot: the first sheet only. */
+  function drawHeader() {
+    write(report.title.toUpperCase(), x0 + 16, y0 + 17, 17, {
+      bold: true,
+      width: (x1 - x0) * 0.68,
+    });
+    if (report.statusDate)
+      write(`Status date ${formatDate(report.statusDate)}`, x1 - 16 - 190, y0 + 22, 9, {
+        width: 190,
+        align: "right",
+      });
+    // the six figures
+    line(x0, y0 + TITLE_H, x1, y0 + TITLE_H);
+    line(x0, y0 + TITLE_H + STRIP_H, x1, y0 + TITLE_H + STRIP_H);
+    const cell = (x1 - x0) / 6;
+    report.figures.forEach((f, i) => {
+      const x = x0 + i * cell;
+      if (i > 0) line(x, y0 + TITLE_H, x, y0 + TITLE_H + STRIP_H);
+      write(f.label, x + 10, y0 + TITLE_H + 7, 7, { color: INK.muted, width: cell - 14 });
+      write(f.value, x + 10, y0 + TITLE_H + 19, 11, { bold: true, width: cell - 14 });
+    });
+    // the title block at the foot
+    drawBlock();
+  }
+
+  function drawBlock() {
+    const top = y1 - BLOCK_H;
+    line(x0, top, x1, top);
+    line(x0, top + BLOCK_H / 2, x1, top + BLOCK_H / 2);
+    const cuts = [0.3, 0.3, 0.22, 0.18].map((s) => s * (x1 - x0));
+    const top1: Array<[string, string]> = [
+      ["Company", block.company],
+      ["Project", block.project],
+      ["Client", block.client],
+      ["Location", block.location],
+    ];
+    const top2: Array<[string, string]> = [
+      ["Report", report.title],
+      ["Date", block.date],
+      ["Prepared by", block.preparedBy],
+      ["Sheet", `1 of ${pages.length}`],
+    ];
+    for (const [row, items] of [top1, top2].entries()) {
+      let x = x0;
+      items.forEach(([label, value], i) => {
+        const y = top + row * (BLOCK_H / 2);
+        if (i > 0) line(x, y, x, y + BLOCK_H / 2);
+        write(label, x + 10, y + 5, 6.5, { color: INK.muted, width: cuts[i]! - 14 });
+        // a long value is written smaller before any of it is cut
+        let size = row === 0 ? 10.5 : 9;
+        doc.font(row === 0 ? "Helvetica-Bold" : "Helvetica").fontSize(size);
+        while (size > 7 && doc.widthOfString(value) > cuts[i]! - 14) doc.fontSize((size -= 0.5));
+        write(value, x + 10, y + 14, size, { bold: row === 0, width: cuts[i]! - 14 });
+        x += cuts[i]!;
+      });
+    }
+  }
+
+  function drawTable(page: Page, top: number) {
+    const cols = blocks[page.block]!;
+    const natural = cols.reduce((s, i) => s + widthOf(i), 0);
+    const scale = tableWidth / natural;
+    const widths = cols.map((i) => widthOf(i) * scale);
+    const total = widths.reduce((s, v) => s + v, 0);
+    const size = textSize;
+    // the header
+    doc.rect(bodyX, top, total, headH).fill(gantt ? INK.accent : INK.plan);
+    let x = bodyX;
+    cols.forEach((c, k) => {
+      const right = alignRight(columns[c]!.kind);
+      write(columns[c]!.label, x + 4, top + (headH - size) / 2 - 0.5, size, {
+        bold: true,
+        color: "#f2fbfd",
+        width: widths[k]! - 8,
+        align: right ? "right" : "left",
+      });
+      x += widths[k]!;
+    });
+    // the rows
+    let y = top + headH;
+    for (let r = page.from; r < page.to; r += 1) {
+      const row = rows[r]!;
+      const look = FILL[row.style];
+      if (look.fill) doc.rect(bodyX, y, total, rowH).fill(look.fill);
+      else if (r % 2 === 1) doc.rect(bodyX, y, total, rowH).fill("#f3f6f8");
+      let cx = bodyX;
+      cols.forEach((c, k) => {
+        const column = columns[c]!;
+        // the name column of a Schedule is shifted by the depth of the row
+        const depth =
+          gantt && c === 1
+            ? (({ project: 0, group: 1, part: 2, activity: 2 } as Record<string, number>)[
+                row.style
+              ] ?? 0)
+            : 0;
+        write(
+          cellText(row.kind ?? column.kind, row.cells[c] ?? null),
+          cx + 4 + depth * 6,
+          y + (rowH - size) / 2 - 0.3,
+          size,
+          {
+            bold: look.bold,
+            color: look.color,
+            width: widths[k]! - 8 - depth * 6,
+            align: typeof row.cells[c] === "number" ? "right" : "left",
+          },
+        );
+        cx += widths[k]!;
+      });
+      y += rowH;
+    }
+    doc
+      .rect(bodyX, top, total, y - top)
+      .lineWidth(0.5)
+      .strokeColor(INK.frame)
+      .stroke();
+    if (gantt) drawGantt(page, top, y);
+  }
+
+  function drawGantt(page: Page, top: number, bottom: number) {
+    const chart = report.chart as Extract<NonNullable<ReportData["chart"]>, { kind: "gantt" }>;
+    const gx = bodyX + tableWidth + 6;
+    const gw = bodyX + bodyW - gx;
+    const from = dayNumber(chart.from);
+    const span = Math.max(1, dayNumber(chart.to) - from + 1);
+    const at = (iso: string) => gx + ((dayNumber(iso) - from) / span) * gw;
+    doc.rect(gx, top, gw, GANTT_HEAD_H).fill(INK.accent);
+    // three rows: the year, the months, the days (a letter for each day when there is room)
+    const band = GANTT_HEAD_H / 3;
+    const WHITE = "#f2fbfd";
+    const dayW = gw / span;
+    const off = new Set(chart.off);
+    const letters = ["S", "M", "T", "W", "T", "F", "S"];
+    const centred = (candidates: string[], x: number, w: number, y: number, size: number) => {
+      doc.font("Helvetica-Bold").fontSize(size);
+      const label = candidates.find((c) => doc.widthOfString(c) <= w - 3);
+      if (label) write(label, x, y, size, { bold: true, color: WHITE, width: w, align: "center" });
+    };
+    const mark = (x: number, y0: number, y1: number) =>
+      doc.moveTo(x, y0).lineTo(x, y1).lineWidth(0.5).strokeColor(WHITE).stroke();
+    // the months of the chart, then the years they belong to
+    const months: Array<{ d: number; days: number; year: number; month: number }> = [];
+    for (let d = 0; d < span;) {
+      const date = new Date((from + d) * 86_400_000);
+      const inMonth =
+        new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate() -
+        date.getUTCDate() +
+        1;
+      const days = Math.min(span - d, inMonth);
+      months.push({ d, days, year: date.getUTCFullYear(), month: date.getUTCMonth() });
+      d += days;
+    }
+    for (const m of months) {
+      const x = gx + m.d * dayW;
+      const w = m.days * dayW;
+      if (m.d > 0) mark(x, top + band, top + 2 * band);
+      // every month is written the same way: three letters, one letter when even that does not fit
+      const name = MONTHS[m.month]!;
+      centred([name, name.slice(0, 1)], x, w, top + band + (band - 6.6) / 2, 6.6);
+    }
+    for (let i = 0; i < months.length;) {
+      let j = i;
+      while (j + 1 < months.length && months[j + 1]!.year === months[i]!.year) j += 1;
+      const x = gx + months[i]!.d * dayW;
+      const w = (months[j]!.d + months[j]!.days - months[i]!.d) * dayW;
+      if (months[i]!.d > 0) mark(x, top, top + band);
+      centred([String(months[i]!.year)], x, w, top + (band - 6.6) / 2, 6.6);
+      i = j + 1;
+    }
+    // the days: a darker cell for a day off, a letter for each day when it fits
+    for (let d = 0; d < span; d += 1) {
+      const date = new Date((from + d) * 86_400_000);
+      const x = gx + d * dayW;
+      if (off.has(date.toISOString().slice(0, 10)))
+        doc.rect(x, top + 2 * band, dayW, band).fill("#0a566b");
+      if (dayW >= 4.5)
+        centred([letters[date.getUTCDay()]!], x, dayW + 3, top + 2 * band + (band - 5.4) / 2, 5.4);
+    }
+    for (const y of [top + band, top + 2 * band])
+      doc
+        .moveTo(gx, y)
+        .lineTo(gx + gw, y)
+        .lineWidth(0.3)
+        .strokeColor(WHITE)
+        .stroke();
+    // a faint band for every day off down the whole chart
+    for (const iso of chart.off)
+      doc.rect(at(iso), top + GANTT_HEAD_H, dayW, bottom - top - GANTT_HEAD_H).fill("#e9eef1");
+    doc
+      .rect(gx, top + GANTT_HEAD_H, gw, bottom - top - GANTT_HEAD_H)
+      .lineWidth(0.5)
+      .strokeColor(INK.frame)
+      .stroke();
+    let y = top + GANTT_HEAD_H;
+    for (let r = page.from; r < page.to; r += 1) {
+      const bar = rows[r]!.bar;
+      if (r % 2 === 1) doc.save().fillOpacity(0.55).rect(gx, y, gw, rowH).fill("#f3f6f8").restore();
+      if (bar) {
+        const bx = at(bar.start);
+        const bw = Math.min(Math.max(1.5, at(bar.finish) - bx + gw / span), gx + gw - bx);
+        if (bar.tone === "activity" || bar.tone === "critical") {
+          // an activity is a thin bar
+          doc.rect(bx, y + 3.5, bw, 5).fill(BAR[bar.tone]!);
+        } else if (bw < 12) {
+          doc.rect(bx, y + 3.5, bw, 2.5).fill(BAR[bar.tone]!);
+        } else {
+          // a project, group or part is a thinner bar whose two ends curve down
+          const t = y + 3.5;
+          doc
+            .path(
+              `M${bx} ${t} H${bx + bw} V${t + 6} Q${bx + bw - 1.5} ${t + 4.2} ${bx + bw - 5} ${t + 2.5} H${bx + 5} Q${bx + 1.5} ${t + 4.2} ${bx} ${t + 6} Z`,
+            )
+            .fill(BAR[bar.tone]!);
+        }
+      }
+      y += rowH;
+    }
+  }
+
+  doc.end();
+  return done;
+}
+
+const alignRight = (kind: ColumnKind): boolean => kind !== "text" && kind !== "date";

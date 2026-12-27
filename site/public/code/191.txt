@@ -1,0 +1,165 @@
+// A tower: its plan seen from above, and what stands of it at a date of the sample project.
+import { MATERIAL as M } from "./materials";
+import { normalize, type Mesh, type V2, type V3 } from "./mesh";
+
+const STOREY = 3.3;
+const PODIUM = 6.5;
+
+export interface Stages {
+  /** The shares (0 to 1) of the frame, the block walls and the face that stand. */
+  frame: number;
+  walls: number;
+  face: number;
+}
+
+export interface Tower {
+  x: number;
+  z: number;
+  w: number;
+  floors: number;
+  face: number;
+  /** How much later than the first tower it is built, as a share of the project. */
+  lag: number;
+  foot: Foot;
+}
+
+interface Foot {
+  points: V2[];
+  /** The number of pieces of the curved front; 0 for a flat building. */
+  curve: number;
+}
+
+/** The outline of a building: a rectangle, its front bulging out when `bulge` is above 0. */
+export function plan(
+  x: number,
+  z: number,
+  w: number,
+  d: number,
+  bulge: number,
+  turn: number,
+): Foot {
+  const points: V2[] = [];
+  const pieces = bulge ? 22 : 1;
+  for (let i = 0; i <= pieces; i++) {
+    const t = i / pieces;
+    points.push([-w / 2 + w * t, d / 2 + bulge * (1 - (2 * t - 1) ** 2)]);
+  }
+  points.push([w / 2, -d / 2], [-w / 2, -d / 2]);
+  const c = Math.cos(turn);
+  const s = Math.sin(turn);
+  return {
+    points: points.map(([px, pz]): V2 => [x + px * c + pz * s, z - px * s + pz * c]),
+    curve: bulge ? pieces : 0,
+  };
+}
+
+const outward = (a: V2, b: V2): V3 => normalize([-(b[1] - a[1]), 0, b[0] - a[0]]);
+const next = (foot: Foot, i: number): V2 => foot.points[(i + 1) % foot.points.length]!;
+
+function floorPlate(mesh: Mesh, foot: Foot, y: number, material: number) {
+  const n = foot.points.length;
+  const mid = foot.points.reduce<V2>((s, p) => [s[0] + p[0] / n, s[1] + p[1] / n], [0, 0]);
+  foot.points.forEach((a, i) => {
+    const b = next(foot, i);
+    const centre: V3 = [mid[0], y, mid[1]];
+    mesh.quad([centre, [a[0], y, a[1]], [b[0], y, b[1]], centre], material);
+  });
+}
+
+/** The walls between two heights; `share` puts up only the first part of the way round. */
+function skin(mesh: Mesh, foot: Foot, low: number, high: number, material: number, share = 1) {
+  const p = foot.points;
+  const count = Math.ceil(p.length * share);
+  let along = 0;
+  p.forEach((a, i) => {
+    const b = next(foot, i);
+    if (i < count) {
+      const round = i < foot.curve;
+      mesh.wall(
+        a,
+        b,
+        low,
+        high,
+        material,
+        along,
+        round
+          ? [outward(p[Math.max(0, i - 1)]!, b), outward(a, p[Math.min(foot.curve, i + 2)]!)]
+          : undefined,
+      );
+    }
+    along += Math.hypot(b[0] - a[0], b[1] - a[1]);
+  });
+}
+
+function columns(mesh: Mesh, foot: Foot, low: number, high: number, size: number) {
+  foot.points.forEach((a, i) => {
+    const b = next(foot, i);
+    if (i < foot.curve) {
+      if (i % 4 === 0) mesh.box(a[0], low, a[1] - 0.5, size, high - low, size, M.CONCRETE);
+      return;
+    }
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    for (let k = 0; k <= length / 5.5; k++) {
+      const t = Math.min(1, (k * 5.5) / length);
+      const x = a[0] + (b[0] - a[0]) * t;
+      const z = a[1] + (b[1] - a[1]) * t;
+      mesh.box(x, low, z, size, high - low, size, M.CONCRETE);
+    }
+  });
+}
+
+/** The lift core rising ahead of the floors, with its yellow climbing form and starter posts. */
+function core(mesh: Mesh, tower: Tower, top: number) {
+  const { x, z, w } = tower;
+  mesh.box(x, top - 1, z - 2, w * 0.3, 8, 7, M.CONCRETE);
+  for (let k = 0; k < 3; k++)
+    mesh.box(x, top + 1.4 + k * 2.2, z - 2, w * 0.3 + 0.8, 0.35, 7.8, M.PAINT);
+  tower.foot.points.forEach((p, i) => {
+    if (i % 2 === 0) mesh.box(p[0], top, p[1], 0.25, 1.5, 0.25, M.PAINT);
+  });
+}
+
+/** The open lattice on top of a finished tower. */
+function crown(mesh: Mesh, foot: Foot, y: number) {
+  foot.points.forEach((a, i) => {
+    const b = next(foot, i);
+    mesh.box(a[0], y, a[1], 0.28, 3.4, 0.28, M.METAL);
+    for (const h of [1.6, 3.3]) mesh.beam([a[0], y + h, a[1]], [b[0], y + h, b[1]], 0.14, M.METAL);
+  });
+}
+
+/** Adds what stands of the tower and returns the height it has reached. */
+export function addTower(mesh: Mesh, tower: Tower, stages: Stages): number {
+  const foot = tower.foot;
+  const frame = stages.frame * tower.floors;
+  const face = stages.face * tower.floors;
+  const podium = Math.min(1, frame);
+  if (podium <= 0) return 0;
+  columns(mesh, foot, 0, PODIUM * podium, 0.9);
+  if (face > 0)
+    skin(
+      mesh,
+      foot,
+      0,
+      PODIUM * 0.94,
+      tower.face === M.STONE ? M.DARK : M.GLASS,
+      Math.min(1, face),
+    );
+  for (let i = 0; i < Math.ceil(frame); i++) {
+    const y = PODIUM + i * STOREY;
+    const part = Math.min(1, frame - i);
+    const clad = Math.max(0, Math.min(1, face - i));
+    const block = Math.max(0, Math.min(1, stages.walls * tower.floors - i));
+    if (clad < 1) columns(mesh, foot, y, y + STOREY * Math.min(1, part * 2), 0.55);
+    if (part > 0.5) {
+      skin(mesh, foot, y + STOREY - 0.45, y + STOREY, clad >= 1 ? M.METAL : M.CONCRETE);
+      floorPlate(mesh, foot, y + STOREY, M.CONCRETE);
+    }
+    if (clad < 1 && block > 0) skin(mesh, foot, y, y + STOREY - 0.45, M.BRICK, block);
+    if (clad > 0) skin(mesh, foot, y, y + STOREY, tower.face, clad);
+  }
+  const top = PODIUM + Math.min(tower.floors, frame) * STOREY;
+  if (stages.frame > 0 && stages.frame < 1) core(mesh, tower, top);
+  if (stages.face >= 1) crown(mesh, foot, PODIUM + tower.floors * STOREY);
+  return top;
+}

@@ -1,0 +1,70 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Button } from "./Button";
+import styles from "./ask.module.css";
+
+interface Question {
+  text: string;
+  yes: string;
+  no: string;
+  answer: (yes: boolean) => void;
+}
+
+let show: ((question: Question) => void) | null = null;
+
+/** Asks a yes or no question in the app's own pop-up, never in the browser's. */
+export function ask(text: string, { yes, no }: { yes: string; no: string }): Promise<boolean> {
+  return new Promise((answer) => {
+    if (show) show({ text, yes, no, answer });
+    else answer(false);
+  });
+}
+
+export const askLeave = (): Promise<boolean> =>
+  ask("Leave without saving?", { yes: "Leave", no: "Stay" });
+
+/** Draws the question; stands once, in the root layout. */
+export function AskHost() {
+  const [question, setQuestion] = useState<Question | null>(null);
+  const box = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    show = setQuestion;
+    return () => {
+      show = null;
+    };
+  }, []);
+  useEffect(() => {
+    if (question && !box.current?.open) box.current?.showModal();
+  }, [question]);
+
+  if (!question) return null;
+  const close = (yes: boolean) => {
+    setQuestion(null);
+    question.answer(yes);
+  };
+  return (
+    <dialog
+      ref={box}
+      className={styles.box}
+      aria-label={question.text}
+      // Escape means no
+      onCancel={(e) => {
+        e.preventDefault();
+        close(false);
+      }}
+    >
+      <p className={styles.text}>{question.text}</p>
+      <div className={styles.actions}>
+        {/* the safe answer has the focus, so Enter by habit loses nothing */}
+        <Button type="button" autoFocus onClick={() => close(false)}>
+          {question.no}
+        </Button>
+        <Button type="button" primary onClick={() => close(true)}>
+          {question.yes}
+        </Button>
+      </div>
+    </dialog>
+  );
+}

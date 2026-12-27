@@ -1,0 +1,6 @@
+import type { Unit } from "@/core/library";
+
+/** One word for one thing on every screen. */
+export function unitLabel(unit: Unit): string {
+  return unit === "m2" ? "m²" : unit === "m3" ? "m³" : unit;
+}

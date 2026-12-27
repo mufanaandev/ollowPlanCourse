@@ -1,0 +1,12 @@
+/** Where a project stands: a draft being built, a job in progress, a job that is finished. */
+export const PROJECT_STATUSES = ["draft", "active", "done"] as const;
+export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
+
+/** What a project is before anyone says otherwise, and what an older record without a status is. */
+export const DEFAULT_STATUS: ProjectStatus = "draft";
+
+export const STATUS_LABELS: Record<ProjectStatus, string> = {
+  draft: "Draft",
+  active: "Active",
+  done: "Done",
+};

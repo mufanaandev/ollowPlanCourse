@@ -1,0 +1,42 @@
+"use client";
+
+import { Barlow_Semi_Condensed } from "next/font/google";
+import { useState } from "react";
+import { SignInDialog } from "@/web/screens/login/SignInDialog";
+import { ThemeSwitch } from "@/web/ui/ThemeSwitch";
+import { HEIGHT, WIDTH } from "./picture/pen";
+import { usePicture } from "./usePicture";
+import styles from "./landing.module.css";
+
+// the drawn text uses real bold weights, which the rest of the app does not load
+const sans = Barlow_Semi_Condensed({ subsets: ["latin"], weight: ["400", "600", "700"] });
+
+/** The page before sign in: a site being built as the figures follow it, and the way in. */
+export function LandingScreen({ next, askNow }: { next: string; askNow: boolean }) {
+  const [signingIn, setSigningIn] = useState(askNow);
+  const { stage, scene, sheet } = usePicture(sans.style.fontFamily);
+
+  return (
+    <main className={`${styles.page} ${sans.className}`}>
+      <h1 className={styles.hidden}>Ollow Plan: scope, time and cost</h1>
+      <div ref={stage} className={styles.stage}>
+        <canvas ref={scene} className={styles.scene} width={2184} height={723} aria-hidden="true" />
+        <canvas
+          ref={sheet}
+          className={styles.sheet}
+          width={WIDTH * 1.5}
+          height={HEIGHT * 1.5}
+          role="img"
+          aria-label="A sample project: its schedule, budget and earned value as it is built"
+        />
+        <div className={styles.theme}>
+          <ThemeSwitch />
+        </div>
+        <button type="button" className={styles.open} onClick={() => setSigningIn(true)}>
+          Sign in
+        </button>
+      </div>
+      {signingIn ? <SignInDialog next={next} onClose={() => setSigningIn(false)} /> : null}
+    </main>
+  );
+}

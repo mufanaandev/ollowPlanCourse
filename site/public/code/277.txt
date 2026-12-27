@@ -1,0 +1,24 @@
+.box {
+  width: min(360px, calc(100vw - 2 * var(--gutter)));
+  margin: auto;
+  padding: var(--space-6);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text-strong);
+}
+
+.box::backdrop {
+  background: var(--backdrop);
+}
+
+.text {
+  margin: 0 0 var(--space-6);
+  font-size: var(--type-l);
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}

@@ -1,0 +1,22 @@
+import { activitiesOf, validateSheet, type Sheet } from "@/core/sheet";
+import { InvalidInputError } from "./errors";
+
+/**
+ * The rules for replacing a saved sheet (the Library's or a project's): it must be usable, an
+ * activity code that exists never changes, and the next code never goes back. The codes are given
+ * by the server's rules, never by the browser. Throws InvalidInputError with a plain message.
+ */
+export function checkSheetChange(saved: Sheet, next: Sheet): void {
+  const was = new Map(activitiesOf(saved).map((a) => [a.id, a.code]));
+  for (const a of activitiesOf(next))
+    if (was.has(a.id) && was.get(a.id) !== a.code)
+      throw new InvalidInputError("An activity code cannot be changed");
+  try {
+    validateSheet(next, saved);
+  } catch (error) {
+    if (error instanceof RangeError) throw new InvalidInputError(error.message);
+    throw error;
+  }
+  if (next.nextCode < saved.nextCode)
+    throw new InvalidInputError("The next activity code cannot go back");
+}

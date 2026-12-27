@@ -1,0 +1,92 @@
+import { cashFlow, roundCents, type Cents, type PaymentTerms } from "@/core/engine";
+
+type Costs = readonly { month: string; costCents: Cents }[];
+
+/** The price split into what the work costs, the overhead on it and the profit on top. */
+export interface PriceSplit {
+  costCents: Cents;
+  overheadCents: Cents;
+  profitCents: Cents;
+  priceCents: Cents;
+}
+
+/** Cost, overhead and profit as the Cash flow works them out (overhead first, profit on the sum); the three add up to the price. */
+export function priceSplit(costs: Costs, terms: PaymentTerms): PriceSplit {
+  const costCents = costs.reduce((s, c) => s + c.costCents, 0);
+  const withOverhead = roundCents(costCents * (1 + terms.overheadPercent / 100));
+  const priceCents = cashFlow(costs, terms).priceCents;
+  return {
+    costCents,
+    overheadCents: withOverhead - costCents,
+    profitCents: priceCents - withOverhead,
+    priceCents,
+  };
+}
+
+/** The month after "YYYY-MM". */
+const after = (month: string): string => {
+  const [year, number] = month.split("-").map(Number) as [number, number];
+  return number === 12 ? `${year + 1}-01` : `${year}-${String(number + 1).padStart(2, "0")}`;
+};
+
+/** Months in order, joined into stretches of months that follow each other. */
+export function monthRuns(months: readonly string[]): Array<{ from: string; to: string }> {
+  const runs: Array<{ from: string; to: string }> = [];
+  for (const month of months) {
+    const last = runs[runs.length - 1];
+    if (last && after(last.to) === month) last.to = month;
+    else runs.push({ from: month, to: month });
+  }
+  return runs;
+}
+
+/** What the user can do about the money he has to carry, worked out by running the Cash flow again with other terms. */
+export interface CashAdvice {
+  /** The months the balance is below zero. */
+  shortMonths: string[];
+  /** How much less money has to be carried for 10 points more of Advance; null when nothing is short or the terms leave no room for them. */
+  perTenAdvance: Cents | null;
+  /** The smallest Advance % that leaves no month short; null when nothing is short, or none does. */
+  advanceToClear: number | null;
+  /** The money to carry if the client paid one month later than now; null at the largest delay. */
+  carryIfLater: Cents | null;
+  /** The most money the client holds back (all the retention), and the month it comes back; null with no retention. */
+  retention: { cents: Cents; backIn: string | null } | null;
+}
+
+export const MAX_ADVANCE = 100;
+export const MAX_DELAY = 24;
+
+export function cashAdvice(costs: Costs, terms: PaymentTerms): CashAdvice {
+  const flow = cashFlow(costs, terms);
+  const needed = (t: PaymentTerms) => cashFlow(costs, t).neededCents;
+  const short = flow.neededCents > 0;
+  // Advance and Retention come out of the same payments, so the Retention limits the Advance
+  const mostAdvance = MAX_ADVANCE - terms.retentionPercent;
+  let advanceToClear: number | null = null;
+  if (short)
+    for (let a = terms.advancePercent + 1; a <= mostAdvance; a += 1)
+      if (needed({ ...terms, advancePercent: a }) === 0) {
+        advanceToClear = a;
+        break;
+      }
+  const more = terms.advancePercent + 10;
+  const held = flow.months.reduce((s, m) => s + m.retentionCents, 0);
+  const lastPayment = costs.length - 1 + terms.payDelayMonths;
+  return {
+    shortMonths: flow.months.filter((m) => m.balanceCents < 0).map((m) => m.month),
+    perTenAdvance:
+      short && more <= mostAdvance
+        ? flow.neededCents - needed({ ...terms, advancePercent: more })
+        : null,
+    advanceToClear,
+    carryIfLater:
+      terms.payDelayMonths < MAX_DELAY
+        ? needed({ ...terms, payDelayMonths: terms.payDelayMonths + 1 })
+        : null,
+    retention:
+      held > 0
+        ? { cents: held, backIn: flow.months[lastPayment + terms.retentionMonths]?.month ?? null }
+        : null,
+  };
+}

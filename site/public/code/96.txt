@@ -1,0 +1,32 @@
+import type { IsoDate } from "@/core/engine/calendar";
+import { boqReport } from "./boq";
+import { budgetReport } from "./budget";
+import { cashflowReport } from "./cashflow";
+import { earnedReport } from "./earned";
+import { manpowerReport } from "./manpower";
+import { resourcesReport } from "./resources";
+import { scheduleReport } from "./schedule";
+import type { ReportData, ReportInput, ReportKind } from "./types";
+
+export * from "./types";
+export { cellText, dayMonth, dollars, monthName } from "./format";
+
+/** One report of a project, worked out the way its page works it out; `today` is the status date when none was chosen. */
+export function buildReport(kind: ReportKind, input: ReportInput, today: IsoDate): ReportData {
+  switch (kind) {
+    case "boq":
+      return boqReport(input);
+    case "schedule":
+      return scheduleReport(input);
+    case "resources":
+      return resourcesReport(input);
+    case "manpower":
+      return manpowerReport(input);
+    case "budget":
+      return budgetReport(input);
+    case "cashflow":
+      return cashflowReport(input);
+    case "earned":
+      return earnedReport(input, today);
+  }
+}

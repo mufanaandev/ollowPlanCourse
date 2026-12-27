@@ -1,0 +1,55 @@
+import "server-only";
+import type { SettingsState, WorkerId, WorkerUse } from "@/core/library/workers";
+import { resolveWorkTypes } from "@/core/productivity/merge";
+import { getDb, projectsOf, type ProjectDoc } from "./db";
+import { InvalidInputError, NotFoundError } from "./errors";
+import { getProductivity } from "./productivity";
+import { deleteWorkerSchema, parseInput } from "./schemas";
+import { readSettingsAt, writeSettingsChecked } from "./workers";
+
+/** The workers a saved project holds anything of. */
+export function workersOfProject(
+  doc: Pick<ProjectDoc, "productivity" | "schedule">,
+): Set<WorkerId> {
+  const { productivity, schedule } = doc;
+  return new Set([
+    ...Object.values(productivity?.base ?? {}).flatMap((line) => Object.keys(line.perWorker)),
+    ...Object.values(productivity?.edits ?? {}).flatMap((line) => Object.keys(line.trades)),
+    ...Object.values(schedule?.crew ?? {}).flatMap((activity) => Object.keys(activity)),
+    ...Object.keys(schedule?.available ?? {}),
+  ]);
+}
+
+/** The use of every worker that is used anywhere; a worker not listed is used nowhere. */
+export async function workerUse(userId: string): Promise<Record<WorkerId, WorkerUse>> {
+  const use: Record<WorkerId, WorkerUse> = {};
+  const of = (id: WorkerId) => (use[id] ??= { workTypes: 0, projects: 0 });
+  for (const type of resolveWorkTypes(await getProductivity(userId)))
+    for (const id of Object.keys(type.perWorker)) of(id).workTypes += 1;
+  const projects = projectsOf(await getDb()).find(
+    { userId },
+    { projection: { productivity: 1, schedule: 1 } },
+  );
+  for await (const doc of projects) for (const id of workersOfProject(doc)) of(id).projects += 1;
+  return use;
+}
+
+/** Only the user's own can go, and only while nothing uses it: nothing that was typed is lost. */
+export async function deleteWorker(
+  userId: string,
+  id: string,
+  input: unknown,
+): Promise<SettingsState> {
+  const { revision } = parseInput(deleteWorkerSchema, input);
+  const { workers, units } = await readSettingsAt(userId, revision);
+  if (!workers.some((w) => w.id === id)) throw new NotFoundError();
+  if ((await workerUse(userId))[id]) throw new InvalidInputError("This worker is in use");
+  return writeSettingsChecked(
+    userId,
+    revision,
+    { workers, units },
+    { workers: workers.filter((w) => w.id !== id), units },
+    async () => Boolean((await workerUse(userId))[id]),
+    "This worker is in use",
+  );
+}

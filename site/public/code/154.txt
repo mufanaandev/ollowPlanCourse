@@ -1,0 +1,90 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useState, type FormEvent } from "react";
+import { Button } from "@/web/ui/Button";
+import list from "@/web/ui/list.module.css";
+import { Card, State } from "./parts";
+import { PasswordInput } from "./PasswordInput";
+import { failure, send } from "./send";
+import styles from "./account.module.css";
+
+interface Errors {
+  current?: string;
+  next?: string;
+  form?: string;
+}
+
+export function PasswordCard({ min }: { min: number }) {
+  const router = useRouter();
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [again, setAgain] = useState("");
+  const [sending, setSending] = useState(false);
+  const [errors, setErrors] = useState<Errors>({});
+  const [done, setDone] = useState(false);
+  const long = next.length >= min;
+  const same = next !== "" && next === again;
+
+  async function change(event: FormEvent) {
+    event.preventDefault();
+    setSending(true);
+    setErrors({});
+    setDone(false);
+    const result = await send("/api/account/password", "POST", { current, next });
+    setSending(false);
+    if (result.ok) {
+      setCurrent("");
+      setNext("");
+      setAgain("");
+      setDone(true);
+      return router.refresh();
+    }
+    if (result.status !== 400) return setErrors({ form: failure(result.status) });
+    setErrors(
+      result.fields.includes("next")
+        ? { next: next === current ? "Choose a different one" : "The new password is too short" }
+        : { current: "Wrong password" },
+    );
+  }
+
+  return (
+    <Card title="Password">
+      <form className={`${list.form} ${styles.fillForm}`} onSubmit={change} noValidate>
+        <PasswordInput
+          label="Current password"
+          complete="current-password"
+          value={current}
+          onChange={setCurrent}
+          error={errors.current}
+        />
+        <PasswordInput
+          label="New password"
+          complete="new-password"
+          value={next}
+          onChange={setNext}
+          error={errors.next}
+        />
+        <PasswordInput
+          label="Repeat new password"
+          complete="new-password"
+          value={again}
+          onChange={setAgain}
+        />
+        <div className={styles.rules}>
+          <State level={long ? "good" : "warn"}>{min} characters or more</State>
+          <State level={same ? "good" : "warn"}>Both are the same</State>
+        </div>
+        <Button primary type="submit" disabled={sending || !current || !long || !same}>
+          Change password
+        </Button>
+      </form>
+      {errors.form ? (
+        <p className={list.failed} role="alert">
+          {errors.form}
+        </p>
+      ) : null}
+      {done ? <p role="status">Password changed</p> : null}
+    </Card>
+  );
+}

@@ -1,0 +1,117 @@
+/**
+ * Money out and money in, month by month.
+ *
+ *   price     = cost x (1 + overhead %) x (1 + profit %), spread over the months like the cost
+ *   certified = the month's share of the price
+ *   received  = certified - retention - advance recovery, `payDelayMonths` later
+ *   advance   = price x advance %, received in the first month
+ *   retention = returned `retentionMonths` after the last payment
+ *   balance   = all received so far - all cost so far
+ *
+ * Cost counts as paid in the month the work is done.
+ */
+import { allocateCents, type Cents, roundCents } from "./money";
+
+export interface PaymentTerms {
+  overheadPercent: number;
+  profitPercent: number;
+  advancePercent: number;
+  retentionPercent: number;
+  payDelayMonths: number;
+  retentionMonths: number;
+}
+
+export const DEFAULT_TERMS: PaymentTerms = {
+  overheadPercent: 0,
+  profitPercent: 0,
+  advancePercent: 0,
+  retentionPercent: 0,
+  payDelayMonths: 1,
+  retentionMonths: 0,
+};
+
+/** Advance and Retention are both taken from each payment, so together they are at most 100. */
+export const TOO_MUCH_HELD = "Advance and Retention together cannot pass 100%";
+
+export interface CashMonth {
+  /** "YYYY-MM" */
+  month: string;
+  costCents: Cents;
+  certifiedCents: Cents;
+  retentionCents: Cents;
+  recoveryCents: Cents;
+  receivedCents: Cents;
+  costToDateCents: Cents;
+  receivedToDateCents: Cents;
+  balanceCents: Cents;
+}
+
+export interface CashFlow {
+  priceCents: Cents;
+  months: CashMonth[];
+  /** The most money the contractor has to carry; zero when never short. */
+  neededCents: Cents;
+  /** When that is; null when never short. */
+  neededMonth: string | null;
+}
+
+const nextMonth = (month: string): string => {
+  const [year, number] = month.split("-").map(Number);
+  return number === 12 ? `${year + 1}-01` : `${year}-${String(number + 1).padStart(2, "0")}`;
+};
+
+const share = (total: Cents, weights: readonly Cents[]): Cents[] =>
+  total === 0 ? weights.map(() => 0) : allocateCents(total, weights);
+
+export function cashFlow(
+  costs: readonly { month: string; costCents: Cents }[],
+  terms: PaymentTerms,
+): CashFlow {
+  if (costs.length === 0) return { priceCents: 0, months: [], neededCents: 0, neededMonth: null };
+  const cost = costs.reduce((sum, m) => sum + m.costCents, 0);
+  const withOverhead = roundCents(cost * (1 + terms.overheadPercent / 100));
+  const price = roundCents(withOverhead * (1 + terms.profitPercent / 100));
+  const weights = costs.map((m) => m.costCents);
+  const certified = share(price, weights);
+  const retention = share(roundCents((price * terms.retentionPercent) / 100), certified);
+  const advance = roundCents((price * terms.advancePercent) / 100);
+  const recovery = share(advance, certified);
+
+  const lastPayment = costs.length - 1 + terms.payDelayMonths;
+  const length = Math.max(costs.length, lastPayment + terms.retentionMonths + 1);
+  const received = new Array<Cents>(length).fill(0);
+  received[0] += advance;
+  certified.forEach((value, i) => {
+    received[i + terms.payDelayMonths] += value - retention[i] - recovery[i];
+  });
+  received[lastPayment + terms.retentionMonths] += retention.reduce((sum, r) => sum + r, 0);
+
+  const months: CashMonth[] = [];
+  let month = costs[0].month;
+  let spent = 0;
+  let paid = 0;
+  for (let i = 0; i < length; i++) {
+    const costCents = costs[i]?.costCents ?? 0;
+    spent += costCents;
+    paid += received[i];
+    months.push({
+      month,
+      costCents,
+      certifiedCents: certified[i] ?? 0,
+      retentionCents: retention[i] ?? 0,
+      recoveryCents: recovery[i] ?? 0,
+      receivedCents: received[i],
+      costToDateCents: spent,
+      receivedToDateCents: paid,
+      balanceCents: paid - spent,
+    });
+    month = nextMonth(month);
+  }
+  const lowest = months.reduce((low, m) => (m.balanceCents < low.balanceCents ? m : low));
+  return {
+    priceCents: price,
+    months,
+    neededCents: Math.max(0, -lowest.balanceCents),
+    neededMonth: lowest.balanceCents < 0 ? lowest.month : null,
+  };
+}

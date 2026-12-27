@@ -1,0 +1,25 @@
+import { connection } from "next/server";
+import { requirePageUser } from "@/server/page-auth";
+import { getLibrary } from "@/server/library";
+import { getSettings } from "@/server/workers";
+import { allUnits } from "@/core/library/units";
+import { UnitsProvider } from "@/web/ui/UnitsContext";
+import { SheetScreen } from "@/web/screens/sheet/SheetScreen";
+
+export default async function LibraryPage() {
+  await connection(); // the Library changes per request: never prerender it
+  const user = await requirePageUser("/library");
+  const library = await getLibrary(user.id);
+
+  // a saved change brings a new revision: the screen starts again from what the server holds
+  return (
+    <UnitsProvider units={allUnits((await getSettings(user.id)).units)}>
+      <SheetScreen
+        key={library.revision}
+        saved={library}
+        endpoint="/api/library"
+        active="library"
+      />
+    </UnitsProvider>
+  );
+}

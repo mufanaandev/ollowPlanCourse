@@ -1,0 +1,68 @@
+import Link from "next/link";
+import type { ReactNode } from "react";
+import styles from "./AppShell.module.css";
+import { BrandMark } from "./BrandMark";
+import { SignOutButton } from "./SignOutButton";
+import { ThemeSwitch } from "./ThemeSwitch";
+
+const TABS = [
+  { id: "projects", href: "/", label: "Projects" },
+  { id: "library", href: "/library", label: "Library" },
+  { id: "productivity", href: "/productivity", label: "Productivity" },
+  { id: "settings", href: "/settings", label: "Settings" },
+] as const;
+
+interface Props {
+  active: (typeof TABS)[number]["id"] | "account";
+  /** The screen's search box, shown in the top bar. */
+  tools?: ReactNode;
+  /** A narrow strip down the left of the screen: the pages of a project. */
+  rail?: ReactNode;
+  children: ReactNode;
+}
+
+/** The frame of every screen: one top bar with the name, the screens, the search and the theme. */
+export function AppShell({ active, tools, rail, children }: Props) {
+  return (
+    <div className={styles.shell}>
+      <header className={styles.bar}>
+        <span className={styles.brand}>
+          <BrandMark className={styles.mark} />
+          Ollow Plan
+        </span>
+        <nav className={styles.tabs} aria-label="Main">
+          {TABS.map((tab) => (
+            <Link
+              key={tab.id}
+              href={tab.href}
+              className={styles.tab}
+              aria-current={tab.id === active ? "page" : undefined}
+            >
+              {tab.label}
+            </Link>
+          ))}
+        </nav>
+        {tools ? <div className={styles.tools}>{tools}</div> : null}
+        <div className={styles.theme}>
+          <ThemeSwitch />
+          <Link
+            href="/two-factor"
+            className={styles.tab}
+            aria-current={active === "account" ? "page" : undefined}
+          >
+            My account
+          </Link>
+          <SignOutButton className={styles.tab} />
+        </div>
+      </header>
+      {rail ? (
+        <main className={`${styles.main} ${styles.withRail}`}>
+          <div className={styles.rail}>{rail}</div>
+          <div className={styles.content}>{children}</div>
+        </main>
+      ) : (
+        <main className={styles.main}>{children}</main>
+      )}
+    </div>
+  );
+}

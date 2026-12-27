@@ -1,0 +1,58 @@
+"use client";
+
+import { useId, useRef } from "react";
+import type { Cents } from "@/core/engine";
+import { Button } from "@/web/ui/Button";
+import type { How } from "./how";
+import styles from "./how.module.css";
+
+interface Props {
+  /** The name of the row, the title of the pop up. */
+  title: string;
+  how: How;
+  money: (cents: Cents) => string;
+  month: (month: string) => string;
+}
+
+/** The few words of a row; a click shows the sentence and the figures above them. */
+export function HowWord({ title, how, money, month }: Props) {
+  const id = useId();
+  const box = useRef<HTMLDivElement>(null);
+  return (
+    <>
+      <button
+        type="button"
+        className={styles.word}
+        onClick={(event) => {
+          const word = event.currentTarget.getBoundingClientRect();
+          const popup = box.current!;
+          popup.style.left = `${word.left}px`;
+          popup.style.bottom = `${window.innerHeight - word.top + 8}px`;
+          popup.togglePopover();
+        }}
+      >
+        {how.word}
+      </button>
+      <div ref={box} id={id} popover="auto" className={styles.popup} aria-labelledby={`${id}t`}>
+        <div className={styles.head}>
+          <strong id={`${id}t`}>{title}</strong>
+          <Button type="button" onClick={() => box.current?.hidePopover()}>
+            Close
+          </Button>
+        </div>
+        <p>{how.text}</p>
+        {how.month ? (
+          <dl>
+            <div className={styles.when}>{month(how.month)}</div>
+            {how.lines.map((line) => (
+              <div key={line.label} className={line.total ? styles.total : styles.line}>
+                <dt>{line.label}</dt>
+                <dd>{money(line.cents)}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : null}
+      </div>
+    </>
+  );
+}

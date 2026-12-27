@@ -1,0 +1,8 @@
+import { linesInSheet, pricedLines, type Sheet } from "@/core/sheet";
+import { formatNumber } from "@/core/format";
+
+/** The two line counts of a screen: every line written, and those of them with a unit and a rate. */
+export const lineFigures = (sheet: Sheet) => [
+  { label: "Lines", value: formatNumber(linesInSheet(sheet), 0) },
+  { label: "Priced lines", value: formatNumber(pricedLines(sheet), 0) },
+];

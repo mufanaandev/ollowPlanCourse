@@ -1,0 +1,12 @@
+import type { Sheet } from "@/core/sheet";
+import data from "./sheet.json";
+
+/**
+ * The ready BOQ a Library starts from: our own list of groups, parts, activities and lines, with
+ * the units and no quantities. The rates are general estimates for the Somali market in US dollars
+ * (confidence low); the user edits all of it. Not part of `@/library`, so a screen that needs a unit
+ * label does not carry it.
+ */
+export const BUILTIN_SHEET = data as unknown as Sheet;
+export const BUILTIN_SHEET_SOURCE = "estimate";
+export const BUILTIN_SHEET_CONFIDENCE = "low";

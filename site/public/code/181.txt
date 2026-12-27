@@ -1,0 +1,54 @@
+// The top of the page: the name, the line under it all, and the figures at the status date.
+import { actual, BAC, date, earned, money, planned } from "./sample";
+import { COLOR, WIDTH, type Pen } from "./pen";
+
+function brand({ g, box, text }: Pen) {
+  g.fillStyle = COLOR.accent;
+  g.beginPath();
+  g.roundRect(14, 11, 22, 22, 5);
+  g.fill();
+  box(17, 16, 9, 3, "#fff");
+  box(21, 20.5, 9, 3, "#fff");
+  box(25, 25, 8, 3, COLOR.brandGold);
+  text("OLLOW PLAN", 46, 27, { color: COLOR.accent, size: 17, space: 5 });
+}
+
+export function drawHeader(pen: Pen, p: number) {
+  const { box, rim, line, text } = pen;
+  box(0, 0, WIDTH, 84, COLOR.bg);
+  box(0, 0, WIDTH, 44, COLOR.panel);
+  line(0, 44, WIDTH, 44, COLOR.line);
+  brand(pen);
+  ["SCOPE", "TIME", "COST"].forEach((word, i) =>
+    text(word, 630 + i * 98, 28, {
+      color: COLOR.accent,
+      size: 15,
+      align: "center",
+      space: 5,
+    }),
+  );
+  for (const x of [681, 776]) box(x, 14, 1, 17, COLOR.strong);
+
+  const spi = Math.round((earned(p) / Math.max(1, planned(p))) * 100) / 100;
+  const cpi = Math.round((earned(p) / Math.max(1, actual(p))) * 100) / 100;
+  const index = (v: number) => (p ? v.toFixed(2) : "—");
+  const colorOf = (v: number) => (v >= 1 ? COLOR.good : COLOR.bad);
+  const cells: [string, string, string, number][] = [
+    ["BUDGET", money(BAC), COLOR.ink, 233],
+    ["STATUS DATE", date(p), COLOR.ink, 253],
+    ["PLANNED", money(planned(p)), COLOR.plan, 220],
+    ["EARNED", money(earned(p)), COLOR.accent, 220],
+    ["ACTUAL COST", money(actual(p)), COLOR.actual, 244],
+    ["SPI", index(spi), colorOf(spi), 134],
+    ["CPI", index(cpi), colorOf(cpi), 134],
+  ];
+  // the first and the last cell stand on the sides of the 3D picture
+  let x = 0;
+  for (const [label, value, color, width] of cells) {
+    box(x, 50, width, 28, COLOR.panel);
+    rim(x, 50, width, 28);
+    text(label, x + 9, 68, { color: COLOR.muted, size: 11, space: 1.5 });
+    text(value, x + width - 8, 70, { color, size: 16, align: "right", mono: true });
+    x += width + 3;
+  }
+}

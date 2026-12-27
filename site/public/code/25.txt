@@ -1,0 +1,6 @@
+import { protectedRoute, readJson } from "@/server/http";
+import { createWorkType } from "@/server/productivity";
+
+export const POST = protectedRoute("productivity:write", async ({ request, user }) =>
+  createWorkType(user.id, await readJson(request)),
+);

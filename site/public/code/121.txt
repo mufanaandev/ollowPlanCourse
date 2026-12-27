@@ -1,0 +1,70 @@
+import "server-only";
+import { z } from "zod";
+import { AuthError, type Role } from "./auth";
+import { hashPassword, PASSWORD_MAX, PASSWORD_MIN, verifyPassword } from "./credentials";
+import type { UserDoc } from "./db";
+import { InvalidInputError, NotFoundError, TooManyAttemptsError } from "./errors";
+import { clearAttempts, countAttempt } from "./rate-limit";
+import { recordEvent } from "./security-log";
+import { createSession, endAllSessions, endOne, endOthers } from "./sessions";
+import { findUser } from "./two-factor";
+
+const passwordSchema = z.strictObject({
+  current: z.string().min(1).max(PASSWORD_MAX),
+  next: z.string().min(PASSWORD_MIN).max(PASSWORD_MAX),
+});
+const confirmSchema = z.strictObject({ password: z.string().min(1).max(PASSWORD_MAX) });
+
+/** A browser left signed in must not be enough: these changes ask for the password again. */
+async function checkPassword(user: UserDoc, password: string, field: string): Promise<void> {
+  const tries = `password:${user._id.toHexString()}`;
+  if ((await countAttempt(tries)) > 10) throw new TooManyAttemptsError();
+  if (!(await verifyPassword(password, user.passwordHash)))
+    throw new InvalidInputError("Wrong password", [field]);
+  await clearAttempts(tries);
+}
+
+/** A new password ends every session; the caller gets a new one. */
+export async function changePassword(
+  userId: string,
+  input: unknown,
+  device?: string,
+): Promise<{ token: string }> {
+  const parsed = passwordSchema.safeParse(input);
+  if (!parsed.success)
+    throw new InvalidInputError("Invalid request", [String(parsed.error.issues[0].path[0])]);
+  const { users, user } = await findUser(userId);
+  await checkPassword(user, parsed.data.current, "current");
+  const passwordHash = await hashPassword(parsed.data.next);
+  await users.updateOne({ _id: user._id }, { $set: { passwordHash } });
+  await endAllSessions(userId);
+  await recordEvent("password_changed", { userId });
+  return { token: await createSession(userId, device) };
+}
+
+export async function endOtherSessions(userId: string, token: string | undefined) {
+  // without a session of our own there is nothing to keep
+  if (!token) throw new AuthError(401);
+  const ended = await endOthers(userId, token);
+  await recordEvent("other_sessions_ended", { userId });
+  return { ended };
+}
+
+export async function endOneSession(userId: string, id: string, token: string | undefined) {
+  if (!token) throw new AuthError(401);
+  if (!(await endOne(userId, id, token))) throw new NotFoundError();
+  await recordEvent("other_sessions_ended", { userId });
+  return { ended: 1 };
+}
+
+/** A student may turn the second factor off; an owner always keeps it. */
+export async function turnOffTwoFactor(userId: string, role: Role, input: unknown) {
+  if (role !== "student") throw new AuthError(403);
+  const parsed = confirmSchema.safeParse(input);
+  if (!parsed.success) throw new InvalidInputError("Invalid request", ["password"]);
+  const { users, user } = await findUser(userId);
+  await checkPassword(user, parsed.data.password, "password");
+  await users.updateOne({ _id: user._id }, { $unset: { totp: "", pendingSecret: "" } });
+  await recordEvent("two_factor_off", { userId });
+  return { off: true };
+}

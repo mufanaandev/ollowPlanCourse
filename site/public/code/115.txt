@@ -1,0 +1,45 @@
+import type { SheetActivity, SheetGroup, SheetLine, SheetPart } from "./types";
+
+/** The words of a search box: lower case, split at spaces, empty ones dropped. */
+export const searchWords = (query: string): string[] =>
+  query.toLowerCase().split(/\s+/).filter(Boolean);
+
+/** The text a search looks in above the lines: group, part, activity name and Activity ID. */
+const levelsText = (group: SheetGroup, part: SheetPart, activity: SheetActivity): string[] => [
+  group.name,
+  part.name ?? "",
+  String(activity.code),
+  activity.name,
+];
+
+/**
+ * True when every word is found in the names above an activity. It lets an activity that has no
+ * lines yet be found by its name.
+ */
+export function matchesLevels(
+  words: readonly string[],
+  group: SheetGroup,
+  part: SheetPart,
+  activity: SheetActivity,
+): boolean {
+  const text = levelsText(group, part, activity).join(" ").toLowerCase();
+  return words.length > 0 && words.every((word) => text.includes(word));
+}
+
+/**
+ * True when every word is found in the line or in the levels above it: group, part, activity name
+ * and Activity ID, line text and trade. So the name of an activity finds all its lines.
+ */
+export function matchesSearch(
+  words: readonly string[],
+  group: SheetGroup,
+  part: SheetPart,
+  activity: SheetActivity,
+  line: SheetLine,
+): boolean {
+  if (words.length === 0) return true;
+  const text = [...levelsText(group, part, activity), line.text, line.trade]
+    .join(" ")
+    .toLowerCase();
+  return words.every((word) => text.includes(word));
+}

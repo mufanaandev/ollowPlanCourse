@@ -1,0 +1,6 @@
+import { turnOffTwoFactor } from "@/server/account";
+import { protectedRoute, readJson } from "@/server/http";
+
+export const POST = protectedRoute("account:self", async ({ request, user }) =>
+  turnOffTwoFactor(user.id, user.role, await readJson(request)),
+);

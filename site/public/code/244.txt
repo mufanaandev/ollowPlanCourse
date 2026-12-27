@@ -1,0 +1,58 @@
+"use client";
+
+import { useState } from "react";
+import { TextField } from "@/web/ui/fields";
+import { parseDecimal } from "@/core/format";
+import { useInvalidField } from "./invalid";
+
+interface Props {
+  label: string;
+  value: number;
+  onChange: (value: number) => void;
+  /** The range that is accepted, when not every number is. */
+  min?: number;
+  max?: number;
+  /** Only whole numbers. */
+  whole?: boolean;
+  /** How the typed text is read; a plain number when left out. */
+  parse?: (text: string) => number | undefined;
+  /** What a refused value is told, when the range above does not say it. */
+  refusal?: string;
+}
+
+const textOf = (value: number) => (value === 0 ? "" : String(Number(value.toFixed(4))));
+
+/**
+ * A quantity or a count. Empty means zero. The typed text is kept (so "12." can be typed); only a
+ * usable number is passed on. Give it a new `key` to show a value changed elsewhere.
+ */
+export function QtyField(props: Props) {
+  const { label, value, onChange, min = 0, max, whole, parse = parseDecimal, refusal } = props;
+  const [text, setText] = useState(() => textOf(value));
+  const read = (typed: string) => (typed.trim() === "" ? 0 : parse(typed));
+  const fits = (number: number | undefined): number is number =>
+    number !== undefined &&
+    number >= min &&
+    (max === undefined || number <= max) &&
+    (!whole || Number.isInteger(number));
+  const bad = !fits(read(text));
+  useInvalidField(bad);
+  const range =
+    refusal ??
+    (max === undefined
+      ? "Use a number, 0 or more"
+      : `${whole ? "Whole number, " : ""}${min} to ${max}`);
+  return (
+    <TextField
+      label={label}
+      numeric
+      value={text}
+      error={bad ? range : undefined}
+      onChange={(next) => {
+        setText(next);
+        const number = read(next);
+        if (fits(number)) onChange(number);
+      }}
+    />
+  );
+}

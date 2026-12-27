@@ -1,0 +1,6 @@
+import { protectedRoute, readJson } from "@/server/http";
+import { setLineWorkType } from "@/server/productivity";
+
+export const PATCH = protectedRoute("productivity:write", async ({ request, user }) =>
+  setLineWorkType(user.id, await readJson(request)),
+);

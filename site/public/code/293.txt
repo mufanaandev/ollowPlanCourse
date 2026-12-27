@@ -1,0 +1,19 @@
+"use client";
+
+import { useSyncExternalStore } from "react";
+
+const noSubscription = () => () => {};
+
+/** The day of a moment on the clock of the person at the screen (YYYY-MM-DD). */
+export function localDay(d: Date): string {
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+}
+
+/** Today on that clock. */
+export const localToday = (): string => localDay(new Date());
+
+/** Today as the browser knows it; empty while the server draws the page, so the two agree. */
+export function useToday(): string {
+  return useSyncExternalStore(noSubscription, localToday, () => "");
+}

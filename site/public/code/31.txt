@@ -1,0 +1,6 @@
+import { protectedRoute, readJson } from "@/server/http";
+import { createWorker } from "@/server/workers";
+
+export const POST = protectedRoute("settings:write", async ({ request, user }) =>
+  createWorker(user.id, await readJson(request)),
+);

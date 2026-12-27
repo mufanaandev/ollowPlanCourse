@@ -1,0 +1,12 @@
+import { deviceName } from "@/core/account/device";
+import { clientIp } from "@/server/client-ip";
+import { publicRoute, readJson, Reply } from "@/server/http";
+import { logIn } from "@/server/login";
+import { sessionCookie } from "@/server/sessions";
+
+export const POST = publicRoute(async (request) => {
+  const device = deviceName(request.headers.get("user-agent"));
+  const result = await logIn(await readJson(request), clientIp(request), device);
+  if ("needsCode" in result) return result;
+  return new Reply({ setupTwoFactor: result.setupTwoFactor }, sessionCookie(result.token));
+});

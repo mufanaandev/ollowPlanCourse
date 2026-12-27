@@ -1,0 +1,162 @@
+import type { ReportChart } from "@/core/reports";
+import styles from "./reports.module.css";
+import { EmptyNote } from "@/web/ui/EmptyNote";
+
+const W = 200;
+const H = 80;
+const PAD = 4;
+
+interface Bar {
+  start: string;
+  finish: string;
+  critical: boolean;
+}
+
+const dayNumber = (iso: string) => Date.parse(`${iso}T00:00:00Z`) / 86_400_000;
+const top = (values: readonly number[]) => Math.max(1e-9, ...values);
+
+/** A small picture of a report: the shape of its chart, without axes or numbers. */
+export function Thumb({ chart, bars }: { chart: ReportChart | null; bars: readonly Bar[] }) {
+  if (chart === null) return <EmptyNote title="Nothing to show yet" size="small" />;
+  return (
+    <svg className={styles.thumb} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden>
+      {draw(chart, bars)}
+    </svg>
+  );
+}
+
+function draw(chart: ReportChart, bars: readonly Bar[]) {
+  const base = H - PAD;
+  const inner = H - 2 * PAD;
+  switch (chart.kind) {
+    case "groups": {
+      const max = top(chart.values);
+      const row = inner / Math.max(1, chart.values.length);
+      return chart.values.map((v, i) =>
+        v <= 0 ? null : (
+          <rect
+            key={i}
+            className={i % 2 === 0 ? styles.plan : styles.accent}
+            x={PAD}
+            y={PAD + i * row + row * 0.15}
+            width={Math.max(1, (v / max) * (W - 2 * PAD))}
+            height={row * 0.7}
+          />
+        ),
+      );
+    }
+    case "bars": {
+      const count = chart.labels.length;
+      const slot = (W - 2 * PAD) / Math.max(1, count);
+      const totals = chart.labels.map((_, i) =>
+        chart.stacked
+          ? chart.series.reduce((s, x) => s + (x.values[i] ?? 0), 0)
+          : Math.max(...chart.series.map((x) => x.values[i] ?? 0)),
+      );
+      const max = top(totals);
+      const shapes = chart.labels.flatMap((_, i) => {
+        let y = base;
+        return chart.series.map((s, k) => {
+          const h = ((s.values[i] ?? 0) / max) * inner;
+          y -= chart.stacked ? h : 0;
+          return (
+            <rect
+              key={`${i}-${k}`}
+              className={
+                chart.stacked
+                  ? styles[`trade${(s.colour ?? k) % 18}` as keyof typeof styles]
+                  : styles.plan
+              }
+              x={PAD + i * slot + slot * 0.15}
+              y={chart.stacked ? y : base - h}
+              width={slot * 0.7}
+              height={Math.max(0, h)}
+            />
+          );
+        });
+      });
+      const line = chart.line
+        ? chart.line.values
+            .map((v, i) => `${PAD + i * slot + slot / 2},${base - v * inner}`)
+            .join(" ")
+        : null;
+      return (
+        <>
+          {shapes}
+          {line ? <polyline className={styles.line} points={line} /> : null}
+        </>
+      );
+    }
+    case "gantt": {
+      const from = dayNumber(chart.from);
+      const span = Math.max(1, dayNumber(chart.to) - from);
+      const row = inner / Math.max(1, bars.length);
+      return bars.map((b, i) => (
+        <rect
+          key={i}
+          className={b.critical ? styles.critical : styles.accent}
+          x={PAD + ((dayNumber(b.start) - from) / span) * (W - 2 * PAD)}
+          y={PAD + i * row + row * 0.2}
+          width={Math.max(2, ((dayNumber(b.finish) - dayNumber(b.start)) / span) * (W - 2 * PAD))}
+          height={row * 0.6}
+        />
+      ));
+    }
+    case "cash": {
+      const count = chart.labels.length;
+      const slot = (W - 2 * PAD) / Math.max(1, count);
+      const max = top([...chart.cost, ...chart.received, ...chart.balance.map(Math.abs)]);
+      const zero = PAD + inner / 2;
+      const half = inner / 2;
+      const y = (v: number) => zero - (v / max) * half;
+      return (
+        <>
+          <line className={styles.axis} x1={PAD} x2={W - PAD} y1={zero} y2={zero} />
+          {chart.labels.map((_, i) => (
+            <g key={i}>
+              <rect
+                className={styles.trade4}
+                x={PAD + i * slot + slot * 0.1}
+                y={y(chart.cost[i] ?? 0)}
+                width={slot * 0.38}
+                height={zero - y(chart.cost[i] ?? 0)}
+              />
+              <rect
+                className={styles.accent}
+                x={PAD + i * slot + slot * 0.52}
+                y={y(chart.received[i] ?? 0)}
+                width={slot * 0.38}
+                height={zero - y(chart.received[i] ?? 0)}
+              />
+            </g>
+          ))}
+          <polyline
+            className={styles.line}
+            points={chart.balance.map((v, i) => `${PAD + i * slot + slot / 2},${y(v)}`).join(" ")}
+          />
+        </>
+      );
+    }
+    case "curves": {
+      const count = chart.dates.length;
+      const step = (W - 2 * PAD) / Math.max(1, count - 1);
+      const max = top(chart.planned);
+      const at = (i: number, v: number) => `${PAD + i * step},${base - (v / max) * inner}`;
+      const place = new Map(chart.dates.map((d, i) => [d, i]));
+      const dots = (pick: "earned" | "actual") =>
+        chart.points
+          .flatMap((p) => (place.has(p.date) ? [at(place.get(p.date)!, p[pick])] : []))
+          .join(" ");
+      return (
+        <>
+          <polyline
+            className={styles.plannedLine}
+            points={chart.planned.map((v, i) => at(i, v)).join(" ")}
+          />
+          <polyline className={styles.accentLine} points={dots("earned")} />
+          <polyline className={styles.tradeLine} points={dots("actual")} />
+        </>
+      );
+    }
+  }
+}

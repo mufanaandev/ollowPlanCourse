@@ -1,0 +1,83 @@
+/** Dates are plain "YYYY-MM-DD" strings, worked out in UTC so the time zone never matters. */
+export type IsoDate = string;
+
+export interface CalendarInput {
+  /** 0 = Sunday ... 6 = Saturday. */
+  workingWeekdays: readonly number[];
+  holidays?: readonly IsoDate[];
+}
+
+export interface Calendar {
+  workingWeekdays: ReadonlySet<number>;
+  holidays: ReadonlySet<IsoDate>;
+}
+
+const DAY_MS = 86_400_000;
+
+export function parseIsoDate(value: IsoDate): Date {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  const date = match ? new Date(Date.UTC(+match[1], +match[2] - 1, +match[3])) : null;
+  if (!date || formatIsoDate(date) !== value) throw new RangeError(`Not a valid date: ${value}`);
+  return date;
+}
+
+export function formatIsoDate(date: Date): IsoDate {
+  return date.toISOString().slice(0, 10);
+}
+
+export function addCalendarDays(value: IsoDate, days: number): IsoDate {
+  return formatIsoDate(new Date(parseIsoDate(value).getTime() + days * DAY_MS));
+}
+
+export function createCalendar(input: CalendarInput): Calendar {
+  if (input.workingWeekdays.length === 0)
+    throw new RangeError("A calendar needs at least one working weekday");
+  if (input.workingWeekdays.some((d) => !Number.isInteger(d) || d < 0 || d > 6)) {
+    throw new RangeError("Weekdays are numbers from 0 (Sunday) to 6 (Saturday)");
+  }
+  (input.holidays ?? []).forEach(parseIsoDate);
+  return {
+    workingWeekdays: new Set(input.workingWeekdays),
+    holidays: new Set(input.holidays ?? []),
+  };
+}
+
+export function isWorkingDay(calendar: Calendar, value: IsoDate): boolean {
+  return (
+    calendar.workingWeekdays.has(parseIsoDate(value).getUTCDay()) && !calendar.holidays.has(value)
+  );
+}
+
+/** The Saturday the date's week starts on (the week as it runs in Somalia). */
+export function startOfWeek(value: IsoDate): IsoDate {
+  return addCalendarDays(value, -((parseIsoDate(value).getUTCDay() + 1) % 7));
+}
+
+/** The date itself when it is a working day, otherwise the next working day. */
+export function workingDayOnOrAfter(calendar: Calendar, value: IsoDate): IsoDate {
+  let day = value;
+  while (!isWorkingDay(calendar, day)) day = addCalendarDays(day, 1);
+  return day;
+}
+
+/** Move `count` working days forward (or backward when negative) from a date. */
+export function shiftWorkingDays(calendar: Calendar, value: IsoDate, count: number): IsoDate {
+  if (!Number.isInteger(count)) throw new RangeError("Working days to move must be a whole number");
+  const step = count < 0 ? -1 : 1;
+  let day = value;
+  let left = Math.abs(count);
+  while (left > 0) {
+    day = addCalendarDays(day, step);
+    if (isWorkingDay(calendar, day)) left -= 1;
+  }
+  return day;
+}
+
+/** Every working day from `from` to `to`, both included. */
+export function workingDaysBetween(calendar: Calendar, from: IsoDate, to: IsoDate): IsoDate[] {
+  const days: IsoDate[] = [];
+  for (let day = from; day <= to; day = addCalendarDays(day, 1)) {
+    if (isWorkingDay(calendar, day)) days.push(day);
+  }
+  return days;
+}

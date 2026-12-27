@@ -1,0 +1,209 @@
+/* the summary sits in the left block, under the terms: Price and Final balance side by side, then the gap */
+.summary {
+  font-size: var(--type-s);
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr 1fr;
+  border-top: 1px solid var(--line);
+}
+
+.pair .card + .card {
+  border-top: 0;
+  border-left: 1px solid var(--line);
+}
+
+.summary > .card {
+  border-top: 1px solid var(--line);
+}
+
+.card {
+  padding: var(--space-2) var(--space-4) var(--space-3);
+}
+
+.cardHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: var(--space-1);
+}
+
+.cardHead strong {
+  color: var(--text-strong);
+}
+
+.cardFigure {
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: var(--type-m, 15px);
+  font-weight: 700;
+}
+
+.gain {
+  color: var(--typed);
+}
+
+/* the price as one bar: cost, overhead and profit */
+.split {
+  display: flex;
+  height: 12px;
+  margin-bottom: var(--space-2);
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 18px;
+}
+
+.line .name {
+  flex: 1;
+}
+
+.line .share {
+  width: 52px;
+  color: var(--text-muted);
+  text-align: right;
+}
+
+.swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius);
+}
+
+.amount {
+  font-family: var(--font-mono);
+  text-align: right;
+}
+
+.strong {
+  color: var(--text-strong);
+  font-weight: 700;
+}
+
+.fact {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 18px;
+  align-items: center;
+}
+
+.fact span:last-child {
+  color: var(--accent);
+  font-weight: 700;
+  text-align: right;
+}
+
+.fact .risk {
+  color: var(--danger-mark);
+}
+
+.holder {
+  position: relative;
+}
+
+/* the row that opens the list is a button that looks like the other rows */
+.factButton {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.factButton:hover span:last-child {
+  text-decoration: underline;
+}
+
+/* every short month with its balance: a flat box over the card, the lowest month in red */
+.popup {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  z-index: 5;
+  max-height: 240px;
+  margin: 2px 0 0;
+  padding: var(--space-1) 0;
+  overflow-y: auto;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  list-style: none;
+}
+
+.popup li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 24px;
+  padding: 0 var(--space-3);
+  align-items: center;
+}
+
+.popup li span:last-child {
+  font-family: var(--font-mono);
+}
+
+.popup .lowest {
+  color: var(--danger-mark);
+  font-weight: 700;
+}
+
+/* the most money to carry: the big red figure and the month it happens in */
+.carryFigure {
+  color: var(--danger-mark);
+  font-family: var(--font-mono);
+  font-size: var(--type-xl);
+  line-height: 1.2;
+  margin-top: var(--space-2);
+}
+
+.carryWhen {
+  color: var(--danger-mark);
+  font-size: var(--type-s);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+/* the left block fills its height: the summary takes what the terms leave and spreads its content over it */
+.leftColumn {
+  display: flex;
+  flex-direction: column;
+}
+
+.leftColumn > .summary {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+.pair {
+  flex: 1;
+}
+
+.pair .card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.summary > .card {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+/* no gap: the same figure in green */
+.carryFigure.gain,
+.carryWhen.gain {
+  color: var(--typed);
+}

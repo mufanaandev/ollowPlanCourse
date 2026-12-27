@@ -1,0 +1,97 @@
+/**
+ * The workers every list starts with, in our own names and in the order of every list and column:
+ * the Helper, who works on most lines, then the structure, the finishes and the services.
+ */
+export const BUILTIN_WORKERS = [
+  "Helper",
+  "Mason",
+  "Carpenter",
+  "Steel fixer",
+  "Plasterer",
+  "Tiler",
+  "Painter",
+  "D&W fitter",
+  "Electrician",
+  "Plumber",
+  "Mechanic",
+  "Welder",
+] as const;
+export type BuiltinWorker = (typeof BUILTIN_WORKERS)[number];
+
+/** A built-in worker is known by its name; one of the user's own by a made id, so a rename moves nothing. */
+export type WorkerId = string;
+
+/** A worker the user added in Settings. */
+export interface OwnWorker {
+  id: WorkerId;
+  name: string;
+}
+
+export interface Worker extends OwnWorker {
+  own: boolean;
+}
+
+export const MAX_OWN_WORKERS = 30;
+export const MAX_WORKER_NAME = 40;
+
+const builtin: readonly string[] = BUILTIN_WORKERS;
+
+/** The shape of a worker id; whether an own one is in the user's list is checked by the server. */
+export const isWorkerId = (id: string): boolean =>
+  builtin.includes(id) || /^wk-[0-9a-f]{24}$/.test(id);
+
+export const isBuiltinWorker = (id: WorkerId): boolean => builtin.includes(id);
+
+/** The built-in workers, then the user's own in the order they were made. */
+export const allWorkers = (own: readonly OwnWorker[] = []): Worker[] => [
+  ...BUILTIN_WORKERS.map((name) => ({ id: name, name, own: false })),
+  ...own.map(({ id, name }) => ({ id, name, own: true })),
+];
+
+/**
+ * The chart colours of the style sheet: `--trade-0` to `--trade-11` are the built-in workers', and the
+ * user's own take the six after them, so none looks like a built-in one. A built-in worker's colour
+ * goes with its name, not with its place in the list.
+ */
+const BUILTIN_COLOUR: Record<BuiltinWorker, number> = {
+  Mason: 0,
+  Plasterer: 1,
+  Tiler: 2,
+  Painter: 3,
+  Carpenter: 4,
+  "Steel fixer": 5,
+  "D&W fitter": 6,
+  Helper: 7,
+  Electrician: 8,
+  Plumber: 9,
+  Welder: 10,
+  Mechanic: 11,
+};
+const BUILTIN_COLOURS = BUILTIN_WORKERS.length;
+const OWN_COLOURS = 6;
+
+export const colourAt = (id: WorkerId, place: number): number =>
+  (BUILTIN_COLOUR as Partial<Record<WorkerId, number>>)[id] ??
+  BUILTIN_COLOURS + (Math.max(0, place - BUILTIN_COLOURS) % OWN_COLOURS);
+
+const place = (id: WorkerId): number => {
+  const at = builtin.indexOf(id);
+  return at === -1 ? builtin.length : at;
+};
+
+/** The order of every list and column: that of `allWorkers` (an own id rises with the time it was made). */
+export const sortWorkers = (ids: Iterable<WorkerId>): WorkerId[] =>
+  [...ids].sort((a, b) => place(a) - place(b) || (a < b ? -1 : a > b ? 1 : 0));
+
+/** Where a worker is used: the work types with a figure for them, and the projects that hold anything of theirs. */
+export interface WorkerUse {
+  workTypes: number;
+  projects: number;
+}
+
+/** What the Settings page holds: the user's own workers and units, and its revision. */
+export interface SettingsState {
+  revision: number;
+  workers: OwnWorker[];
+  units: string[];
+}

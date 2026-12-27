@@ -1,0 +1,26 @@
+import type { ReactNode, Ref } from "react";
+import list from "./list.module.css";
+
+interface Props {
+  /** Shut until a row or an "Add" button asks for it. */
+  open: boolean;
+  onClose: () => void;
+  ref?: Ref<HTMLElement>;
+  className?: string;
+  children: ReactNode;
+}
+
+/**
+ * The detail panel beside a list. It stays mounted while shut, so what was typed in it is still
+ * there when it is opened again.
+ */
+export function SidePanel({ open, onClose, ref, className, children }: Props) {
+  return (
+    <aside className={`${className ?? list.side} ${list.aside}`} ref={ref} hidden={!open}>
+      <button type="button" className={`${list.chip} ${list.close}`} onClick={onClose}>
+        Close
+      </button>
+      {children}
+    </aside>
+  );
+}

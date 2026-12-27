@@ -1,0 +1,146 @@
+"use client";
+
+import { type FormEvent, useEffect, useState } from "react";
+import { BUILTIN_WORK_TYPES } from "@/core/library/workTypes";
+import {
+  parseFigures,
+  sameFigures,
+  sameTexts,
+  textsOf,
+  type FigureTexts,
+} from "@/core/productivity/figures";
+import type { ResolvedWorkType } from "@/core/productivity/merge";
+import { Button } from "@/web/ui/Button";
+import { ConfirmButton } from "@/web/ui/ConfirmButton";
+import { TextField } from "@/web/ui/fields";
+import { unitLabel } from "@/web/ui/labels";
+import list from "@/web/ui/list.module.css";
+import type { Save } from "@/web/ui/useSave";
+import { FigureFields } from "./FigureFields";
+
+interface Props {
+  type: ResolvedWorkType;
+  usedBy: number;
+  revision: number;
+  save: Save;
+  /** Told while something is typed and not saved, so the screen can ask before it is left. */
+  onDirty: (dirty: boolean) => void;
+  onRemoved: () => void;
+}
+
+/** One work type: its figures (and, for the user's own, its name and note). A change reaches every line that uses it. */
+export function WorkTypePanel({ type, usedBy, revision, save, onDirty, onRemoved }: Props) {
+  const [name, setName] = useState(type.name);
+  const [note, setNote] = useState(type.note);
+  const [texts, setTexts] = useState<FigureTexts>(() => textsOf(type.perWorker));
+
+  const parsed = parseFigures(texts);
+  const changed =
+    !sameFigures(parsed.perWorker, type.perWorker) ||
+    (type.own && (name !== type.name || note !== type.note));
+  const valid = parsed.ok && name.trim() !== "";
+  // by what stands in the boxes, so a figure that does not read yet counts too
+  const dirty =
+    name !== type.name || note !== type.note || !sameTexts(texts, textsOf(type.perWorker));
+  useEffect(() => {
+    onDirty(dirty);
+    return () => onDirty(false);
+  }, [dirty, onDirty]);
+
+  const patch = (body: object) =>
+    save.save(`/api/productivity/work-types/${type.id}`, "PATCH", { revision, ...body });
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!valid || !changed) return;
+    void patch({
+      perWorker: parsed.perWorker,
+      ...(type.own ? { name, note } : {}),
+    });
+  };
+  const cancel = () => {
+    setName(type.name);
+    setNote(type.note);
+    setTexts(textsOf(type.perWorker));
+    save.clear();
+  };
+  const remove = async () => {
+    const url = `/api/productivity/work-types/${type.id}`;
+    if (await save.save(url, "DELETE", { revision })) onRemoved();
+  };
+  const builtin = BUILTIN_WORK_TYPES.find((t) => t.id === type.id);
+
+  return (
+    <div className={list.panel}>
+      <h2 className={list.heading}>Work type</h2>
+      <p className={list.name}>{type.name}</p>
+      <p className={`${list.muted} ${list.note}`}>
+        Unit {unitLabel(type.unit)} · {type.own ? "Your own" : "Built in"} · Used by {usedBy}{" "}
+        {usedBy === 1 ? "line" : "lines"}
+      </p>
+      {type.note && !type.own ? <p className={list.note}>{type.note}</p> : null}
+      <p className={`${list.muted} ${list.note}`}>
+        A change here is used by every line that has this work type.
+      </p>
+
+      <form className={list.form} onSubmit={submit} noValidate>
+        {type.own ? (
+          <>
+            <TextField
+              label="Name"
+              value={name}
+              onChange={setName}
+              error={save.errors.name}
+              maxLength={120}
+            />
+            <TextField
+              label="Note"
+              value={note}
+              onChange={setNote}
+              error={save.errors.note}
+              maxLength={200}
+              optional
+            />
+          </>
+        ) : null}
+        <FigureFields
+          unit={type.unit}
+          texts={texts}
+          onChange={setTexts}
+          error={save.errors.perWorker}
+        />
+        {save.message ? (
+          <p className={list.failed} role="alert">
+            {save.message}
+          </p>
+        ) : null}
+        <div className={list.actions}>
+          <Button type="button" onClick={cancel} disabled={save.saving || !changed}>
+            Cancel
+          </Button>
+          <Button type="submit" primary disabled={save.saving || !changed || !valid}>
+            Save
+          </Button>
+        </div>
+      </form>
+
+      {type.own ? (
+        <div className={list.actions}>
+          <ConfirmButton
+            label="Remove work type"
+            question="Remove this work type? Its lines go back to the default."
+            disabled={save.saving}
+            onConfirm={() => void remove()}
+          />
+        </div>
+      ) : null}
+
+      {builtin && type.changed.length > 0 ? (
+        <div className={list.actions}>
+          <Button type="button" disabled={save.saving} onClick={() => void patch({ reset: true })}>
+            Back to built-in figures
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}

@@ -1,0 +1,27 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-4);
+  min-height: 100vh;
+  padding: var(--gutter);
+  text-align: center;
+}
+
+.title {
+  color: var(--accent);
+  font-size: var(--type-xl);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.home {
+  padding: var(--space-2) var(--space-4);
+  border-radius: 2px;
+  background: var(--table-head);
+  color: var(--table-head-text);
+  letter-spacing: 0.1em;
+  text-decoration: none;
+  text-transform: uppercase;
+}

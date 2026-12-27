@@ -1,0 +1,57 @@
+/** Money is always an integer number of cents. This is the one rounding rule for the whole app. */
+export type Cents = number;
+
+/** Round half away from zero to a whole number (used for every cent value). */
+export function roundCents(value: number): Cents {
+  if (!Number.isFinite(value)) throw new RangeError("Amount must be a finite number");
+  const rounded = Math.round(Math.abs(value) + 1e-9);
+  return value < 0 ? -rounded : rounded;
+}
+
+/**
+ * A total in whole cents shared out by weight, so that the parts add up to it exactly: each part is
+ * rounded down and the cents left over go to the largest remainders.
+ */
+export function splitCents(totalCents: Cents, weights: readonly number[]): Cents[] {
+  const sum = weights.reduce((a, b) => a + b, 0);
+  if (!(sum > 0)) return weights.map(() => 0);
+  const exact = weights.map((w) => (totalCents * w) / sum);
+  const parts = exact.map((e) => Math.floor(e + 1e-9));
+  let left = totalCents - parts.reduce((a, b) => a + b, 0);
+  const byRemainder = exact
+    .map((_, i) => i)
+    .sort((a, b) => exact[b]! - parts[b]! - (exact[a]! - parts[a]!));
+  for (const i of byRemainder) {
+    if (left <= 0) break;
+    parts[i]! += 1;
+    left -= 1;
+  }
+  return parts;
+}
+
+/**
+ * Split a whole amount over weights so the parts add up to the total exactly
+ * (largest remainder; ties go to the earlier part).
+ */
+export function allocateCents(total: Cents, weights: readonly number[]): Cents[] {
+  if (!Number.isInteger(total) || total < 0)
+    throw new RangeError("Total must be whole cents, zero or more");
+  if (weights.length === 0) throw new RangeError("Need at least one weight");
+  if (weights.some((w) => !Number.isFinite(w) || w < 0))
+    throw new RangeError("Weights must be zero or more");
+  const weightSum = weights.reduce((sum, w) => sum + w, 0);
+  if (weightSum <= 0) throw new RangeError("Weights must not all be zero");
+
+  const exact = weights.map((w) => (total * w) / weightSum);
+  const parts = exact.map((x) => Math.floor(x + 1e-9));
+  let remainder = total - parts.reduce((sum, p) => sum + p, 0);
+  const byLargestFraction = exact
+    .map((x, index) => ({ index, fraction: x - Math.floor(x + 1e-9) }))
+    .sort((a, b) => b.fraction - a.fraction || a.index - b.index);
+  for (const { index } of byLargestFraction) {
+    if (remainder <= 0) break;
+    parts[index] += 1;
+    remainder -= 1;
+  }
+  return parts;
+}

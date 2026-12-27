@@ -1,0 +1,8 @@
+import { protectedRoute, readJson } from "@/server/http";
+import { createProject, listProjects } from "@/server/projects";
+
+export const GET = protectedRoute("projects:read", ({ user }) => listProjects(user.id));
+
+export const POST = protectedRoute("projects:write", async ({ request, user }) =>
+  createProject(user.id, await readJson(request)),
+);

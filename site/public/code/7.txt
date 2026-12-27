@@ -1,0 +1,108 @@
+// Writing a database to one file and reading it back.
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { gunzipSync, gzipSync } from "node:zlib";
+import { BSON } from "mongodb";
+
+// signed-in browsers and login tries are not kept: a restore must not bring an ended session back
+const SKIPPED = ["sessions", "login_attempts"];
+
+// canonical form keeps every number and date type as it was
+const toText = (value) => BSON.EJSON.stringify(value, { relaxed: false });
+const fromText = (text) => BSON.EJSON.parse(text, { relaxed: false });
+
+/** The documents and indexes of every kept collection, in a fixed order. */
+export async function snapshot(db) {
+  const collections = {};
+  const names = (await db.listCollections({}, { nameOnly: true }).toArray())
+    .map((info) => info.name)
+    .filter((name) => !SKIPPED.includes(name) && !name.startsWith("system."))
+    .sort();
+  for (const name of names) {
+    const collection = db.collection(name);
+    const indexes = (await collection.indexes())
+      .filter((index) => index.name !== "_id_")
+      .map(({ v: _version, ...index }) => index)
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const documents = await collection.find({}).sort({ _id: 1 }).toArray();
+    collections[name] = { indexes, documents };
+  }
+  return collections;
+}
+
+// an encrypted file: this mark, the IV, the tag, then the compressed text under AES-256-GCM
+const MARK = Buffer.from("OPB1");
+
+function lock(data, key) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", Buffer.from(key, "base64"), iv);
+  const body = Buffer.concat([cipher.update(data), cipher.final()]);
+  return Buffer.concat([MARK, iv, cipher.getAuthTag(), body]);
+}
+
+function unlock(data, key) {
+  if (!data.subarray(0, 4).equals(MARK)) return data;
+  if (!key) throw new Error("This backup is encrypted: BACKUP_KEY is needed");
+  const decipher = createDecipheriv(
+    "aes-256-gcm",
+    Buffer.from(key, "base64"),
+    data.subarray(4, 16),
+  );
+  decipher.setAuthTag(data.subarray(16, 32));
+  return Buffer.concat([decipher.update(data.subarray(32)), decipher.final()]);
+}
+
+export async function writeBackup(db, file, key) {
+  const collections = await snapshot(db);
+  const body = { database: db.databaseName, madeAt: new Date(), collections };
+  const data = gzipSync(toText(body));
+  writeFileSync(file, key ? lock(data, key) : data, { flag: "wx" });
+  return count(collections);
+}
+
+export const readBackup = (file, key) =>
+  fromText(gunzipSync(unlock(readFileSync(file), key)).toString("utf8"));
+
+/** Keeps the newest encrypted backups of one database in a folder and removes the older ones. */
+export function prune(folder, database, keep) {
+  const old = readdirSync(folder)
+    .filter((name) => name.startsWith(`${database}-`) && name.endsWith(".json.gz.enc"))
+    .sort()
+    .slice(0, -keep);
+  for (const name of old) rmSync(join(folder, name));
+  return old.length;
+}
+
+/** Only into a database with nothing in it: a restore never overwrites. */
+export async function restoreBackup(db, backup) {
+  if ((await db.listCollections().toArray()).length > 0)
+    throw new Error(`Database "${db.databaseName}" is not empty: nothing was restored`);
+  for (const [name, { indexes, documents }] of Object.entries(backup.collections)) {
+    const collection = await db.createCollection(name);
+    if (documents.length > 0) await collection.insertMany(documents);
+    for (const { key, ...options } of indexes) await collection.createIndex(key, plain(options));
+  }
+}
+
+// index options must be ordinary numbers, not the typed ones of the file
+const plain = (options) => JSON.parse(JSON.stringify(BSON.EJSON.deserialize(options)));
+
+export const count = (collections) =>
+  Object.fromEntries(
+    Object.entries(collections).map(([name, { documents }]) => [name, documents.length]),
+  );
+
+/** The names of the collections that differ between a backup and a database. */
+export async function differences(backup, db) {
+  const now = await snapshot(db);
+  const names = new Set([...Object.keys(backup.collections), ...Object.keys(now)]);
+  return [...names].filter((name) => {
+    const [a, b] = [backup.collections[name], now[name]];
+    if (!a || !b) return true;
+    return (
+      toText(a.documents) !== toText(b.documents) ||
+      JSON.stringify(a.indexes.map(plain)) !== JSON.stringify(b.indexes.map(plain))
+    );
+  });
+}

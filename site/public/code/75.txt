@@ -1,0 +1,4 @@
+/** The built-in units a BOQ line and a work type are measured in. */
+export const UNITS = ["m", "m2", "m3", "kg", "ton", "LM", "EA", "PCS", "LS", "month"] as const;
+/** A built-in unit, or the name of one the user added in Settings. */
+export type Unit = (typeof UNITS)[number] | (string & {});

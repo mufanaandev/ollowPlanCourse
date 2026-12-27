@@ -1,0 +1,31 @@
+import { notFound } from "next/navigation";
+import { connection } from "next/server";
+import { requirePageUser } from "@/server/page-auth";
+import { NotFoundError } from "@/server/errors";
+import { reportCards } from "@/server/reports";
+import { ReportsScreen } from "@/web/screens/reports/ReportsScreen";
+
+export default async function ReportsPage({ params }: { params: Promise<{ id: string }> }) {
+  await connection(); // the project changes per request: never prerender it
+  const { id } = await params;
+  const user = await requirePageUser(`/projects/${id}/reports`);
+  const { project, cards, statusDate } = await reportCards(user.id, id).catch((error) => {
+    if (error instanceof NotFoundError) notFound();
+    throw error;
+  });
+
+  return (
+    <ReportsScreen
+      projectId={project.id}
+      name={project.name}
+      header={{
+        companyName: project.companyName,
+        preparedBy: project.preparedBy,
+        client: project.client,
+        location: project.location,
+        statusDate,
+      }}
+      cards={cards}
+    />
+  );
+}

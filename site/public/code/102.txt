@@ -1,0 +1,130 @@
+import type { WorkerId } from "@/core/library/workers";
+import type { Sheet, SheetActivity, SheetLine } from "@/core/sheet";
+import {
+  figureKey,
+  figureOf,
+  type LineEdit,
+  type LineFigures,
+  type ProjectProductivity,
+} from "./figures";
+
+/** Man Days of each worker who has any, and all of them together. */
+export interface Days {
+  trades: Partial<Record<WorkerId, number>>;
+  total: number;
+}
+
+export const noDays = (): Days => ({ trades: {}, total: 0 });
+
+/** Quantity over what one worker does in a day; nothing when the trade has no figure. */
+export const manDays = (qty: number, perDay: number | null): number =>
+  perDay === null || perDay <= 0 || qty <= 0 ? 0 : qty / perDay;
+
+/** The Man Days of one line; a heading has none. */
+export function lineDays(
+  line: SheetLine,
+  base: LineFigures | undefined,
+  edit: LineEdit | undefined,
+): Days {
+  const days = noDays();
+  if (line.unit === null) return days;
+  const workers = new Set([
+    ...Object.keys(base?.perWorker ?? {}),
+    ...Object.keys(edit?.trades ?? {}),
+  ]);
+  for (const trade of workers) {
+    const value = manDays(line.qty, figureOf(base, edit, line.unit, trade).value);
+    if (value === 0) continue;
+    days.trades[trade] = value;
+    days.total += value;
+  }
+  return days;
+}
+
+function add(into: Days, other: Days): void {
+  for (const [trade, value = 0] of Object.entries(other.trades))
+    into.trades[trade] = (into.trades[trade] ?? 0) + value;
+  into.total += other.total;
+}
+
+/** True when a line with a unit has a figure for no worker, so it can never give Man Days. */
+export function lacksFigure(
+  line: SheetLine,
+  base: LineFigures | undefined,
+  edit: LineEdit | undefined,
+): boolean {
+  const { unit } = line;
+  if (unit === null) return false;
+  const workers = [...Object.keys(base?.perWorker ?? {}), ...Object.keys(edit?.trades ?? {})];
+  return workers.every((trade) => figureOf(base, edit, unit, trade).value === null);
+}
+
+/** The keys of those lines, in the order of the table. */
+export function linesWithoutFigure(sheet: Sheet, productivity: ProjectProductivity): string[] {
+  return sheet.groups.flatMap((g) =>
+    g.parts.flatMap((p) =>
+      p.activities.flatMap((a) =>
+        a.lines.flatMap((line) => {
+          const key = figureKey(a, line.id);
+          return lacksFigure(line, productivity.base[key], productivity.edits[key]) ? [key] : [];
+        }),
+      ),
+    ),
+  );
+}
+
+/** Man Days at every level of the sheet; a level adds up what is under it. */
+export interface SheetDays {
+  activities: Map<string, Days>;
+  parts: Map<string, Days>;
+  groups: Map<string, Days>;
+  total: Days;
+}
+
+export function sheetDays(sheet: Sheet, productivity: ProjectProductivity): SheetDays {
+  const result: SheetDays = {
+    activities: new Map(),
+    parts: new Map(),
+    groups: new Map(),
+    total: noDays(),
+  };
+  for (const group of sheet.groups) {
+    const ofGroup = noDays();
+    for (const part of group.parts) {
+      const ofPart = noDays();
+      for (const activity of part.activities) {
+        const ofActivity = activityDays(activity, productivity);
+        result.activities.set(activity.id, ofActivity);
+        add(ofPart, ofActivity);
+      }
+      result.parts.set(part.id, ofPart);
+      add(ofGroup, ofPart);
+    }
+    result.groups.set(group.id, ofGroup);
+    add(result.total, ofGroup);
+  }
+  return result;
+}
+
+function activityDays(activity: SheetActivity, productivity: ProjectProductivity): Days {
+  const days = noDays();
+  for (const line of activity.lines) {
+    const key = figureKey(activity, line.id);
+    add(days, lineDays(line, productivity.base[key], productivity.edits[key]));
+  }
+  return days;
+}
+
+/** How many lines of an activity have Man Days for each worker. */
+export function tradeLines(
+  activity: SheetActivity,
+  productivity: ProjectProductivity,
+): Partial<Record<WorkerId, number>> {
+  const count: Partial<Record<WorkerId, number>> = {};
+  for (const line of activity.lines) {
+    const key = figureKey(activity, line.id);
+    const days = lineDays(line, productivity.base[key], productivity.edits[key]);
+    for (const trade of Object.keys(days.trades)) count[trade] = (count[trade] ?? 0) + 1;
+  }
+  return count;
+}

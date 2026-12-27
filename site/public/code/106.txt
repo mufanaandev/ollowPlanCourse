@@ -1,0 +1,225 @@
+import { sortWorkers, type WorkerId } from "@/core/library/workers";
+import { MAX_WORKERS, type CrewEdits } from "./types";
+
+/**
+ * The stage of each trade in an activity: stage 1 works first, then 2, then 3. A trade with no stage
+ * (0) works the whole duration, side by side with the stages (a helper is there from start to end).
+ */
+export type Stages = Partial<Record<WorkerId, number>>;
+
+export const DEFAULT_STAGES: Stages = { "Steel fixer": 1, Carpenter: 2, Mason: 3 };
+
+type TradeNumbers = Partial<Record<WorkerId, number>>;
+
+/** One trade of an activity, with the working days (1 is the activity's first day) it is on site. */
+export interface CrewRow {
+  trade: WorkerId;
+  lines: number;
+  manDays: number;
+  /** Null while the activity has no duration. */
+  from: number | null;
+  to: number | null;
+  days: number | null;
+  /** The most workers on one day. */
+  workers: number | null;
+  /** True when the user set this trade (its days or its workers), false when the system planned it. */
+  edited: boolean;
+}
+
+export interface CrewPlan {
+  duration: number | null;
+  rows: CrewRow[];
+  /** The workers of each row on each working day of the activity: `perDay[day][row]`. */
+  perDay: number[][];
+  total: { lines: number; manDays: number; perDay: number[] };
+}
+
+const up = (value: number): number => Math.max(1, Math.ceil(value - 1e-9));
+const stageOf = (stages: Stages, trade: WorkerId): number => stages[trade] ?? 0;
+
+/** The trades that have Man Days, in the order of the worker list. */
+function working(tradeDays: TradeNumbers): WorkerId[] {
+  return sortWorkers(Object.keys(tradeDays)).filter((t) => (tradeDays[t] ?? 0) > 0);
+}
+
+/** The working days given to each stage: in proportion to its Man Days, at least one, adding up to `total`. */
+export function shareDays(total: number, weights: readonly number[]): number[] {
+  const sum = weights.reduce((a, b) => a + b, 0);
+  const quota = weights.map((w) => (total * w) / sum);
+  const days = quota.map((q) => Math.max(1, Math.floor(q)));
+  const leftover = (i: number) => quota[i]! - days[i]!;
+  let diff = total - days.reduce((a, b) => a + b, 0);
+  while (diff > 0) {
+    const pick = days.map((_, i) => i).sort((a, b) => leftover(b) - leftover(a))[0]!;
+    days[pick]! += 1;
+    diff -= 1;
+  }
+  while (diff < 0) {
+    const pick = days
+      .map((_, i) => i)
+      .filter((i) => days[i]! > 1)
+      .sort((a, b) => leftover(a) - leftover(b))[0]!;
+    days[pick]! -= 1;
+    diff += 1;
+  }
+  return days;
+}
+
+/**
+ * The Crew of one activity for its duration. The stages share the duration in proportion to their
+ * Man Days and work one after the other; a trade with no stage works all of it. The workers of a
+ * trade are its Man Days over the days it is on site, rounded up. With fewer days than stages the
+ * last stages meet on the last day. A trade the user set (`edits`, the workers of each day) keeps
+ * its own days and workers.
+ */
+export function crewPlan(
+  tradeDays: TradeNumbers,
+  tradeLines: TradeNumbers,
+  activityLines: number,
+  duration: number | null,
+  stages: Stages = DEFAULT_STAGES,
+  edits: CrewEdits = {},
+): CrewPlan {
+  // the first stage first, the trades with no stage last, each group in the order of the trade list
+  const order = (t: WorkerId) => stageOf(stages, t) || Number.MAX_SAFE_INTEGER;
+  const trades = working(tradeDays).sort((x, y) => order(x) - order(y));
+  const window = new Map<WorkerId, [number, number]>();
+  if (duration !== null) {
+    const numbers = [...new Set(trades.map((t) => stageOf(stages, t)).filter((s) => s > 0))].sort(
+      (a, b) => a - b,
+    );
+    const weight = (s: number) =>
+      trades.filter((t) => stageOf(stages, t) === s).reduce((sum, t) => sum + tradeDays[t]!, 0);
+    let first = 1;
+    const spans = new Map<number, [number, number]>();
+    if (duration <= numbers.length)
+      numbers.forEach((s, i) =>
+        spans.set(s, [Math.min(i + 1, duration), Math.min(i + 1, duration)]),
+      );
+    else
+      numbers.forEach((s, i) => {
+        const days = shareDays(duration, numbers.map(weight))[i]!;
+        spans.set(s, [first, first + days - 1]);
+        first += days;
+      });
+    for (const t of trades) window.set(t, spans.get(stageOf(stages, t)) ?? [1, duration]);
+  }
+  const own = (trade: WorkerId): number[] | null => {
+    const list = edits[trade];
+    return duration !== null && list !== undefined && list.length === duration ? list : null;
+  };
+  const rows: CrewRow[] = trades.map((trade) => {
+    const base = {
+      trade,
+      lines: tradeLines[trade] ?? 0,
+      manDays: tradeDays[trade]!,
+    };
+    const list = own(trade);
+    if (list !== null) {
+      const on = list.map((w, i) => (w > 0 ? i + 1 : 0)).filter((d) => d > 0);
+      return {
+        ...base,
+        from: on[0] ?? null,
+        to: on[on.length - 1] ?? null,
+        days: on.length,
+        workers: Math.max(0, ...list),
+        edited: true,
+      };
+    }
+    const [from, to] = window.get(trade) ?? [null, null];
+    const days = from === null || to === null ? null : to - from + 1;
+    return {
+      ...base,
+      from,
+      to,
+      days,
+      workers: days === null ? null : up(tradeDays[trade]! / days),
+      edited: false,
+    };
+  });
+  const perDay = Array.from({ length: duration ?? 0 }, (_, i) =>
+    rows.map((r) => {
+      const list = own(r.trade);
+      if (list !== null) return list[i] ?? 0;
+      return r.from !== null && r.to !== null && i + 1 >= r.from && i + 1 <= r.to ? r.workers! : 0;
+    }),
+  );
+  return {
+    duration,
+    rows,
+    perDay,
+    total: {
+      lines: activityLines,
+      manDays: rows.reduce((sum, r) => sum + r.manDays, 0),
+      perDay: perDay.map((day) => day.reduce((a, b) => a + b, 0)),
+    },
+  };
+}
+
+/** The same workers on every working day from `from` to `to` (1 is the first day); none on the others. */
+export function evenWorkers(manDays: number, duration: number, from: number, to: number): number[] {
+  const first = Math.max(1, Math.min(from, to));
+  const last = Math.min(duration, Math.max(from, to));
+  const each = up(manDays / (last - first + 1));
+  return Array.from({ length: duration }, (_, i) => (i + 1 >= first && i + 1 <= last ? each : 0));
+}
+
+/**
+ * The user types a number of workers on one day. The Man Days of the trade do not change, so the
+ * workers added to this day must be taken from other days, and the workers taken off it must be put
+ * on others: `owed` is how many are still to place (above 0) or to take (below 0).
+ */
+export function typeDay(
+  workers: readonly number[],
+  day: number,
+  value: number,
+): { workers: number[]; owed: number } {
+  const next = [...workers];
+  const now = Math.max(0, Math.min(MAX_WORKERS, Math.round(value)));
+  const owed = (next[day - 1] ?? 0) - now;
+  next[day - 1] = now;
+  return { workers: next, owed };
+}
+
+/** The user picks a day for the owed workers: they are placed on it, or taken from it (as many as it has). */
+export function settleDay(
+  workers: readonly number[],
+  day: number,
+  owed: number,
+): { workers: number[]; owed: number } {
+  const next = [...workers];
+  const have = next[day - 1] ?? 0;
+  if (owed > 0) {
+    const put = Math.min(owed, MAX_WORKERS - have);
+    next[day - 1] = have + put;
+    return { workers: next, owed: owed - put };
+  }
+  const take = Math.min(have, -owed);
+  next[day - 1] = have - take;
+  return { workers: next, owed: owed + take };
+}
+
+/**
+ * The edits of an activity that still fit: one entry for each day of its duration, and enough
+ * worker days for the Man Days of the trade (a change in either makes the plan automatic again).
+ */
+export function usableEdits(
+  edits: CrewEdits | undefined,
+  duration: number | null,
+  tradeDays: TradeNumbers,
+): CrewEdits {
+  const kept: CrewEdits = {};
+  if (!edits || duration === null) return kept;
+  for (const trade of sortWorkers(Object.keys(edits))) {
+    const list = edits[trade];
+    const need = tradeDays[trade] ?? 0;
+    if (
+      list &&
+      list.length === duration &&
+      need > 0 &&
+      list.reduce((a, b) => a + b, 0) >= need - 1e-9
+    )
+      kept[trade] = list;
+  }
+  return kept;
+}

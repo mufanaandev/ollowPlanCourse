@@ -1,0 +1,46 @@
+"use client";
+
+import { usePathname, useSearchParams } from "next/navigation";
+import { useEffect, useState } from "react";
+import styles from "./LoadingLine.module.css";
+import { NAVIGATION_EVENT } from "./navigation-event";
+
+/** A move that never lands (cancelled, or the network is gone) does not leave the line forever. */
+const GIVE_UP_MS = 30_000;
+
+const place = (url: URL | Location) => `${url.pathname}?${new URLSearchParams(url.search)}`;
+
+/** A thin line at the top from the click until the next page is on the screen. */
+export function LoadingLine() {
+  const here = `${usePathname()}?${useSearchParams()}`;
+  // the page the move left: the line shows while this is still the page on the screen
+  const [from, setFrom] = useState<string | null>(null);
+  // forgotten as soon as another page is on the screen, so that going back does not show it again
+  const [shown, setShown] = useState(here);
+  if (shown !== here) {
+    setShown(here);
+    setFrom(null);
+  }
+
+  useEffect(() => {
+    const started = (event: Event) => {
+      const to = new URL((event as CustomEvent<string>).detail, window.location.href);
+      // the router may tell of a move while it renders, when state may not be set
+      if (place(to) !== place(window.location)) {
+        const left = place(window.location);
+        queueMicrotask(() => setFrom(left));
+      }
+    };
+    window.addEventListener(NAVIGATION_EVENT, started);
+    return () => window.removeEventListener(NAVIGATION_EVENT, started);
+  }, []);
+
+  useEffect(() => {
+    if (from === null) return;
+    const timer = window.setTimeout(() => setFrom(null), GIVE_UP_MS);
+    return () => window.clearTimeout(timer);
+  }, [from]);
+
+  if (from !== here) return null;
+  return <div className={styles.line} role="progressbar" aria-label="Loading" />;
+}

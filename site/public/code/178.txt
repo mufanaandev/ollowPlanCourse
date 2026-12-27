@@ -1,0 +1,72 @@
+/* One sheet of 1456 by 827, scaled to the window; it follows the app's light and dark themes. */
+.page {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.stage {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 1456px;
+  height: 827px;
+  transform: translate(-50%, -50%);
+}
+
+.scene,
+.sheet {
+  position: absolute;
+  left: 0;
+  width: 1456px;
+}
+
+/* the sky shows where the browser cannot draw in 3D */
+.scene {
+  top: 84px;
+  height: 482px;
+  background: linear-gradient(#3b5a86, #f2c58a);
+}
+
+.sheet {
+  top: 0;
+  height: 827px;
+}
+
+.open {
+  position: absolute;
+  top: 8px;
+  right: 14px;
+  height: 29px;
+  padding: 0 22px;
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  background: var(--accent);
+  color: var(--bg);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.open:hover {
+  filter: brightness(1.12);
+}
+
+.theme {
+  position: absolute;
+  top: 8px;
+  right: 136px;
+}
+
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

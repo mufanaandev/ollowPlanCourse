@@ -1,0 +1,115 @@
+import "server-only";
+import {
+  allUnits,
+  MAX_OWN_UNITS,
+  unitKey,
+  usageOf,
+  type UnitUse,
+  type UnitUses,
+} from "@/core/library/units";
+import type { SettingsState } from "@/core/library/workers";
+import { resolveWorkTypes } from "@/core/productivity/merge";
+import { unitsInSheet } from "@/core/sheet";
+import { getDb, projectsOf, type ProjectDoc } from "./db";
+import { InvalidInputError, NameTakenError, NotFoundError } from "./errors";
+import { getLibrary } from "./library";
+import { getProductivity } from "./productivity";
+import { createUnitSchema, deleteUnitSchema, parseInput, renameUnitSchema } from "./schemas";
+import { readSettingsAt, writeSettings, writeSettingsChecked } from "./workers";
+
+/** The units a saved project holds: in its sheet and in its productivity figures. */
+export const unitsOfProject = (doc: Pick<ProjectDoc, "sheet" | "productivity">): Set<string> =>
+  new Set([
+    ...unitsInSheet(doc.sheet),
+    ...Object.values(doc.productivity?.base ?? {}).map((line) => line.unit),
+    ...Object.values(doc.productivity?.edits ?? {}).map((line) => line.unit),
+  ]);
+
+/** The use of every unit that is used anywhere; a unit not listed is used nowhere. */
+export async function unitUse(userId: string): Promise<UnitUses> {
+  // a Map while counting: a unit named "toString" is not "in use" because every object has one
+  const use = new Map<string, UnitUse>();
+  const of = (unit: string): UnitUse => {
+    let found = use.get(unit);
+    if (!found) use.set(unit, (found = { workTypes: 0, libraryLines: 0, projects: 0 }));
+    return found;
+  };
+  for (const type of resolveWorkTypes(await getProductivity(userId))) of(type.unit).workTypes += 1;
+  for (const unit of unitsInSheet((await getLibrary(userId)).sheet)) of(unit).libraryLines += 1;
+  const projects = projectsOf(await getDb()).find(
+    { userId },
+    { projection: { sheet: 1, productivity: 1 } },
+  );
+  for await (const doc of projects) {
+    for (const unit of unitsOfProject(doc)) of(unit).projects += 1;
+  }
+  // pairs, so that it can go to a screen and no unit is read as a property of an object
+  return [...use];
+}
+
+function assertNameFree(own: readonly string[], name: string, current?: string): void {
+  const wanted = unitKey(name);
+  if (allUnits(own).some((u) => u !== current && unitKey(u) === wanted)) throw new NameTakenError();
+}
+
+export async function createUnit(userId: string, input: unknown): Promise<SettingsState> {
+  const { revision, name } = parseInput(createUnitSchema, input);
+  const { workers, units } = await readSettingsAt(userId, revision);
+  if (units.length >= MAX_OWN_UNITS) throw new InvalidInputError("The list is full");
+  assertNameFree(units, name);
+  return writeSettings(userId, revision, { workers, units: [...units, name] });
+}
+
+/** The user's own, and only while nothing uses it: a line holds the unit's name. */
+async function changeable(userId: string, revision: number, unit: string) {
+  const settings = await readSettingsAt(userId, revision);
+  if (!settings.units.includes(unit)) throw new NotFoundError();
+  if (usageOf(await unitUse(userId), unit)) throw new InvalidInputError("This unit is in use");
+  return settings;
+}
+
+export async function renameUnit(userId: string, input: unknown): Promise<SettingsState> {
+  const { revision, unit, name } = parseInput(renameUnitSchema, input);
+  const { workers, units } = await changeable(userId, revision, unit);
+  assertNameFree(units, name, unit);
+  return changeUnits(
+    userId,
+    revision,
+    { workers, units },
+    unit,
+    units.map((u) => (u === unit ? name : u)),
+  );
+}
+
+export async function deleteUnit(userId: string, input: unknown): Promise<SettingsState> {
+  const { revision, unit } = parseInput(deleteUnitSchema, input);
+  const { workers, units } = await changeable(userId, revision, unit);
+  return changeUnits(
+    userId,
+    revision,
+    { workers, units },
+    unit,
+    units.filter((u) => u !== unit),
+  );
+}
+
+/**
+ * Writes the new list of own units, then looks once more that nothing uses `unit` (the name that
+ * goes); if something does, the old list comes back and the change is refused.
+ */
+export function changeUnits(
+  userId: string,
+  revision: number,
+  before: { workers: SettingsState["workers"]; units: string[] },
+  unit: string,
+  units: string[],
+): Promise<SettingsState> {
+  return writeSettingsChecked(
+    userId,
+    revision,
+    before,
+    { workers: before.workers, units },
+    async () => Boolean(usageOf(await unitUse(userId), unit)),
+    "This unit is in use",
+  );
+}

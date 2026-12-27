@@ -1,0 +1,22 @@
+/* runs fast at first, then ever slower: it never claims to be done before the page is there */
+.line {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 100;
+  width: 100%;
+  height: 4px;
+  background: var(--announce);
+  transform-origin: left;
+  animation: go 12s cubic-bezier(0.05, 0.7, 0.1, 1) forwards;
+}
+
+@keyframes go {
+  from {
+    transform: scaleX(0.05);
+  }
+
+  to {
+    transform: scaleX(0.95);
+  }
+}

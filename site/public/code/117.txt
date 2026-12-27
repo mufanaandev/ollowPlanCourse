@@ -1,0 +1,6 @@
+import { NAVIGATION_EVENT } from "@/web/ui/navigation-event";
+
+/** Next calls this when a move to another page starts; the loading line listens. */
+export function onRouterTransitionStart(url: string) {
+  window.dispatchEvent(new CustomEvent(NAVIGATION_EVENT, { detail: url }));
+}

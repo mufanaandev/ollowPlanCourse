@@ -1,0 +1,16 @@
+"use client";
+
+import styles from "@/web/ui/Fallback.module.css";
+
+/** A page that failed. A full load home, so that nothing of the broken state is kept. */
+export default function ErrorPage() {
+  return (
+    <main className={styles.page}>
+      <h1 className={styles.title}>Something went wrong</h1>
+      {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+      <a className={styles.home} href="/">
+        Home
+      </a>
+    </main>
+  );
+}

@@ -1,0 +1,157 @@
+import type { WorkerId } from "@/core/library/workers";
+import type { ManpowerPeriod } from "@/core/manpower";
+import styles from "./manpower.module.css";
+
+const TOP = 24;
+const BOTTOM = 8;
+const BAR_GAP = 3;
+
+/** The scale of the chart: the top value (a round number above the highest figure) and where a value sits. */
+export function chartScale(highest: number, height: number) {
+  const step = highest <= 20 ? 5 : highest <= 60 ? 10 : highest <= 150 ? 25 : 50;
+  const max = Math.max(step, Math.ceil((highest + 1) / step) * step);
+  const y = (value: number) => height - BOTTOM - (value / max) * (height - TOP - BOTTOM);
+  const ticks: number[] = [];
+  for (let v = 0; v <= max; v += step) ticks.push(v);
+  return { max, y, ticks, height };
+}
+
+interface Props {
+  periods: readonly ManpowerPeriod[];
+  /** The workers of the chart, bottom of each bar first; the index picks the colour. */
+  trades: readonly WorkerId[];
+  colour: (trade: WorkerId) => number;
+  column: number;
+  /** The highest bar: its value is marked. */
+  peak: number;
+  /** The peak and Available lines are workers on one day, so they are drawn on the day view only. */
+  lines: boolean;
+  /** The workers the contractor has, all trades together; null when not known. */
+  available: number | null;
+  scale: ReturnType<typeof chartScale>;
+  /** The period the user looks at (a yellow band), or -1. */
+  marked: number;
+  /** One entry for each column of the chart, empty ones included: true for a tinted column. */
+  tinted: readonly boolean[];
+}
+
+/** The workers of every period as stacked bars, one colour for each worker. */
+export function Histogram({
+  periods,
+  trades,
+  colour,
+  column,
+  peak,
+  lines,
+  available,
+  scale,
+  marked,
+  tinted,
+}: Props) {
+  const width = tinted.length * column;
+  const peakY = scale.y(peak);
+  const firstIsNear = scale.y(periods[0]?.total ?? 0) - peakY < 14;
+  return (
+    <svg
+      className={styles.histogram}
+      width={width}
+      height={scale.height}
+      role="img"
+      aria-label="Workers needed in each period"
+    >
+      {tinted.map((on, i) =>
+        on ? (
+          <rect
+            key={i}
+            x={i * column}
+            y={0}
+            width={column}
+            height={scale.height}
+            className={styles.monthBand}
+          />
+        ) : null,
+      )}
+      {scale.ticks.map((v) => (
+        <line
+          key={v}
+          x1={0}
+          x2={width}
+          y1={scale.y(v)}
+          y2={scale.y(v)}
+          className={v === 0 ? styles.baseline : styles.gridline}
+        />
+      ))}
+      {marked >= 0 ? (
+        <g>
+          <rect
+            x={marked * column}
+            y={0}
+            width={column}
+            height={scale.height}
+            className={styles.markerBand}
+          />
+        </g>
+      ) : null}
+      {periods.map((period, i) => {
+        let below = 0;
+        const x = i * column + BAR_GAP;
+        return (
+          <g key={period.from}>
+            {trades.map((trade) => {
+              const workers = period.perTrade[trade] ?? 0;
+              if (workers <= 0) return null;
+              const bar = (
+                <rect
+                  key={trade}
+                  x={x}
+                  y={scale.y(below + workers)}
+                  width={column - BAR_GAP * 2}
+                  height={scale.y(below) - scale.y(below + workers)}
+                  style={{ fill: `var(--trade-${colour(trade)})` }}
+                />
+              );
+              below += workers;
+              return bar;
+            })}
+            <text
+              x={i * column + column / 2}
+              y={scale.y(period.total) - 5}
+              textAnchor="middle"
+              className={period.total === peak ? styles.peakValue : styles.barValue}
+            >
+              {period.total}
+            </text>
+          </g>
+        );
+      })}
+      {lines ? (
+        <>
+          <line
+            x1={0}
+            x2={width}
+            y1={scale.y(peak)}
+            y2={scale.y(peak)}
+            className={styles.peakLine}
+          />
+          <text x={6} y={firstIsNear ? peakY + 13 : peakY - 5} className={styles.lineLabelPeak}>
+            Peak {peak}
+          </text>
+        </>
+      ) : null}
+      {lines && available !== null ? (
+        <>
+          <line
+            x1={0}
+            x2={width}
+            y1={scale.y(available)}
+            y2={scale.y(available)}
+            className={styles.availableLine}
+          />
+          <text x={6} y={scale.y(available) - 5} className={styles.lineLabelAvailable}>
+            Available {available}
+          </text>
+        </>
+      ) : null}
+    </svg>
+  );
+}

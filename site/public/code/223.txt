@@ -1,0 +1,227 @@
+"use client";
+
+import { useMemo } from "react";
+import type { IsoDate } from "@/core/engine/calendar";
+import { MAX_WORKERS, type CrewPlan } from "@/core/schedule";
+import type { WorkerId } from "@/core/library/workers";
+import { Button } from "@/web/ui/Button";
+import { formatAmount } from "@/core/format";
+import { useWorkers } from "@/web/ui/WorkersContext";
+import { IntBox } from "./IntBox";
+import { chartDays, dayMonth, weekdayLetter } from "./model";
+import styles from "./schedule.module.css";
+
+/** Workers still to place on a day (above 0) or to take from one (below 0) for a trade. */
+export interface CrewPending {
+  trade: WorkerId;
+  day: number;
+  owed: number;
+}
+
+interface Props {
+  plan: CrewPlan;
+  /** The working days of the activity, one for each day of its duration. */
+  dates: readonly IsoDate[];
+  /** The workers of a trade while a day waits for the others to be settled; null when none waits. */
+  pending: CrewPending | null;
+  /** The user picked the first and last day of a trade; 0 for both gives the plan back to the system. */
+  onWindow: (trade: WorkerId, from: number, to: number) => void;
+  /** The user typed the workers of a day. */
+  onDay: (trade: WorkerId, day: number, workers: number) => void;
+  /** The user picked the day the owed workers are placed on or taken from. */
+  onSettle: (day: number) => void;
+  onCancel: () => void;
+}
+
+// the widths of the columns that stay in place while the days scroll
+const LEFT = [
+  ["Worker", 120],
+  ["Lines", 56],
+  ["Man Days", 84],
+  ["From", 84],
+  ["To", 84],
+  ["Days", 56],
+  ["Workers", 76],
+] as const;
+const OFFSETS = LEFT.reduce<number[]>((all, [, w], i) => [...all, (all[i] ?? 0) + w], [0]);
+const LEFT_WIDTH = OFFSETS[LEFT.length] ?? 0;
+const DAY_WIDTH = 52;
+
+/**
+ * The workers of the chosen activity, and for every working day how many of each are
+ * needed. The system plans it from the duration; the user can pick the first and last day of a
+ * trade, or type the workers of a day, and the days are balanced so the Man Days stay the same.
+ */
+export function CrewTab({ plan, dates, pending, onWindow, onDay, onSettle, onCancel }: Props) {
+  const cells = useMemo(() => dates.map((d) => chartDays(d, 1)[0]!), [dates]);
+  const { nameOf } = useWorkers();
+  const { rows, total } = plan;
+  if (rows.length === 0) return null;
+  const left = (i: number) => ({ left: OFFSETS[i], width: LEFT[i]![1], minWidth: LEFT[i]![1] });
+  const label = (index: number) => {
+    const cell = cells[index - 1];
+    return cell ? dayMonth(cell) : "";
+  };
+  const many = (n: number) => `${n} ${n === 1 ? "worker" : "workers"}`;
+  const ring = (edited: boolean) => (edited ? styles.ringUser : styles.ringSystem);
+  return (
+    <div className={styles.crewTab}>
+      {pending ? (
+        <p className={styles.crewNotice} role="status">
+          <span>
+            {pending.owed < 0
+              ? `${nameOf(pending.trade)}: ${many(-pending.owed)} more on ${label(pending.day)}. Click the day to take them from.`
+              : `${nameOf(pending.trade)}: ${many(pending.owed)} to place. Click the day for them.`}
+          </span>
+          <Button type="button" onClick={onCancel}>
+            Cancel
+          </Button>
+        </p>
+      ) : null}
+      <div className={styles.crewScroll}>
+        <table
+          className={`${styles.paneTable} ${styles.crewTable}`}
+          style={{ width: `max(100%, ${LEFT_WIDTH + cells.length * DAY_WIDTH}px)` }}
+        >
+          <thead>
+            <tr>
+              {LEFT.map(([name], i) => (
+                <th
+                  key={name}
+                  className={`${styles.stick} ${i === 0 ? "" : styles.num}`}
+                  style={left(i)}
+                >
+                  {name}
+                </th>
+              ))}
+              {cells.map((cell) => (
+                <th key={cell.iso} className={styles.crewDayHead} style={{ width: DAY_WIDTH }}>
+                  {dayMonth(cell)}
+                  <span>{weekdayLetter(cell)}</span>
+                </th>
+              ))}
+              <th className={styles.crewRest} aria-hidden />
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, r) => {
+              const waiting = pending?.trade === row.trade;
+              const pick = (kind: "from" | "to") => (
+                <select
+                  className={`${styles.box} ${ring(row.edited)}`}
+                  aria-label={`${nameOf(row.trade)} ${kind === "from" ? "first" : "last"} day`}
+                  disabled={pending !== null}
+                  value={(kind === "from" ? row.from : row.to) ?? ""}
+                  onChange={(e) => {
+                    const day = Number(e.target.value);
+                    if (day === 0) onWindow(row.trade, 0, 0);
+                    else if (kind === "from")
+                      onWindow(row.trade, day, Math.max(day, row.to ?? day));
+                    else onWindow(row.trade, Math.min(day, row.from ?? day), day);
+                  }}
+                >
+                  {row.edited ? <option value={0}>Auto</option> : null}
+                  {cells.map((cell, d) => (
+                    <option key={cell.iso} value={d + 1}>
+                      {dayMonth(cell)}
+                    </option>
+                  ))}
+                </select>
+              );
+              return (
+                <tr key={row.trade}>
+                  <td className={styles.stick} style={left(0)}>
+                    {nameOf(row.trade)}
+                  </td>
+                  <td
+                    className={`${styles.stick} ${styles.num} ${styles.mutedCell}`}
+                    style={left(1)}
+                  >
+                    {row.lines}
+                  </td>
+                  <td className={`${styles.stick} ${styles.num}`} style={left(2)}>
+                    {formatAmount(row.manDays)}
+                  </td>
+                  <td className={`${styles.stick} ${styles.num}`} style={left(3)}>
+                    {row.from === null ? "" : pick("from")}
+                  </td>
+                  <td className={`${styles.stick} ${styles.num}`} style={left(4)}>
+                    {row.to === null ? "" : pick("to")}
+                  </td>
+                  <td className={`${styles.stick} ${styles.num}`} style={left(5)}>
+                    {row.days ?? ""}
+                  </td>
+                  <td className={`${styles.stick} ${styles.num}`} style={left(6)}>
+                    {row.workers ?? ""}
+                  </td>
+                  {cells.map((cell, d) => {
+                    const workers = plan.perDay[d]?.[r] ?? 0;
+                    const on = workers > 0 ? styles.crewDayOn : "";
+                    if (waiting && pending.day !== d + 1)
+                      return (
+                        <td key={cell.iso} className={`${styles.crewDay} ${on}`}>
+                          <button
+                            type="button"
+                            className={styles.crewPick}
+                            aria-label={`${nameOf(row.trade)} on ${dayMonth(cell)}`}
+                            onClick={() => onSettle(d + 1)}
+                          >
+                            {workers > 0 ? workers : ""}
+                          </button>
+                        </td>
+                      );
+                    return (
+                      <td key={cell.iso} className={`${styles.crewDay} ${on}`}>
+                        {pending !== null ? (
+                          workers > 0 ? (
+                            workers
+                          ) : (
+                            ""
+                          )
+                        ) : (
+                          <IntBox
+                            value={workers > 0 ? workers : null}
+                            allowEmpty
+                            min={0}
+                            max={MAX_WORKERS}
+                            label={`${nameOf(row.trade)} on ${dayMonth(cell)}`}
+                            ring={row.edited && workers > 0 ? styles.ringUser : undefined}
+                            onCommit={(v) => onDay(row.trade, d + 1, v ?? 0)}
+                          />
+                        )}
+                      </td>
+                    );
+                  })}
+                  <td className={styles.crewRest} aria-hidden />
+                </tr>
+              );
+            })}
+            <tr className={styles.paneTotal}>
+              <td className={styles.stick} style={left(0)}>
+                Total
+              </td>
+              <td className={`${styles.stick} ${styles.num}`} style={left(1)}>
+                {total.lines}
+              </td>
+              <td className={`${styles.stick} ${styles.num}`} style={left(2)}>
+                {formatAmount(total.manDays)}
+              </td>
+              <td className={styles.stick} style={left(3)} />
+              <td className={styles.stick} style={left(4)} />
+              <td className={`${styles.stick} ${styles.num}`} style={left(5)}>
+                {plan.duration ?? ""}
+              </td>
+              <td className={styles.stick} style={left(6)} />
+              {cells.map((cell, d) => (
+                <td key={cell.iso} className={styles.crewDay}>
+                  {total.perDay[d] ?? ""}
+                </td>
+              ))}
+              <td className={styles.crewRest} aria-hidden />
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

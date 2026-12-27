@@ -1,0 +1,13 @@
+import { cookies } from "next/headers";
+import { connection } from "next/server";
+import { accountView } from "@/server/account-view";
+import { requirePageUser } from "@/server/page-auth";
+import { cookieName } from "@/server/sessions";
+import { AccountScreen } from "@/web/screens/account/AccountScreen";
+
+export default async function AccountPage() {
+  await connection(); // depends on who is signed in: never prerender it
+  const user = await requirePageUser("/two-factor", { duringSetUp: true });
+  const view = await accountView(user, (await cookies()).get(cookieName())?.value);
+  return <AccountScreen view={view} />;
+}

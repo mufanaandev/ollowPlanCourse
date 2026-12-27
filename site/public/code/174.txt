@@ -1,0 +1,206 @@
+import { shortDates } from "@/core/format";
+import type { Cents } from "@/core/engine";
+import type { IsoDate } from "@/core/engine/calendar";
+import { moneyScale, tick } from "../budget/Bars";
+import styles from "../manpower/manpower.module.css";
+import earned from "./earned.module.css";
+
+const PAD_LEFT = 8;
+const PAD_RIGHT = 30;
+const LABEL_SPACE = 66;
+
+interface Props {
+  axis: readonly IsoDate[];
+  /** The planned value to date at the end of each day of the axis. */
+  planned: readonly Cents[];
+  budget: Cents;
+  /** The day the user looks at, and the figures at the end of it. */
+  chosen: IsoDate;
+  plannedNow: Cents;
+  earnedNow: Cents;
+  actualNow: Cents;
+  /** The lines of Earned and Actual: the money at each recorded status date, oldest first, from zero on the first day. */
+  earnedLine: ReadonlyArray<{ date: IsoDate; cents: Cents }>;
+  actualLine: ReadonlyArray<{ date: IsoDate; cents: Cents }>;
+  /** The cost at finish if the cost index stays; null while it is unknown. */
+  forecast: Cents | null;
+  width: number;
+  height: number;
+  label: (cents: Cents) => string;
+  onChoose: (date: IsoDate) => void;
+  /** In a narrow window the chart stays in view while the frame scrolls sideways. */
+  sticky?: boolean;
+}
+
+/** The planned curve of the whole project, the day looked at, and where earned and actual stand on it. */
+export function EarnedChart({
+  axis,
+  planned,
+  budget,
+  chosen,
+  plannedNow,
+  earnedNow,
+  actualNow,
+  earnedLine,
+  actualLine,
+  forecast,
+  width,
+  height,
+  label,
+  onChoose,
+  sticky,
+}: Props) {
+  const highest = Math.max(
+    budget,
+    forecast ?? 0,
+    actualNow,
+    earnedNow,
+    ...planned,
+    ...earnedLine.map((p) => p.cents),
+    ...actualLine.map((p) => p.cents),
+  );
+  // a tenth of room above the highest figure keeps the budget line and its label off the legend
+  const scale = moneyScale(highest * 1.1, height - 22);
+  const x0 = PAD_LEFT;
+  const x1 = width - PAD_RIGHT;
+  const shortDate = shortDates(axis[0], axis.at(-1));
+  const last = Math.max(1, axis.length - 1);
+  const x = (i: number) => x0 + (i / last) * (x1 - x0);
+  const at = Math.max(
+    0,
+    axis.findIndex((d) => d === chosen),
+  );
+  const px = x(at);
+  const pathOf = (line: ReadonlyArray<{ date: IsoDate; cents: Cents }>) =>
+    line
+      .map((p) => [axis.indexOf(p.date), p.cents] as const)
+      .filter(([i]) => i >= 0)
+      .map(([i, cents]) => `${x(i)},${scale.y(cents)}`)
+      .join(" ");
+  const plannedPath = planned.map((v, i) => `${x(i)},${scale.y(v)}`).join(" ");
+  // a label about every 70 px, on the first day of a week where possible
+  const step = Math.max(1, Math.ceil(100 / Math.max(1, (x1 - x0) / last)));
+
+  const pick = (e: React.MouseEvent<SVGSVGElement>) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    const i = Math.round(((e.clientX - box.left - x0) / (x1 - x0)) * last);
+    const day = axis[Math.max(0, Math.min(axis.length - 1, i))];
+    if (day) onChoose(day);
+  };
+
+  // the figures of the day sit to the left of the marker, or to the right when there is no room
+  const boxX = px - 200 >= x0 ? px - 200 : px + 14;
+  // under the budget line, where the curves are not yet
+  const nearEnd = px > x(axis.length - 1) - 260;
+  const boxY =
+    forecast !== null && nearEnd
+      ? Math.max(scale.y(budget) + 24, scale.y(forecast) + 24)
+      : scale.y(budget) + 24;
+  return (
+    <svg
+      className={styles.histogram}
+      width={width}
+      height={height}
+      onClick={pick}
+      style={sticky ? { position: "sticky", left: 0 } : undefined}
+      role="img"
+      aria-label="Planned value over the days of the project, with earned value and actual cost on the day looked at"
+    >
+      {scale.ticks.map((v) => (
+        <g key={v}>
+          <line
+            x1={0}
+            x2={width}
+            y1={scale.y(v)}
+            y2={scale.y(v)}
+            className={v === 0 ? styles.baseline : styles.gridline}
+          />
+          {v > 0 && Math.abs(scale.y(v) - scale.y(budget)) >= 14 ? (
+            <text x={6} y={scale.y(v) - 4} className={styles.axis}>
+              {tick(v)}
+            </text>
+          ) : null}
+        </g>
+      ))}
+      <line
+        x1={0}
+        x2={width}
+        y1={scale.y(budget)}
+        y2={scale.y(budget)}
+        className={styles.markerGuide}
+        style={{ stroke: "var(--text-muted)" }}
+      />
+      <text x={6} y={scale.y(budget) - 4} className={styles.axis}>
+        Budget {label(budget)}
+      </text>
+      {axis.map((d, i) =>
+        i % step === 0 && (i === 0 || x(i) < x1 - 40) ? (
+          <text
+            key={d}
+            x={x(i)}
+            y={height - 6}
+            textAnchor="start"
+            className={styles.axis}
+          >
+            {shortDate(d)}
+          </text>
+        ) : null,
+      )}
+      <line x1={px} x2={px} y1={0} y2={scale.y(0)} className={earned.statusLine} />
+      <polyline points={plannedPath} className={styles.balanceLine} />
+      {actualLine.length > 0 ? (
+        <polyline points={pathOf(actualLine)} className={earned.actualLine} />
+      ) : null}
+      {earnedLine.length > 0 ? (
+        <polyline points={pathOf(earnedLine)} className={earned.earnedLine} />
+      ) : null}
+      {forecast !== null ? (
+        <>
+          <line
+            x1={px}
+            x2={x(axis.length - 1)}
+            y1={scale.y(actualNow)}
+            y2={scale.y(forecast)}
+            className={earned.forecastLine}
+          />
+          <text
+            x={x(axis.length - 1) - 8}
+            y={scale.y(forecast) - 10}
+            textAnchor="end"
+            className={earned.forecastText}
+          >
+            Forecast {label(forecast)}
+          </text>
+        </>
+      ) : null}
+      <g>
+        <text x={boxX} y={boxY} className={styles.calloutTitle}>
+          {shortDate(chosen)}
+        </text>
+        <text x={boxX} y={boxY + 16} className={`${styles.calloutText} ${earned.plannedText}`}>
+          Planned {label(plannedNow)}
+        </text>
+        <text x={boxX} y={boxY + 31} className={`${styles.calloutText} ${earned.earnedText}`}>
+          Earned {label(earnedNow)}
+        </text>
+        <text x={boxX} y={boxY + 46} className={`${styles.calloutText} ${earned.actualText}`}>
+          Actual {label(actualNow)}
+        </text>
+      </g>
+      <g>
+        {[
+          ["Planned", earned.plannedKey],
+          ["Earned", earned.earnedKey],
+          ["Actual", earned.actualKey],
+        ].map(([name, cls], i) => (
+          <g key={name} transform={`translate(${width - LABEL_SPACE - (3 - i) * 100 + 60}, 8)`}>
+            <rect width={10} height={10} rx={2} className={cls} />
+            <text x={16} y={9} className={styles.legendText}>
+              {name}
+            </text>
+          </g>
+        ))}
+      </g>
+    </svg>
+  );
+}

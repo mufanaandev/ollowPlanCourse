@@ -1,0 +1,44 @@
+import "server-only";
+import { loginAttemptsOf, DUPLICATE_KEY, getDb } from "./db";
+import { TooManyAttemptsError } from "./errors";
+
+export const WINDOW_MS = 15 * 60 * 1000;
+
+/** Counts one more attempt under a key, in one atomic write, and gives the count in this window. */
+export async function countAttempt(key: string, now = new Date()): Promise<number> {
+  const attempts = loginAttemptsOf(await getDb());
+  const live = { $gt: ["$resetAt", now] };
+  const update = [
+    {
+      $set: {
+        count: { $cond: [live, { $add: ["$count", 1] }, 1] },
+        resetAt: { $cond: [live, "$resetAt", new Date(now.getTime() + WINDOW_MS)] },
+      },
+    },
+  ];
+  const run = () =>
+    attempts.findOneAndUpdate({ _id: key }, update, { upsert: true, returnDocument: "after" });
+  // two first attempts at the same moment: one upsert loses and is run again
+  const record = await run().catch((error) => {
+    if ((error as { code?: number }).code === DUPLICATE_KEY) return run();
+    throw error;
+  });
+  return record!.count;
+}
+
+const REPORTS_PER_WINDOW = 60;
+
+/** A report file is heavy work: one account makes only so many in a window. */
+export async function limitReports(userId: string): Promise<void> {
+  if ((await countAttempt(`report:${userId}`)) > REPORTS_PER_WINDOW)
+    throw new TooManyAttemptsError();
+}
+
+/** Takes one attempt back: it turned out not to count. */
+export async function uncountAttempt(key: string): Promise<void> {
+  await loginAttemptsOf(await getDb()).updateOne({ _id: key }, { $inc: { count: -1 } });
+}
+
+export async function clearAttempts(...keys: string[]): Promise<void> {
+  await loginAttemptsOf(await getDb()).deleteMany({ _id: { $in: keys } });
+}

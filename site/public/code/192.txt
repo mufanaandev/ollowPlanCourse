@@ -1,0 +1,108 @@
+import { useEffect, useRef } from "react";
+import { parseTheme } from "@/web/ui/theme";
+import { drawBudget } from "./picture/budget";
+import { drawCurves } from "./picture/curves";
+import { drawHeader } from "./picture/header";
+import { COLOR, createPen, HEIGHT, useColors as paintIn, WIDTH, type Fonts } from "./picture/pen";
+import { clamp, stagesAt } from "./picture/sample";
+import { drawSchedule } from "./picture/schedule";
+import { createRenderer } from "./scene/renderer";
+
+/** The panels are drawn this far in from the sides of the sheet, then spread to reach them. */
+const PANEL_INSET = 6;
+/** The thin line left between the sheet and each side of the window, in pixels. */
+const EDGE = 6;
+/** How far one side may be stretched past the other before a wider margin is better. */
+const MOST_STRETCH = 1.12;
+
+/** Seconds for one whole project; it starts again at once. */
+const BUILD = 26;
+/** Half the screen's usual pace: enough for this motion and easier on a weak computer. */
+const FRAME_MS = 1000 / 31;
+/** The date shown to somebody who asked the computer for less motion. */
+const STILL = 0.62;
+
+/** Plays the sample project on the two canvases: the site in 3D, and the figures over and under it. */
+export function usePicture(sans: string) {
+  const stage = useRef<HTMLDivElement>(null);
+  const scene = useRef<HTMLCanvasElement>(null);
+  const sheet = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const box = stage.current;
+    const canvas = sheet.current;
+    const g = canvas?.getContext("2d");
+    if (!box || !scene.current || !canvas || !g) return;
+
+    // the sheet reaches the walls but for a thin line: it may stretch a little one way to do so
+    const fit = () => {
+      const across = (window.innerWidth - 2 * EDGE) / WIDTH;
+      const down = window.innerHeight / HEIGHT;
+      const most = Math.min(across, down) * MOST_STRETCH;
+      box.style.transform = `translate(-50%, -50%) scale(${Math.min(across, most)}, ${Math.min(down, most)})`;
+    };
+    fit();
+    window.addEventListener("resize", fit);
+
+    const mono = getComputedStyle(document.documentElement)
+      .getPropertyValue("--font-jetbrains")
+      .trim();
+    const fonts: Fonts = { sans, mono: mono || "monospace" };
+    g.setTransform(canvas.width / WIDTH, 0, 0, canvas.width / WIDTH, 0, 0);
+    const pen = createPen(g, fonts);
+    const render = createRenderer(scene.current);
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    const draw = (p: number, time: number) => {
+      const theme = parseTheme(document.documentElement.dataset.theme);
+      paintIn(theme);
+      render?.(p, time, stagesAt(p), theme === "dark");
+      g.clearRect(0, 0, WIDTH, HEIGHT);
+      // the strip behind the panels; the 3D site shows between it and the header
+      pen.box(0, 566, WIDTH, HEIGHT - 566, COLOR.bg);
+      drawHeader(pen, p);
+      // the panels end where the 3D picture above them ends
+      const spread = WIDTH / (WIDTH - 2 * PANEL_INSET);
+      g.save();
+      g.transform(spread, 0, 0, 1, -PANEL_INSET * spread, 0);
+      drawSchedule(pen, p);
+      drawBudget(pen, p);
+      drawCurves(pen, p);
+      g.restore();
+    };
+
+    let frame = 0;
+    let last = 0;
+    let stopped = false;
+    const start = performance.now();
+    const tick = (now: number) => {
+      frame = requestAnimationFrame(tick);
+      if (now - last < FRAME_MS) return;
+      last = now;
+      const time = (now - start) / 1000 + 3;
+      draw(clamp((time % BUILD) / BUILD), time);
+    };
+    const begin = () => {
+      if (stopped) return;
+      if (still) draw(STILL, 13);
+      else frame = requestAnimationFrame(tick);
+    };
+    // a still picture is drawn again when the theme is switched; a moving one follows by itself
+    const theme = new MutationObserver(() => still && !stopped && draw(STILL, 13));
+    theme.observe(document.documentElement, { attributeFilter: ["data-theme"] });
+
+    Promise.all([
+      document.fonts.load(`16px ${fonts.sans}`),
+      document.fonts.load(`16px ${fonts.mono}`),
+    ]).then(begin, begin);
+
+    return () => {
+      stopped = true;
+      cancelAnimationFrame(frame);
+      theme.disconnect();
+      window.removeEventListener("resize", fit);
+    };
+  }, [sans]);
+
+  return { stage, scene, sheet };
+}

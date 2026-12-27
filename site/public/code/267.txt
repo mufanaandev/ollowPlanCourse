@@ -1,0 +1,37 @@
+import type { Period } from "@/core/manpower";
+import styles from "./periodSwitch.module.css";
+
+const PERIODS: ReadonlyArray<{ period: Period; label: string }> = [
+  { period: "day", label: "Day" },
+  { period: "week", label: "Week" },
+  { period: "month", label: "Month" },
+];
+
+/** Day, Week and Month as one joined group in the accent colour, so it is not taken for a box of figures. */
+export function PeriodSwitch({
+  period,
+  onChange,
+}: {
+  period: Period;
+  onChange: (period: Period) => void;
+}) {
+  return (
+    <div className={styles.group} role="group" aria-label="Show by">
+      {PERIODS.map(({ period: p, label }) => (
+        <button
+          key={p}
+          type="button"
+          className={styles.button}
+          aria-pressed={period === p}
+          onClick={() => onChange(p)}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The words of a period in lower case, for a sentence. */
+export const periodName = (period: Period) =>
+  PERIODS.find((p) => p.period === period)!.label.toLowerCase();

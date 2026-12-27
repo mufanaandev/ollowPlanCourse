@@ -1,0 +1,18 @@
+import type { ProjectSchedule } from "./types";
+
+const only = (record: Record<string, number>, ids: ReadonlySet<string>): Record<string, number> =>
+  Object.fromEntries(Object.entries(record).filter(([id]) => ids.has(id)));
+
+/** What is left of a schedule when only these activities exist: a removed activity takes its duration and links with it. */
+export function onlyActivities(
+  schedule: ProjectSchedule,
+  ids: ReadonlySet<string>,
+): ProjectSchedule {
+  return {
+    durations: only(schedule.durations, ids),
+    links: schedule.links.filter((l) => ids.has(l.from) && ids.has(l.to)),
+    crew: Object.fromEntries(Object.entries(schedule.crew).filter(([id]) => ids.has(id))),
+    available: schedule.available,
+    recommended: only(schedule.recommended, ids),
+  };
+}

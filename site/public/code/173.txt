@@ -1,0 +1,104 @@
+"use client";
+
+import { type KeyboardEvent, useContext, useRef, useState } from "react";
+import { afterClick } from "@/web/ui/afterClick";
+import { Refusals } from "../schedule/IntBox";
+import scheduleStyles from "../schedule/schedule.module.css";
+
+interface Props {
+  /** Whole dollars. */
+  value: number;
+  max: number;
+  label: string;
+  /** A class that rings the box: who filled the number. */
+  ring?: string;
+  onCommit: (dollars: number) => void;
+  /** Enter, Tab and the arrows ask for the box under or over this one; true when the focus moved. */
+  onStep?: (step: "down" | "up") => boolean;
+  /** The place of the box in its column, so the next box can be found. */
+  slot?: string;
+}
+
+/** The whole dollars in a text (a $ sign and commas are allowed), or undefined when it is not a number in range. */
+export function parseDollars(text: string, max: number): number | undefined {
+  const t = text.replace(/[$,\s]/g, "");
+  if (t === "") return 0;
+  if (!/^\d{1,12}$/.test(t)) return undefined;
+  const n = Number(t);
+  return n <= max ? n : undefined;
+}
+
+/** A small box for whole dollars: it keeps what is typed while it is open and gives it on Enter or when it is left. */
+export function DollarBox({ value, max, label, ring, onCommit, onStep, slot }: Props) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [bad, setBad] = useState(false);
+  const text = draft ?? value.toLocaleString("en-US");
+  const refuse = useContext(Refusals);
+  const why = `${label}: a whole number of dollars, up to ${max.toLocaleString("en-US")}`;
+  // Escape leaves the box, and leaving must not keep what was typed
+  const escaped = useRef(false);
+  const settle = () => {
+    setDraft(null);
+    setBad(false);
+  };
+
+  const commit = (): boolean => {
+    const parsed = parseDollars(text, max);
+    if (parsed === undefined) {
+      setBad(true);
+      return false;
+    }
+    settle();
+    if (parsed !== value) onCommit(parsed);
+    return true;
+  };
+
+  /** A key that keeps the number: a refused one is said at once. */
+  const keep = (): boolean => {
+    const kept = commit();
+    if (!kept) refuse(why);
+    return kept;
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Escape") {
+      escaped.current = true;
+      settle();
+      refuse(null);
+      e.currentTarget.blur();
+    } else if (e.key === "Tab" && onStep) {
+      if (!keep()) e.preventDefault();
+      else if (onStep(e.shiftKey ? "up" : "down")) e.preventDefault();
+    } else if (e.key === "Enter" || e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (keep()) onStep?.(e.key === "ArrowUp" ? "up" : "down");
+    }
+  };
+
+  return (
+    <input
+      className={ring ? `${scheduleStyles.box} ${ring}` : scheduleStyles.box}
+      inputMode="numeric"
+      aria-label={label}
+      aria-invalid={bad || undefined}
+      data-slot={slot}
+      value={text}
+      onFocus={(e) => e.currentTarget.select()}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        refuse(null);
+      }}
+      onBlur={() => {
+        if (escaped.current) {
+          escaped.current = false;
+          return;
+        }
+        if (!commit()) {
+          settle();
+          afterClick(() => refuse(why));
+        }
+      }}
+      onKeyDown={onKeyDown}
+    />
+  );
+}

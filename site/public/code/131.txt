@@ -1,0 +1,63 @@
+import "server-only";
+import { ObjectId } from "mongodb";
+import { BUILTIN_SHEET } from "@/core/library/sheet";
+import { activitiesOf, unitsInSheet, type Sheet } from "@/core/sheet";
+import { DUPLICATE_KEY, getDb, libraryBoqsOf } from "./db";
+import { ConflictError } from "./errors";
+import { parseInput, saveLibrarySchema } from "./schemas";
+import { checkSheetChange } from "./sheet-rules";
+import { assertKnownUnits } from "./workers";
+
+export interface LibraryView {
+  revision: number;
+  sheet: Sheet;
+}
+
+/**
+ * The user's Library BOQ. Nothing is stored until the first save: until then it is the built-in
+ * sheet, at revision 0, so a correction of that sheet reaches everyone who has not changed it.
+ */
+export async function getLibrary(userId: string): Promise<LibraryView> {
+  const found = await libraryBoqsOf(await getDb()).findOne({ userId });
+  return found
+    ? { revision: found.revision, sheet: found.sheet }
+    : { revision: 0, sheet: BUILTIN_SHEET };
+}
+
+export async function saveLibrary(userId: string, input: unknown): Promise<LibraryView> {
+  const change = parseInput(saveLibrarySchema, input);
+  const current = await getLibrary(userId);
+  if (change.revision !== current.revision) throw new ConflictError();
+  checkSheetChange(current.sheet, change.sheet);
+  await assertKnownUnits(
+    userId,
+    activitiesOf(change.sheet).flatMap((a) => a.lines.map((l) => l.unit)),
+    "sheet",
+    new Set(unitsInSheet(current.sheet)),
+  );
+  const collection = libraryBoqsOf(await getDb());
+  const updatedAt = new Date();
+  if (current.revision === 0) {
+    try {
+      await collection.insertOne({
+        _id: new ObjectId(),
+        userId,
+        sheet: change.sheet,
+        revision: 1,
+        updatedAt,
+      });
+    } catch (error) {
+      // two first saves at the same moment: the unique index lets one through
+      if ((error as { code?: number }).code === DUPLICATE_KEY) throw new ConflictError();
+      throw error;
+    }
+    return { revision: 1, sheet: change.sheet };
+  }
+  const updated = await collection.findOneAndUpdate(
+    { userId, revision: change.revision },
+    { $set: { sheet: change.sheet, updatedAt }, $inc: { revision: 1 } },
+    { returnDocument: "after" },
+  );
+  if (!updated) throw new ConflictError();
+  return { revision: updated.revision, sheet: updated.sheet };
+}

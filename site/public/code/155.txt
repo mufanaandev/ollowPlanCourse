@@ -1,0 +1,25 @@
+import { Field } from "@/web/ui/fields";
+import fields from "@/web/ui/fields.module.css";
+
+export function PasswordInput(props: {
+  label: string;
+  value: string;
+  /** "new-password" keeps the browser from filling in the current one. */
+  complete: "current-password" | "new-password";
+  error?: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <Field label={props.label} error={props.error}>
+      <input
+        className={fields.input}
+        type="password"
+        autoComplete={props.complete}
+        value={props.value}
+        maxLength={128}
+        aria-invalid={props.error ? true : undefined}
+        onChange={(e) => props.onChange(e.target.value)}
+      />
+    </Field>
+  );
+}

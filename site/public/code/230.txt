@@ -1,0 +1,243 @@
+import { addCalendarDays, parseIsoDate, startOfWeek, type IsoDate } from "@/core/engine/calendar";
+import type { SheetDays } from "@/core/resources";
+import { spanOf, type Placed, type Span } from "@/core/schedule";
+import { matchesLevels, type Sheet } from "@/core/sheet";
+
+/** The height of a row, in the table and in the chart: the same number keeps them level. */
+export const ROW = 27;
+
+export type RowKind = "root" | "group" | "part" | "activity";
+
+export interface Row {
+  kind: RowKind;
+  id: string;
+  name: string;
+  /** The Activity ID of the sheet; activities only. */
+  code: number | null;
+  manDays: number;
+  /** The bracket of a project, group or part; null when nothing under it is scheduled. */
+  span: Span | null;
+  /** Where an activity sits; null while it has no duration. */
+  placed: Placed | null;
+  /** How deep the row sits: 0 the project, 1 a group, 2 a part, 3 an activity under a part. */
+  depth: number;
+  /** True when the row has rows under it (the arrow). */
+  expandable: boolean;
+  open: boolean;
+}
+
+/** The id of the project row, which can be folded like a group. */
+export const ROOT_ID = "root";
+
+/**
+ * The rows of the table, from the project down to the activities; a folded row hides what is under
+ * it. With words in the search box only the activities that have all of them stay, under their
+ * levels, and folding is set aside. A level keeps the dates and Man Days of everything under it.
+ */
+export function buildRows(
+  sheet: Sheet,
+  days: SheetDays,
+  placed: ReadonlyMap<string, Placed>,
+  collapsed: ReadonlySet<string>,
+  projectName: string,
+  words: readonly string[] = [],
+): Row[] {
+  const searching = words.length > 0;
+  const isOpen = (id: string) => searching || !collapsed.has(id);
+  const rows: Row[] = [];
+  const all: Placed[] = [];
+  const spanOfActivities = (ids: string[]) =>
+    spanOf(ids.flatMap((id) => (placed.has(id) ? [placed.get(id)!] : [])));
+
+  const groupRows: Row[] = [];
+  for (const group of sheet.groups) {
+    const ids = group.parts.flatMap((p) => p.activities.map((a) => a.id));
+    groupRows.push({
+      kind: "group",
+      depth: 1,
+      id: group.id,
+      name: group.name,
+      code: null,
+      manDays: days.groups.get(group.id)?.total ?? 0,
+      span: spanOfActivities(ids),
+      placed: null,
+      expandable: !searching,
+      open: isOpen(group.id),
+    });
+  }
+  for (const p of placed.values()) all.push(p);
+
+  rows.push({
+    kind: "root",
+    depth: 0,
+    id: ROOT_ID,
+    name: projectName,
+    code: null,
+    manDays: days.total.total,
+    span: spanOf(all),
+    placed: null,
+    expandable: !searching && sheet.groups.length > 0,
+    open: isOpen(ROOT_ID),
+  });
+  if (!isOpen(ROOT_ID)) return rows;
+
+  sheet.groups.forEach((group, index) => {
+    const parts = group.parts.map((part) => ({
+      part,
+      found: searching
+        ? part.activities.filter((a) => matchesLevels(words, group, part, a))
+        : part.activities,
+    }));
+    if (searching && parts.every(({ found }) => found.length === 0)) return;
+    const groupRow = groupRows[index]!;
+    rows.push(groupRow);
+    if (!groupRow.open) return;
+    for (const { part, found } of parts) {
+      if (searching && found.length === 0) continue;
+      if (part.name !== null) {
+        const ids = part.activities.map((a) => a.id);
+        const open = isOpen(part.id);
+        rows.push({
+          kind: "part",
+          depth: 2,
+          id: part.id,
+          name: part.name,
+          code: null,
+          manDays: days.parts.get(part.id)?.total ?? 0,
+          span: spanOfActivities(ids),
+          placed: null,
+          expandable: !searching && part.activities.length > 0,
+          open,
+        });
+        if (!open) continue;
+      }
+      for (const activity of found)
+        rows.push({
+          kind: "activity",
+          depth: part.name === null ? 2 : 3,
+          id: activity.id,
+          name: activity.name,
+          code: activity.code,
+          manDays: days.activities.get(activity.id)?.total ?? 0,
+          span: null,
+          placed: placed.get(activity.id) ?? null,
+          expandable: false,
+          open: false,
+        });
+    }
+  });
+  return rows;
+}
+
+const DAY_MS = 86_400_000;
+
+/** Calendar days from `a` to `b` (negative when `b` is earlier). */
+export const diffDays = (a: IsoDate, b: IsoDate): number =>
+  Math.round((parseIsoDate(b).getTime() - parseIsoDate(a).getTime()) / DAY_MS);
+
+export interface DayCell {
+  iso: IsoDate;
+  /** Day of the month. */
+  day: number;
+  /** 0 = Sunday. */
+  weekday: number;
+  month: number;
+  year: number;
+}
+
+/** `count` calendar days from `start`. */
+export function chartDays(start: IsoDate, count: number): DayCell[] {
+  const cells: DayCell[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const iso = addCalendarDays(start, i);
+    const date = parseIsoDate(iso);
+    cells.push({
+      iso,
+      day: date.getUTCDate(),
+      weekday: date.getUTCDay(),
+      month: date.getUTCMonth(),
+      year: date.getUTCFullYear(),
+    });
+  }
+  return cells;
+}
+
+export const MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+const SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+export interface Band {
+  from: number;
+  count: number;
+  /** The first day of the band, for its label. */
+  cell: DayCell;
+}
+
+/** The years of the chart, each with the day it starts at and how many days of it are drawn. */
+export function yearBands(cells: readonly DayCell[]): Band[] {
+  const bands: Band[] = [];
+  cells.forEach((cell, index) => {
+    const last = bands[bands.length - 1];
+    if (last && last.cell.year === cell.year) last.count += 1;
+    else bands.push({ from: index, count: 1, cell });
+  });
+  return bands;
+}
+
+/** The first day of a week: Saturday. */
+const WEEK_START = 6;
+
+/**
+ * The weeks of the chart: a new week on every Saturday. When the chart starts in the middle of a
+ * week, its first band is the rest of that week and is named by the day the week really began.
+ */
+export function weekBands(cells: readonly DayCell[]): Band[] {
+  const bands: Band[] = [];
+  cells.forEach((cell, index) => {
+    if (index > 0 && cell.weekday !== WEEK_START) {
+      bands[bands.length - 1]!.count += 1;
+      return;
+    }
+    const named = index === 0 ? chartDays(startOfWeek(cell.iso), 1)[0]! : cell;
+    bands.push({ from: index, count: 1, cell: named });
+  });
+  return bands;
+}
+
+/** The first letter of each weekday, Sunday first: S M T W T F S. */
+const WEEKDAY_LETTERS = ["S", "M", "T", "W", "T", "F", "S"];
+export const weekdayLetter = (cell: DayCell): string => WEEKDAY_LETTERS[cell.weekday]!;
+
+/** "09 Jan" */
+export const dayMonth = (cell: DayCell): string =>
+  `${String(cell.day).padStart(2, "0")} ${SHORT[cell.month]}`;
+
+/** How near the edge of the chart a pulled link starts to move it, in pixels. */
+export const EDGE_ZONE = 56;
+const EDGE_STEP = 22;
+
+/**
+ * How far the chart moves in one frame while a link is pulled: nothing in the middle, then faster
+ * the nearer the pointer is to an edge of the view, at most `EDGE_STEP` (also past the edge).
+ * Negative is towards the start (left or up).
+ */
+export function edgeScroll(pointer: number, low: number, high: number): number {
+  const zone = Math.min(EDGE_ZONE, (high - low) / 3);
+  if (pointer < low + zone)
+    return -Math.ceil(EDGE_STEP * Math.min(1, (low + zone - pointer) / zone));
+  if (pointer > high - zone)
+    return Math.ceil(EDGE_STEP * Math.min(1, (pointer - (high - zone)) / zone));
+  return 0;
+}

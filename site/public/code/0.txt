@@ -1,0 +1,13 @@
+# Copy to .env.local (gitignored). Local MongoDB service only.
+MONGODB_URI=mongodb://127.0.0.1:27017
+MONGODB_DB=ollowplan
+# 32 random bytes in base64 (npm run create-admin adds it to .env.local when missing)
+AUTH_KEY=
+# 1 only behind your own proxy that sets X-Real-IP
+TRUST_PROXY=0
+# Only when deployed: the domain names, separated by commas. The app then insists on TRUST_PROXY=1 and
+# on a database user in MONGODB_URI (mongodb://user:password@host:27017/?authSource=admin)
+APP_HOSTS=
+# npm run backup adds the key of the backup files when missing; the folder is backups/ by default
+BACKUP_KEY=
+BACKUP_DIR=

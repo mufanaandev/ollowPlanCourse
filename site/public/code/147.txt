@@ -1,0 +1,73 @@
+import "server-only";
+import { ObjectId } from "mongodb";
+import qrcode from "qrcode-generator";
+import { z } from "zod";
+import { PASSWORD_MAX, verifyPassword } from "./credentials";
+import { getDb, usersOf } from "./db";
+import { ConflictError, InvalidInputError, NotFoundError, TooManyAttemptsError } from "./errors";
+import { clearAttempts, countAttempt } from "./rate-limit";
+import { open, seal } from "./secret-box";
+import { recordEvent } from "./security-log";
+import { createSession, endAllSessions } from "./sessions";
+import { matchStep, newRecoveryCodes, newSecret, otpauthUri, recoveryHash } from "./totp";
+
+const startSchema = z.strictObject({ password: z.string().min(1).max(PASSWORD_MAX) });
+const confirmSchema = z.strictObject({ code: z.string().max(16) });
+
+export async function findUser(userId: string) {
+  const users = usersOf(await getDb());
+  const user = ObjectId.isValid(userId) ? await users.findOne({ _id: new ObjectId(userId) }) : null;
+  if (!user) throw new NotFoundError();
+  return { users, user };
+}
+
+export async function hasTwoFactor(userId: string): Promise<boolean> {
+  return Boolean((await findUser(userId)).user.totp);
+}
+
+/**
+ * A new secret, not in force until a code from it is typed. The password is asked again: a browser
+ * left signed in must not be enough to lock its owner out.
+ */
+export async function startTwoFactor(userId: string, input: unknown) {
+  const parsed = startSchema.safeParse(input);
+  if (!parsed.success) throw new InvalidInputError("Invalid request", ["password"]);
+  const { users, user } = await findUser(userId);
+  if (user.totp) throw new ConflictError();
+  const tries = `setup:${userId}`;
+  if ((await countAttempt(tries)) > 10) throw new TooManyAttemptsError();
+  if (!(await verifyPassword(parsed.data.password, user.passwordHash)))
+    throw new InvalidInputError("Wrong password", ["password"]);
+  await clearAttempts(tries);
+  const secret = newSecret();
+  await users.updateOne({ _id: user._id }, { $set: { pendingSecret: seal(secret) } });
+  const qr = qrcode(0, "M");
+  qr.addData(otpauthUri(secret, user.email));
+  qr.make();
+  return { secret, qr: qr.createDataURL(5, 20) };
+}
+
+/** Turns the second factor on. Every old session ends and the caller gets a new one. */
+export async function confirmTwoFactor(userId: string, input: unknown, device?: string) {
+  const parsed = confirmSchema.safeParse(input);
+  if (!parsed.success) throw new InvalidInputError("Invalid request", ["code"]);
+  const { users, user } = await findUser(userId);
+  if (user.totp || !user.pendingSecret) throw new ConflictError();
+  const step = matchStep(open(user.pendingSecret), parsed.data.code.replace(/\s/g, ""));
+  if (step === null) throw new InvalidInputError("The code is not right", ["code"]);
+
+  const recovery = newRecoveryCodes();
+  const saved = await users.updateOne(
+    { _id: user._id, pendingSecret: user.pendingSecret, totp: { $exists: false } },
+    {
+      $set: {
+        totp: { secret: user.pendingSecret, lastStep: step, recovery: recovery.map(recoveryHash) },
+      },
+      $unset: { pendingSecret: "" },
+    },
+  );
+  if (saved.modifiedCount !== 1) throw new ConflictError();
+  await endAllSessions(userId);
+  await recordEvent("two_factor_on", { userId });
+  return { recovery, token: await createSession(userId, device) };
+}

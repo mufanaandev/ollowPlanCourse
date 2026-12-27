@@ -1,0 +1,15 @@
+/** What a surface is made of; the fragment shader colours it by this number. */
+export const MATERIAL = {
+  CONCRETE: 0,
+  GLASS: 1,
+  STONE: 2,
+  METAL: 3,
+  LEAF: 4,
+  GROUND: 5,
+  PAINT: 6,
+  DARK: 7,
+  FAR: 8,
+  BRICK: 9,
+  LAMP: 10,
+  BEACON: 11,
+} as const;

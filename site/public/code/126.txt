@@ -1,0 +1,195 @@
+import "server-only";
+import { type Collection, type Db, MongoClient, type ObjectId } from "mongodb";
+import type { LegacyProgress, ProjectProgress } from "@/core/earned";
+import type { PaymentTerms } from "@/core/engine";
+import type { OwnWorker } from "@/core/library/workers";
+import type { ProjectSettings, ProjectStatus } from "@/core/project";
+import type { ProductivityState } from "@/core/productivity/merge";
+import type { ProjectProductivity } from "@/core/resources";
+import type { ProjectSchedule } from "@/core/schedule";
+import type { Sheet } from "@/core/sheet";
+import { readEnv } from "./env";
+
+/** A project: a copy of the user's Library sheet, with the quantities and rates of this job. */
+export interface ProjectDoc {
+  _id: ObjectId;
+  userId: string;
+  name: string;
+  /** The name in a comparable form (see toNameKey); one per owner. */
+  nameKey: string;
+  /** Who the job is for and where; empty when not given. A record made before these existed has none. */
+  client?: string;
+  location?: string;
+  /** The words printed on the reports: the company that does the job and who prepared the report. Empty when not given. */
+  companyName?: string;
+  preparedBy?: string;
+  /** A record made before the status existed has none: it reads as a draft. */
+  status?: ProjectStatus;
+  sheet: Sheet;
+  /** The productivity the project took when it was made, and the user's differences from it. A record made before it existed has none. */
+  productivity?: ProjectProductivity;
+  /** The durations and links typed in the Schedule. A record made before it existed has none. */
+  schedule?: ProjectSchedule;
+  settings: ProjectSettings;
+  /** What the client pays and when (Cash flow). A record made before it existed has none. */
+  payment?: PaymentTerms;
+  /** How much of each activity is done and what it cost so far (Earned Value). A record made before it existed has none. */
+  progress?: ProjectProgress | LegacyProgress;
+  /** Goes up by one on every change; a change made on an older revision is refused. */
+  revision: number;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/** A user's Library BOQ: one document per user (the sheet a new project starts from). */
+export interface LibraryDoc {
+  _id: ObjectId;
+  userId: string;
+  sheet: Sheet;
+  /** Goes up by one on every change; a change made on an older revision is refused. */
+  revision: number;
+  updatedAt: Date;
+}
+
+/** A user's Productivity changes: one document. */
+export type ProductivityDoc = ProductivityState & {
+  _id: ObjectId;
+  userId: string;
+  updatedAt: Date;
+};
+
+/** A user's Settings: one document. */
+export interface SettingsDoc {
+  _id: ObjectId;
+  userId: string;
+  /** The workers the user added to the built-in ones. */
+  workers: OwnWorker[];
+  /** The units the user added to the built-in ones. A record made before them has none. */
+  units?: string[];
+  /** Goes up by one on every change; a change made on an older revision is refused. */
+  revision: number;
+  updatedAt: Date;
+}
+
+/** An account. Made only by the owner (a script); there is no public sign-up. */
+export interface UserDoc {
+  _id: ObjectId;
+  /** Trimmed and in small letters; one per account. */
+  email: string;
+  passwordHash: string;
+  role: "owner" | "student";
+  /** The second factor, when it is set up: the secret is encrypted, the recovery codes are hashed. */
+  totp?: { secret: string; lastStep: number; recovery: string[] };
+  /** A secret waiting for its first code. */
+  pendingSecret?: string;
+  createdAt: Date;
+}
+
+/** A signed-in browser. The id is the hash of the token in its cookie. */
+export interface SessionDoc {
+  _id: string;
+  userId: string;
+  lastSeenAt: Date;
+  expiresAt: Date;
+  /** Browser and system, in our own words; missing on older sessions. */
+  device?: string;
+}
+
+/** Login tries under one key (an address, an account) in the current window. */
+export interface LoginAttemptDoc {
+  _id: string;
+  count: number;
+  resetAt: Date;
+}
+
+// One client per process, also when Next reloads modules in development.
+const globalForMongo = globalThis as unknown as {
+  mongoClient?: Promise<MongoClient>;
+  mongoReady?: Promise<void>;
+};
+
+export async function getDb(): Promise<Db> {
+  const env = readEnv();
+  // a failed connection is not kept: the next request tries again
+  globalForMongo.mongoClient ??= new MongoClient(env.MONGODB_URI, {
+    serverSelectionTimeoutMS: 5000,
+  })
+    .connect()
+    .catch((error) => {
+      globalForMongo.mongoClient = undefined;
+      throw error;
+    });
+  const db = (await globalForMongo.mongoClient).db(env.MONGODB_DB);
+  // The indexes are made once per process, before the first request is served. If they cannot be
+  // made the call fails (and is tried again next time) instead of serving without them.
+  globalForMongo.mongoReady ??= ensureIndexes(db).catch((error) => {
+    globalForMongo.mongoReady = undefined;
+    throw error;
+  });
+  await globalForMongo.mongoReady;
+  return db;
+}
+
+export async function closeDb(): Promise<void> {
+  const client = await globalForMongo.mongoClient;
+  globalForMongo.mongoClient = undefined;
+  globalForMongo.mongoReady = undefined;
+  await client?.close();
+}
+
+export const projectsOf = (db: Db): Collection<ProjectDoc> => db.collection("projects");
+export const libraryBoqsOf = (db: Db): Collection<LibraryDoc> => db.collection("library_sheets");
+
+export const productivityOf = (db: Db): Collection<ProductivityDoc> =>
+  db.collection("productivity");
+export const settingsOf = (db: Db): Collection<SettingsDoc> => db.collection("settings");
+
+export const usersOf = (db: Db): Collection<UserDoc> => db.collection("users");
+export const sessionsOf = (db: Db): Collection<SessionDoc> => db.collection("sessions");
+export const loginAttemptsOf = (db: Db): Collection<LoginAttemptDoc> =>
+  db.collection("login_attempts");
+
+export type SecurityEventType =
+  | "signed_in"
+  | "sign_in_refused"
+  | "sign_in_limited"
+  | "password_changed"
+  | "other_sessions_ended"
+  | "two_factor_on"
+  | "two_factor_off";
+
+export interface SecurityEventDoc {
+  _id: ObjectId;
+  at: Date;
+  type: SecurityEventType;
+  userId?: string;
+  /** The hash of the e-mail typed at sign in, which may belong to no account. */
+  emailHash?: string;
+  ip?: string;
+}
+
+export const securityEventsOf = (db: Db): Collection<SecurityEventDoc> =>
+  db.collection("security_events");
+
+/** MongoDB's "duplicate key" error code. */
+export const DUPLICATE_KEY = 11000;
+
+/** Safe to run again and again. */
+export async function ensureIndexes(db: Db): Promise<void> {
+  const projects = projectsOf(db);
+  await projects.createIndex({ userId: 1, updatedAt: -1 });
+  // One project name per owner. Only records that have a nameKey are in this index.
+  await projects.createIndex(
+    { userId: 1, nameKey: 1 },
+    { unique: true, partialFilterExpression: { nameKey: { $type: "string" } } },
+  );
+  await libraryBoqsOf(db).createIndex({ userId: 1 }, { unique: true });
+  await productivityOf(db).createIndex({ userId: 1 }, { unique: true });
+  await settingsOf(db).createIndex({ userId: 1 }, { unique: true });
+  await usersOf(db).createIndex({ email: 1 }, { unique: true });
+  await sessionsOf(db).createIndex({ userId: 1 });
+  // MongoDB removes what has expired
+  await sessionsOf(db).createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+  await loginAttemptsOf(db).createIndex({ resetAt: 1 }, { expireAfterSeconds: 0 });
+  await securityEventsOf(db).createIndex({ at: 1 }, { expireAfterSeconds: 180 * 24 * 60 * 60 });
+}

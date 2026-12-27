@@ -1,0 +1,76 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import type { Device } from "@/core/account/types";
+import { ask } from "@/web/ui/Ask";
+import { Button } from "@/web/ui/Button";
+import list from "@/web/ui/list.module.css";
+import { Card, State } from "./parts";
+import { failure, send } from "./send";
+import { when } from "./when";
+
+export function DevicesCard({ devices }: { devices: Device[] }) {
+  const router = useRouter();
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function end(url: string, question: string) {
+    if (!(await ask(question, { yes: "Sign out", no: "Cancel" }))) return;
+    setSending(true);
+    const result = await send(url, "DELETE");
+    setSending(false);
+    setError(result.ok ? null : failure(result.status));
+    router.refresh();
+  }
+
+  return (
+    <Card title="Signed in devices">
+      <div className={list.frame}>
+        <table className={list.table}>
+          <thead>
+            <tr>
+              <th>Device</th>
+              <th>Last active</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {devices.map((d) => (
+              <tr key={d.id}>
+                <td>{d.name}</td>
+                <td className={list.mono}>{d.current ? "Now" : when(d.lastSeenAt)}</td>
+                <td>
+                  {d.current ? (
+                    <State level="good">This device</State>
+                  ) : (
+                    <button
+                      type="button"
+                      className={list.chip}
+                      disabled={sending}
+                      onClick={() => end(`/api/account/sessions/${d.id}`, `Sign out ${d.name}?`)}
+                    >
+                      Sign out
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <Button
+        type="button"
+        disabled={sending || devices.length < 2}
+        onClick={() => end("/api/account/sessions", "Sign out on other devices?")}
+      >
+        Sign out all other devices
+      </Button>
+      {error ? (
+        <p className={list.failed} role="alert">
+          {error}
+        </p>
+      ) : null}
+    </Card>
+  );
+}

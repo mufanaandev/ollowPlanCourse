@@ -1,0 +1,316 @@
+import { z } from "zod";
+import { MAX_UNIT_NAME, UNIT_NAME } from "@/core/library/units";
+import { MAX_HOLIDAYS } from "@/core/project/settings";
+import { PROJECT_STATUSES } from "@/core/project/status";
+import { MAX_MIDDLE_FLOORS } from "@/core/sheet/floors";
+import { LIMITS, linesInSheet } from "@/core/sheet/ops";
+import { isWorkerId, MAX_WORKER_NAME } from "@/core/library/workers";
+import { LINK_TYPES, MAX_DURATION, MAX_LAG, MAX_WORKERS, hasLoop } from "@/core/schedule";
+import { InvalidInputError } from "./errors";
+
+// Allowlist schemas: unknown keys are refused, objects are refused where a scalar is expected, and
+// every key that becomes a database key is a plain id (no "$", no ".").
+const id = z.string().regex(/^[A-Za-z0-9_-]{1,60}$/);
+// Names: no control characters (line breaks) and no text-direction marks.
+const NAME = /^[^\p{Cc}\u200E\u200F\u202A-\u202E\u2066-\u2069]+$/u;
+const name = z.string().trim().min(1).max(120).regex(NAME);
+// A free text of a project (client, place): may be empty, same limits as a name.
+const NAME_OR_EMPTY = /^[^\p{Cc}\u200E\u200F\u202A-\u202E\u2066-\u2069]*$/u;
+const freeText = z.string().trim().max(120).regex(NAME_OR_EMPTY);
+const isoDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .refine((v) => {
+    const d = new Date(`${v}T00:00:00Z`);
+    return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(v);
+  });
+
+// an activity code is given once, in steps of ten, so it stays far below this
+const code = z.number().int().min(1).max(10_000_000);
+
+const revision = z.number().int().min(0);
+// the shape of a stored unit; the service checks it is built in or in the user's list
+const unit = z.string().max(MAX_UNIT_NAME).regex(UNIT_NAME);
+const changesSomething = (value: Record<string, unknown>) => Object.keys(value).length > 1;
+const NOTHING = { message: "Nothing to change" };
+
+/** A built-in worker or the shape of an own one's id; the service checks an own one is in the user's list. */
+const workerKey = z.string().refine(isWorkerId);
+/** At most this many workers in one record: the built-in ones, the user's own and room to spare. */
+const MAX_WORKER_KEYS = 50;
+const byWorker = <V extends z.ZodType>(value: V) =>
+  z
+    .record(workerKey, value)
+    .refine((v) => Object.keys(v).length <= MAX_WORKER_KEYS, { message: "Too many workers" });
+
+/** Parses with a schema; a failure becomes an InvalidInputError listing the fields, never the values. */
+export function parseInput<S extends z.ZodType>(schema: S, input: unknown): z.infer<S> {
+  const result = schema.safeParse(input);
+  if (result.success) return result.data;
+  const fields = [...new Set(result.error.issues.map((i) => i.path.join(".") || "(body)"))];
+  throw new InvalidInputError("Invalid request", fields.slice(0, 20));
+}
+
+const sheetLine = z.strictObject({
+  id,
+  ref: z.string().regex(/^[A-Za-z0-9]{0,10}$/),
+  trade: z.union([z.literal(""), z.string().trim().min(1).max(60).regex(NAME)]),
+  text: z.string().trim().min(1).max(300).regex(NAME),
+  qty: z.number().min(0).max(1_000_000_000),
+  unit: unit.nullable(),
+  rateCents: z.number().int().min(0).max(1_000_000_000_000),
+});
+
+export const sheetSchema = z
+  .strictObject({
+    groups: z
+      .array(
+        z.strictObject({
+          id,
+          name,
+          parts: z
+            .array(
+              z.strictObject({
+                id,
+                name: name.nullable(),
+                activities: z
+                  .array(
+                    z.strictObject({
+                      id,
+                      code,
+                      name,
+                      lines: z.array(sheetLine).max(100),
+                    }),
+                  )
+                  .max(1000),
+              }),
+            )
+            .max(200),
+        }),
+      )
+      .max(50),
+    nextCode: code,
+  })
+  .refine((s) => linesInSheet(s) <= LIMITS.linesInSheet, { message: "Too many lines" });
+
+/** The Library BOQ the user edits: a new project starts from it. */
+export const saveLibrarySchema = z.strictObject({
+  // 0: nothing saved yet
+  revision,
+  sheet: sheetSchema,
+});
+
+// --- Projects: a copy of the Library sheet with the quantities and rates of one job ---
+
+/** A day off outside the weekly rest, with its name (may be empty). */
+const holidaySchema = z.strictObject({
+  date: isoDate,
+  name: z.string().trim().max(60).regex(NAME_OR_EMPTY),
+});
+
+/** The start date and how the working time is counted. */
+export const settingsSchema = z.strictObject({
+  startDate: isoDate,
+  workingWeekdays: z
+    .array(z.number().int().min(0).max(6))
+    .min(1)
+    .max(7)
+    .refine((days) => new Set(days).size === days.length),
+  holidays: z
+    .array(holidaySchema)
+    .max(MAX_HOLIDAYS)
+    .refine((list) => new Set(list.map((h) => h.date)).size === list.length)
+    .default([]),
+  hoursPerDay: z.number().min(1).max(24),
+  productivityFactor: z.number().min(0.5).max(1.5),
+});
+
+export const createProjectSchema = z.strictObject({
+  name,
+  client: freeText.default(""),
+  location: freeText.default(""),
+  companyName: freeText.default(""),
+  preparedBy: freeText.default(""),
+  startDate: isoDate,
+  /** "library": a copy of the user's Library; "empty": no groups at all, the user builds the BOQ. */
+  start: z.enum(["library", "empty"]).default("library"),
+  /** Floors above the ground, "G + n" (the Ground floor and the Roof are always there and are not counted). */
+  middleFloors: z.number().int().min(0).max(MAX_MIDDLE_FLOORS).default(3),
+});
+
+/** A figure of one worker on one line: the units one worker does in a day, or null for a deleted figure of the system. */
+const lineFigure = z.number().min(0.01).max(100_000).nullable();
+
+/** The user's differences from the productivity the project took: only workers and known units. */
+export const resourceEditsSchema = z
+  .record(
+    z.string().regex(/^[A-Za-z0-9_-]{1,60}\/[A-Za-z0-9_-]{1,60}$/),
+    z.strictObject({
+      unit,
+      trades: byWorker(lineFigure),
+    }),
+  )
+  .refine((edits) => Object.keys(edits).length <= 20_000, { message: "Too many changes" });
+
+/** The durations and links typed in the Schedule: plain ids, whole days, one link per pair, no loop. */
+export const scheduleSchema = z
+  .strictObject({
+    durations: z.record(id, z.number().int().min(1).max(MAX_DURATION)),
+    recommended: z.record(id, z.number().int().min(1).max(MAX_DURATION)).default({}),
+    crew: z
+      .record(
+        id,
+        byWorker(z.array(z.number().int().min(0).max(MAX_WORKERS)).min(1).max(MAX_DURATION)),
+      )
+      .default({}),
+    available: byWorker(z.number().int().min(0).max(MAX_WORKERS)).default({}),
+    links: z
+      .array(
+        z.strictObject({
+          from: id,
+          to: id,
+          type: z.enum(LINK_TYPES),
+          lag: z.number().int().min(-MAX_LAG).max(MAX_LAG),
+        }),
+      )
+      .max(5000),
+  })
+  .refine(
+    (s) =>
+      Object.keys(s.durations).length <= 2000 &&
+      Object.keys(s.recommended).length <= 2000 &&
+      Object.keys(s.crew).length <= 2000,
+    {
+      message: "Too many activities",
+    },
+  )
+  .refine((s) => s.links.every((l) => l.from !== l.to), {
+    message: "An activity cannot follow itself",
+  })
+  .refine((s) => new Set(s.links.map((l) => `${l.from}>${l.to}`)).size === s.links.length, {
+    message: "Two links between the same activities",
+  })
+  .refine((s) => !hasLoop(s.links), { message: "The links form a loop" });
+
+/** The payment terms of the Cash flow: whole percentages and whole months. */
+export const MAX_TERM_MONTHS = 24;
+const percent = z.number().int().min(0).max(100);
+const months = z.number().int().min(0).max(MAX_TERM_MONTHS);
+// Advance and Retention are both taken from each payment: above 100 together the client would be paid
+// instead of paying. The rule is applied where the project is saved (`updateProject`), and only when
+// one of the two changes, so a project stored before the rule can still change its other terms.
+export const paymentSchema = z.strictObject({
+  overheadPercent: percent,
+  profitPercent: percent,
+  advancePercent: percent,
+  retentionPercent: percent,
+  payDelayMonths: months,
+  retentionMonths: months,
+});
+
+/** The progress typed in Earned Value: one record per status date (percent done and whole dollars spent of each activity) and the date that is open. */
+const MAX_SPENT_DOLLARS = 100_000_000_000;
+const snapshotSchema = z
+  .strictObject({
+    done: z.record(id, z.number().int().min(0).max(100)),
+    actual: z.record(id, z.number().int().min(0).max(MAX_SPENT_DOLLARS)),
+  })
+  .refine((s) => Object.keys(s.done).length <= 2000 && Object.keys(s.actual).length <= 2000, {
+    message: "Too many activities",
+  });
+export const progressSchema = z
+  .strictObject({
+    statusDate: isoDate.nullable(),
+    snapshots: z.record(isoDate, snapshotSchema),
+  })
+  .refine((p) => Object.keys(p.snapshots).length <= 400, { message: "Too many status dates" });
+
+export const updateProjectSchema = z
+  .strictObject({
+    revision: z.number().int().min(1),
+    resourceEdits: resourceEditsSchema.optional(),
+    schedule: scheduleSchema.optional(),
+    payment: paymentSchema.optional(),
+    progress: progressSchema.optional(),
+    name: name.optional(),
+    client: freeText.optional(),
+    location: freeText.optional(),
+    companyName: freeText.optional(),
+    preparedBy: freeText.optional(),
+    status: z.enum(PROJECT_STATUSES).optional(),
+    sheet: sheetSchema.optional(),
+    settings: settingsSchema.optional(),
+  })
+  .refine(changesSomething, NOTHING);
+
+/** A project is removed only at the revision the caller read, so a newer change is never lost. */
+export const deleteProjectSchema = z.strictObject({ revision: z.number().int().min(1) });
+
+// --- Settings: the user's own workers ---
+
+const workerName = z.string().trim().min(1).max(MAX_WORKER_NAME).regex(NAME);
+export const createWorkerSchema = z.strictObject({ revision, name: workerName });
+export const renameWorkerSchema = z.strictObject({
+  revision: z.number().int().min(1),
+  name: workerName,
+});
+export const deleteWorkerSchema = z.strictObject({ revision: z.number().int().min(1) });
+
+// --- Productivity: the user's work types and the work type of a line ---
+
+const figure = z.number().min(0.01).max(100_000);
+/** The units one worker does in a day, by worker; at least one. */
+const perWorker = byWorker(figure).refine((v) => Object.values(v).some((x) => x !== undefined), {
+  message: "Give a figure",
+});
+const workTypeNote = z
+  .string()
+  .trim()
+  .max(200)
+  .regex(/^[^\p{Cc}\u200E\u200F\u202A-\u202E\u2066-\u2069]*$/u);
+/** A line is `activityId/lineId`: two plain ids, nothing else. */
+const lineKeyText = z.string().regex(/^[A-Za-z0-9_-]{1,60}\/[A-Za-z0-9_-]{1,60}$/);
+
+export const createWorkTypeSchema = z.strictObject({
+  revision,
+  name,
+  unit,
+  perWorker,
+  note: workTypeNote.default(""),
+  /** Point this line to the new work type in the same save ("Save as my work type"). */
+  lineKey: lineKeyText.optional(),
+});
+
+/** An own work type is removed only at the revision the caller read. */
+export const deleteWorkTypeSchema = z.strictObject({ revision: z.number().int().min(1) });
+
+export const updateWorkTypeSchema = z
+  .strictObject({
+    revision,
+    name: name.optional(),
+    note: workTypeNote.optional(),
+    perWorker: perWorker.optional(),
+    /** Put a built-in work type back to its own figures. */
+    reset: z.literal(true).optional(),
+  })
+  .refine(changesSomething, NOTHING);
+
+export const setLineWorkTypeSchema = z
+  .strictObject({
+    revision,
+    lineKey: lineKeyText,
+    /** A work type, or null for "no work type". */
+    workTypeId: id.nullable().optional(),
+    /** Go back to what the rules choose. */
+    useDefault: z.literal(true).optional(),
+  })
+  .refine((v) => (v.workTypeId !== undefined) !== (v.useDefault !== undefined), {
+    message: "Give a work type or the default",
+  });
+
+// --- Settings: the user's own units ---
+
+const unitName = z.string().trim().max(MAX_UNIT_NAME).regex(UNIT_NAME);
+export const createUnitSchema = z.strictObject({ revision, name: unitName });
+export const renameUnitSchema = z.strictObject({ revision, unit, name: unitName });
+export const deleteUnitSchema = z.strictObject({ revision, unit });

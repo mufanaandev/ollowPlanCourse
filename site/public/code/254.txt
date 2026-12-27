@@ -1,0 +1,11 @@
+import type { ButtonHTMLAttributes } from "react";
+import styles from "./Button.module.css";
+
+interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  primary?: boolean;
+}
+
+export function Button({ primary, className, ...rest }: ButtonProps) {
+  const classes = [styles.button, primary ? styles.primary : "", className ?? ""].join(" ");
+  return <button className={classes} {...rest} />;
+}

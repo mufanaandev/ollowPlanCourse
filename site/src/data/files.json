@@ -1,0 +1,1485 @@
+{
+  "tag": "v1.0.4",
+  "files": [
+    {
+      "path": ".env.example",
+      "url": "/code/0.txt",
+      "download": false
+    },
+    {
+      "path": "LICENSE",
+      "url": "/code/1.txt",
+      "download": false
+    },
+    {
+      "path": "eslint.config.mjs",
+      "url": "/code/2.txt",
+      "download": false
+    },
+    {
+      "path": "next.config.ts",
+      "url": "/code/3.txt",
+      "download": false
+    },
+    {
+      "path": "package-lock.json",
+      "url": "/code/4.txt",
+      "download": false
+    },
+    {
+      "path": "package.json",
+      "url": "/code/5.txt",
+      "download": false
+    },
+    {
+      "path": "scripts/account.mjs",
+      "url": "/code/6.txt",
+      "download": false
+    },
+    {
+      "path": "scripts/backup-lib.mjs",
+      "url": "/code/7.txt",
+      "download": false
+    },
+    {
+      "path": "scripts/backup.mjs",
+      "url": "/code/8.txt",
+      "download": false
+    },
+    {
+      "path": "scripts/claim-local-data.mjs",
+      "url": "/code/9.txt",
+      "download": false
+    },
+    {
+      "path": "scripts/create-admin.mjs",
+      "url": "/code/10.txt",
+      "download": false
+    },
+    {
+      "path": "scripts/restore.mjs",
+      "url": "/code/11.txt",
+      "download": false
+    },
+    {
+      "path": "scripts/security-log.mjs",
+      "url": "/code/12.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/api/account/password/route.ts",
+      "url": "/code/13.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/api/account/sessions/[id]/route.ts",
+      "url": "/code/14.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/api/account/sessions/route.ts",
+      "url": "/code/15.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/api/auth/login/route.ts",
+      "url": "/code/16.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/api/auth/logout/route.ts",
+      "url": "/code/17.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/api/auth/two-factor/confirm/route.ts",
+      "url": "/code/18.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/api/auth/two-factor/off/route.ts",
+      "url": "/code/19.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/api/auth/two-factor/start/route.ts",
+      "url": "/code/20.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/api/health/route.ts",
+      "url": "/code/21.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/api/library/route.ts",
+      "url": "/code/22.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/api/productivity/lines/route.ts",
+      "url": "/code/23.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/api/productivity/work-types/[id]/route.ts",
+      "url": "/code/24.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/api/productivity/work-types/route.ts",
+      "url": "/code/25.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/api/projects/[id]/reports/[report]/route.ts",
+      "url": "/code/26.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/api/projects/[id]/route.ts",
+      "url": "/code/27.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/api/projects/route.ts",
+      "url": "/code/28.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/api/settings/units/route.ts",
+      "url": "/code/29.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/api/settings/workers/[id]/route.ts",
+      "url": "/code/30.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/api/settings/workers/route.ts",
+      "url": "/code/31.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/apple-icon.png",
+      "url": "/code/32.png",
+      "download": true
+    },
+    {
+      "path": "src/app/error.tsx",
+      "url": "/code/33.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/favicon.ico",
+      "url": "/code/34.ico",
+      "download": true
+    },
+    {
+      "path": "src/app/global-error.tsx",
+      "url": "/code/35.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/globals.css",
+      "url": "/code/36.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/icon.svg",
+      "url": "/code/37.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/layout.tsx",
+      "url": "/code/38.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/library/page.tsx",
+      "url": "/code/39.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/login/page.tsx",
+      "url": "/code/40.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/network.svg",
+      "url": "/code/41.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/not-found.tsx",
+      "url": "/code/42.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/page.tsx",
+      "url": "/code/43.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/productivity/page.tsx",
+      "url": "/code/44.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/projects/[id]/budget/page.tsx",
+      "url": "/code/45.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/projects/[id]/cashflow/page.tsx",
+      "url": "/code/46.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/projects/[id]/earned/page.tsx",
+      "url": "/code/47.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/projects/[id]/manpower/page.tsx",
+      "url": "/code/48.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/projects/[id]/page.tsx",
+      "url": "/code/49.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/projects/[id]/reports/page.tsx",
+      "url": "/code/50.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/projects/[id]/resources/page.tsx",
+      "url": "/code/51.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/projects/[id]/schedule/page.tsx",
+      "url": "/code/52.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/robots.ts",
+      "url": "/code/53.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/settings/page.tsx",
+      "url": "/code/54.txt",
+      "download": false
+    },
+    {
+      "path": "src/app/two-factor/page.tsx",
+      "url": "/code/55.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/account/device.ts",
+      "url": "/code/56.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/account/types.ts",
+      "url": "/code/57.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/budget/budget.ts",
+      "url": "/code/58.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/budget/index.ts",
+      "url": "/code/59.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/cashflow/explain.ts",
+      "url": "/code/60.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/cashflow/index.ts",
+      "url": "/code/61.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/cashflow/summary.ts",
+      "url": "/code/62.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/earned/earned.ts",
+      "url": "/code/63.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/earned/index.ts",
+      "url": "/code/64.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/engine/calendar.ts",
+      "url": "/code/65.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/engine/cashflow.ts",
+      "url": "/code/66.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/engine/index.ts",
+      "url": "/code/67.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/engine/money.ts",
+      "url": "/code/68.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/format/format.ts",
+      "url": "/code/69.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/format/index.ts",
+      "url": "/code/70.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/internalPath.ts",
+      "url": "/code/71.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/library/index.ts",
+      "url": "/code/72.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/library/sheet.json",
+      "url": "/code/73.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/library/sheet.ts",
+      "url": "/code/74.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/library/types.ts",
+      "url": "/code/75.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/library/units.ts",
+      "url": "/code/76.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/library/workTypes.ts",
+      "url": "/code/77.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/library/workers.ts",
+      "url": "/code/78.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/manpower/index.ts",
+      "url": "/code/79.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/manpower/manpower.ts",
+      "url": "/code/80.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/productivity/assign.ts",
+      "url": "/code/81.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/productivity/defaults.ts",
+      "url": "/code/82.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/productivity/figures.ts",
+      "url": "/code/83.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/productivity/merge.ts",
+      "url": "/code/84.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/productivity/suggest.ts",
+      "url": "/code/85.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/project/index.ts",
+      "url": "/code/86.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/project/names.ts",
+      "url": "/code/87.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/project/settings.ts",
+      "url": "/code/88.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/project/status.ts",
+      "url": "/code/89.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/project/summary.ts",
+      "url": "/code/90.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/reports/boq.ts",
+      "url": "/code/91.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/reports/budget.ts",
+      "url": "/code/92.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/reports/cashflow.ts",
+      "url": "/code/93.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/reports/earned.ts",
+      "url": "/code/94.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/reports/format.ts",
+      "url": "/code/95.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/reports/index.ts",
+      "url": "/code/96.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/reports/manpower.ts",
+      "url": "/code/97.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/reports/plan.ts",
+      "url": "/code/98.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/reports/resources.ts",
+      "url": "/code/99.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/reports/schedule.ts",
+      "url": "/code/100.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/reports/types.ts",
+      "url": "/code/101.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/resources/days.ts",
+      "url": "/code/102.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/resources/figures.ts",
+      "url": "/code/103.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/resources/index.ts",
+      "url": "/code/104.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/schedule/calc.ts",
+      "url": "/code/105.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/schedule/crew.ts",
+      "url": "/code/106.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/schedule/index.ts",
+      "url": "/code/107.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/schedule/links.ts",
+      "url": "/code/108.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/schedule/recommend.ts",
+      "url": "/code/109.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/schedule/tidy.ts",
+      "url": "/code/110.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/schedule/types.ts",
+      "url": "/code/111.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/sheet/floors.ts",
+      "url": "/code/112.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/sheet/index.ts",
+      "url": "/code/113.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/sheet/ops.ts",
+      "url": "/code/114.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/sheet/search.ts",
+      "url": "/code/115.txt",
+      "download": false
+    },
+    {
+      "path": "src/core/sheet/types.ts",
+      "url": "/code/116.txt",
+      "download": false
+    },
+    {
+      "path": "src/instrumentation-client.ts",
+      "url": "/code/117.txt",
+      "download": false
+    },
+    {
+      "path": "src/instrumentation.ts",
+      "url": "/code/118.txt",
+      "download": false
+    },
+    {
+      "path": "src/proxy.ts",
+      "url": "/code/119.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/account-view.ts",
+      "url": "/code/120.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/account.ts",
+      "url": "/code/121.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/auth.ts",
+      "url": "/code/122.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/client-ip.ts",
+      "url": "/code/123.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/credentials.ts",
+      "url": "/code/124.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/csp.ts",
+      "url": "/code/125.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/db.ts",
+      "url": "/code/126.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/env.ts",
+      "url": "/code/127.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/errors.ts",
+      "url": "/code/128.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/hosts.ts",
+      "url": "/code/129.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/http.ts",
+      "url": "/code/130.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/library.ts",
+      "url": "/code/131.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/login.ts",
+      "url": "/code/132.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/page-auth.ts",
+      "url": "/code/133.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/productivity.ts",
+      "url": "/code/134.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/projects.ts",
+      "url": "/code/135.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/rate-limit.ts",
+      "url": "/code/136.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/report-charts.ts",
+      "url": "/code/137.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/report-excel.ts",
+      "url": "/code/138.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/report-pdf.ts",
+      "url": "/code/139.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/reports.ts",
+      "url": "/code/140.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/schemas.ts",
+      "url": "/code/141.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/secret-box.ts",
+      "url": "/code/142.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/security-log.ts",
+      "url": "/code/143.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/sessions.ts",
+      "url": "/code/144.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/sheet-rules.ts",
+      "url": "/code/145.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/totp.ts",
+      "url": "/code/146.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/two-factor.ts",
+      "url": "/code/147.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/units.ts",
+      "url": "/code/148.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/worker-use.ts",
+      "url": "/code/149.txt",
+      "download": false
+    },
+    {
+      "path": "src/server/workers.ts",
+      "url": "/code/150.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/account/AccountScreen.tsx",
+      "url": "/code/151.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/account/ActivityCard.tsx",
+      "url": "/code/152.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/account/DevicesCard.tsx",
+      "url": "/code/153.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/account/PasswordCard.tsx",
+      "url": "/code/154.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/account/PasswordInput.tsx",
+      "url": "/code/155.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/account/TwoFactorCard.tsx",
+      "url": "/code/156.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/account/account.module.css",
+      "url": "/code/157.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/account/parts.module.css",
+      "url": "/code/158.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/account/parts.tsx",
+      "url": "/code/159.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/account/send.ts",
+      "url": "/code/160.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/account/when.ts",
+      "url": "/code/161.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/budget/Bars.tsx",
+      "url": "/code/162.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/budget/BudgetScreen.tsx",
+      "url": "/code/163.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/cashflow/Calculator.tsx",
+      "url": "/code/164.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/cashflow/CashChart.tsx",
+      "url": "/code/165.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/cashflow/CashFlowScreen.tsx",
+      "url": "/code/166.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/cashflow/HowWord.tsx",
+      "url": "/code/167.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/cashflow/Summary.tsx",
+      "url": "/code/168.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/cashflow/calculator.module.css",
+      "url": "/code/169.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/cashflow/cashflow.module.css",
+      "url": "/code/170.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/cashflow/how.module.css",
+      "url": "/code/171.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/cashflow/how.ts",
+      "url": "/code/172.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/earned/DollarBox.tsx",
+      "url": "/code/173.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/earned/EarnedChart.tsx",
+      "url": "/code/174.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/earned/EarnedScreen.tsx",
+      "url": "/code/175.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/earned/earned.module.css",
+      "url": "/code/176.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/landing/LandingScreen.tsx",
+      "url": "/code/177.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/landing/landing.module.css",
+      "url": "/code/178.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/landing/picture/budget.ts",
+      "url": "/code/179.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/landing/picture/curves.ts",
+      "url": "/code/180.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/landing/picture/header.ts",
+      "url": "/code/181.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/landing/picture/pen.ts",
+      "url": "/code/182.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/landing/picture/sample.ts",
+      "url": "/code/183.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/landing/picture/schedule.ts",
+      "url": "/code/184.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/landing/scene/materials.ts",
+      "url": "/code/185.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/landing/scene/mesh.ts",
+      "url": "/code/186.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/landing/scene/plant.ts",
+      "url": "/code/187.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/landing/scene/renderer.ts",
+      "url": "/code/188.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/landing/scene/shaders.ts",
+      "url": "/code/189.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/landing/scene/site.ts",
+      "url": "/code/190.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/landing/scene/tower.ts",
+      "url": "/code/191.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/landing/usePicture.ts",
+      "url": "/code/192.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/login/SignInDialog.tsx",
+      "url": "/code/193.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/login/SignInIcons.tsx",
+      "url": "/code/194.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/login/card-network.svg",
+      "url": "/code/195.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/login/login.module.css",
+      "url": "/code/196.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/manpower/ChartFrame.tsx",
+      "url": "/code/197.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/manpower/Histogram.tsx",
+      "url": "/code/198.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/manpower/ManpowerScreen.tsx",
+      "url": "/code/199.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/manpower/ToDate.tsx",
+      "url": "/code/200.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/manpower/columns.ts",
+      "url": "/code/201.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/manpower/manpower.module.css",
+      "url": "/code/202.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/manpower/shares.ts",
+      "url": "/code/203.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/productivity/FigureFields.tsx",
+      "url": "/code/204.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/productivity/LinePanel.tsx",
+      "url": "/code/205.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/productivity/NewWorkTypeForm.tsx",
+      "url": "/code/206.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/productivity/ProductivityScreen.tsx",
+      "url": "/code/207.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/productivity/WorkTypePanel.tsx",
+      "url": "/code/208.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/productivity/productivity.module.css",
+      "url": "/code/209.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/projects/NewProjectForm.module.css",
+      "url": "/code/210.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/projects/NewProjectForm.tsx",
+      "url": "/code/211.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/projects/ProjectRegister.module.css",
+      "url": "/code/212.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/projects/ProjectRegister.tsx",
+      "url": "/code/213.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/projects/ProjectsScreen.module.css",
+      "url": "/code/214.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/projects/ProjectsScreen.tsx",
+      "url": "/code/215.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/reports/ReportsScreen.tsx",
+      "url": "/code/216.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/reports/Thumb.tsx",
+      "url": "/code/217.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/reports/reports.module.css",
+      "url": "/code/218.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/resources/FigureCell.tsx",
+      "url": "/code/219.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/resources/ResourceScreen.tsx",
+      "url": "/code/220.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/resources/resources.module.css",
+      "url": "/code/221.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/schedule/CalendarTab.tsx",
+      "url": "/code/222.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/schedule/CrewTab.tsx",
+      "url": "/code/223.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/schedule/Grid.tsx",
+      "url": "/code/224.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/schedule/IntBox.tsx",
+      "url": "/code/225.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/schedule/NoQuantities.tsx",
+      "url": "/code/226.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/schedule/Pane.tsx",
+      "url": "/code/227.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/schedule/ScheduleScreen.tsx",
+      "url": "/code/228.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/schedule/arrows.ts",
+      "url": "/code/229.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/schedule/model.ts",
+      "url": "/code/230.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/schedule/noQuantities.module.css",
+      "url": "/code/231.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/schedule/schedule.module.css",
+      "url": "/code/232.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/settings/NamePanel.tsx",
+      "url": "/code/233.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/settings/SettingsScreen.tsx",
+      "url": "/code/234.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/settings/UnitsTable.tsx",
+      "url": "/code/235.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/settings/settings.module.css",
+      "url": "/code/236.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/sheet/FloorCopy.module.css",
+      "url": "/code/237.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/sheet/FloorCopy.tsx",
+      "url": "/code/238.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/sheet/NumberCell.tsx",
+      "url": "/code/239.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/sheet/PhoneHead.tsx",
+      "url": "/code/240.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/sheet/ProjectPanel.tsx",
+      "url": "/code/241.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/sheet/ProjectTabs.module.css",
+      "url": "/code/242.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/sheet/ProjectTabs.tsx",
+      "url": "/code/243.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/sheet/QtyField.tsx",
+      "url": "/code/244.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/sheet/SheetScreen.tsx",
+      "url": "/code/245.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/sheet/invalid.ts",
+      "url": "/code/246.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/sheet/lineCells.ts",
+      "url": "/code/247.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/screens/sheet/sheet.module.css",
+      "url": "/code/248.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/AppShell.module.css",
+      "url": "/code/249.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/AppShell.tsx",
+      "url": "/code/250.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/Ask.tsx",
+      "url": "/code/251.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/BrandMark.tsx",
+      "url": "/code/252.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/Button.module.css",
+      "url": "/code/253.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/Button.tsx",
+      "url": "/code/254.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/ClipName.tsx",
+      "url": "/code/255.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/ComputerOnly.module.css",
+      "url": "/code/256.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/ComputerOnly.tsx",
+      "url": "/code/257.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/ConfirmButton.tsx",
+      "url": "/code/258.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/Dialog.tsx",
+      "url": "/code/259.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/EmptyNote.module.css",
+      "url": "/code/260.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/EmptyNote.tsx",
+      "url": "/code/261.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/Fallback.module.css",
+      "url": "/code/262.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/Kpis.module.css",
+      "url": "/code/263.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/Kpis.tsx",
+      "url": "/code/264.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/LoadingLine.module.css",
+      "url": "/code/265.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/LoadingLine.tsx",
+      "url": "/code/266.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/PeriodSwitch.tsx",
+      "url": "/code/267.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/SidePanel.tsx",
+      "url": "/code/268.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/SignOutButton.tsx",
+      "url": "/code/269.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/ThemeSwitch.module.css",
+      "url": "/code/270.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/ThemeSwitch.tsx",
+      "url": "/code/271.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/Toast.module.css",
+      "url": "/code/272.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/Toast.tsx",
+      "url": "/code/273.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/UnitsContext.tsx",
+      "url": "/code/274.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/WorkersContext.tsx",
+      "url": "/code/275.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/afterClick.ts",
+      "url": "/code/276.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/ask.module.css",
+      "url": "/code/277.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/dialog.module.css",
+      "url": "/code/278.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/fields.module.css",
+      "url": "/code/279.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/fields.tsx",
+      "url": "/code/280.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/labels.ts",
+      "url": "/code/281.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/lineFigures.ts",
+      "url": "/code/282.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/list.module.css",
+      "url": "/code/283.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/navigation-event.ts",
+      "url": "/code/284.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/notify.ts",
+      "url": "/code/285.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/periodSwitch.module.css",
+      "url": "/code/286.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/theme.ts",
+      "url": "/code/287.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/usePanelFocus.ts",
+      "url": "/code/288.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/usePhone.ts",
+      "url": "/code/289.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/useRowWindow.module.css",
+      "url": "/code/290.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/useRowWindow.tsx",
+      "url": "/code/291.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/useSave.ts",
+      "url": "/code/292.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/useToday.ts",
+      "url": "/code/293.txt",
+      "download": false
+    },
+    {
+      "path": "src/web/ui/useUnsavedGuard.ts",
+      "url": "/code/294.txt",
+      "download": false
+    },
+    {
+      "path": "tsconfig.json",
+      "url": "/code/295.txt",
+      "download": false
+    }
+  ]
+}

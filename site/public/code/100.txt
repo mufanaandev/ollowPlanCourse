@@ -1,0 +1,139 @@
+import { sheetDays } from "@/core/resources";
+import { spanOf, type Placed, type Span } from "@/core/schedule";
+import {
+  activitiesOf,
+  linesInSheet,
+  pricedLines,
+  type SheetGroup,
+  type SheetPart,
+} from "@/core/sheet";
+import { formatAmount, formatDate } from "@/core/format";
+import { addCalendarDays, isWorkingDay, type IsoDate } from "@/core/engine/calendar";
+import { planOf } from "./plan";
+import { REPORT_INFO, type ReportData, type ReportInput, type ReportRow } from "./types";
+
+/** The Schedule as its table holds it: the project, the groups, the parts and the activities, with the bars of the Gantt. */
+export function scheduleReport(input: ReportInput): ReportData {
+  const { sheet } = input;
+  const plan = planOf(input);
+  const placed = plan.calculated.placed;
+  const days = sheetDays(sheet, input.productivity);
+  const spanOfIds = (ids: string[]): Span | null =>
+    spanOf(ids.flatMap((id) => (placed.has(id) ? [placed.get(id)!] : [])));
+
+  const bracket = (
+    style: ReportRow["style"],
+    tone: "project" | "group" | "part",
+    name: string,
+    manDays: number,
+    span: Span | null,
+  ): ReportRow => ({
+    style,
+    cells: [
+      "",
+      name,
+      manDays,
+      span?.duration ?? null,
+      span?.start ?? null,
+      span?.finish ?? null,
+      span?.floatDays ?? null,
+    ],
+    ...(span ? { bar: { start: span.start, finish: span.finish, tone } } : {}),
+  });
+  const activityRow = (id: string, code: number, name: string): ReportRow => {
+    const at: Placed | undefined = placed.get(id);
+    return {
+      style: "activity",
+      cells: [
+        String(code),
+        name,
+        days.activities.get(id)?.total ?? 0,
+        at?.duration ?? null,
+        at?.start ?? null,
+        at?.finish ?? null,
+        at?.floatDays ?? null,
+      ],
+      ...(at
+        ? {
+            bar: {
+              start: at.start,
+              finish: at.finish,
+              tone: at.floatDays === 0 ? ("critical" as const) : ("activity" as const),
+            },
+          }
+        : {}),
+    };
+  };
+  const idsOfGroup = (g: SheetGroup) => g.parts.flatMap((p) => p.activities.map((a) => a.id));
+  const idsOfPart = (p: SheetPart) => p.activities.map((a) => a.id);
+
+  const rows: ReportRow[] = [
+    bracket("project", "project", input.name, days.total.total, spanOf([...placed.values()])),
+  ];
+  for (const group of sheet.groups) {
+    rows.push(
+      bracket(
+        "group",
+        "group",
+        group.name,
+        days.groups.get(group.id)?.total ?? 0,
+        spanOfIds(idsOfGroup(group)),
+      ),
+    );
+    for (const part of group.parts) {
+      if (part.name !== null)
+        rows.push(
+          bracket(
+            "part",
+            "part",
+            part.name,
+            days.parts.get(part.id)?.total ?? 0,
+            spanOfIds(idsOfPart(part)),
+          ),
+        );
+      for (const activity of part.activities)
+        rows.push(activityRow(activity.id, activity.code, activity.name));
+    }
+  }
+
+  const { start, finish } = plan.calculated;
+  /** The days from the first to the last that nobody works. */
+  const daysOff = (from: IsoDate, to: IsoDate): IsoDate[] => {
+    const off: IsoDate[] = [];
+    for (let day = from; day <= to; day = addCalendarDays(day, 1))
+      if (!isWorkingDay(plan.calendar, day)) off.push(day);
+    return off;
+  };
+  return {
+    kind: "schedule",
+    title: REPORT_INFO.schedule.title,
+    landscape: REPORT_INFO.schedule.landscape,
+    statusDate: null,
+    figures: [
+      { label: "Activities", value: String(activitiesOf(sheet).length) },
+      { label: "Lines", value: formatAmount(linesInSheet(sheet)) },
+      { label: "Priced lines", value: formatAmount(pricedLines(sheet)) },
+      { label: "Total Man Days", value: formatAmount(days.total.total) },
+      { label: "Start", value: start ? formatDate(start) : "" },
+      { label: "Finish", value: finish ? formatDate(finish) : "" },
+    ],
+    chart:
+      start && finish
+        ? { kind: "gantt", from: start, to: finish, off: daysOff(start, finish) }
+        : null,
+    notes: [],
+    table: {
+      fixed: 2,
+      columns: [
+        { label: "Activity ID", kind: "text", weight: 10 },
+        { label: "Activity name", kind: "text", weight: 28 },
+        { label: "Man Days", kind: "number", weight: 10 },
+        { label: "Duration", kind: "int", weight: 9 },
+        { label: "Start", kind: "date", weight: 13 },
+        { label: "Finish", kind: "date", weight: 13 },
+        { label: "Total Float", kind: "int", weight: 11 },
+      ],
+      rows,
+    },
+  };
+}

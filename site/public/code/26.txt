@@ -1,0 +1,13 @@
+import { idParam, protectedRoute } from "@/server/http";
+import { limitReports } from "@/server/rate-limit";
+import { exportReport } from "@/server/reports";
+
+export const GET = protectedRoute("projects:read", async ({ request, user, params }) => {
+  await limitReports(user.id);
+  return exportReport(
+    user.id,
+    idParam(params),
+    params.report,
+    new URL(request.url).searchParams.get("format"),
+  );
+});

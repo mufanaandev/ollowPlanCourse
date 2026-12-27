@@ -1,0 +1,69 @@
+import { usageOf } from "@/core/library/units";
+import type { UnitUses } from "@/core/library/units";
+import { unitLabel } from "@/web/ui/labels";
+import list from "@/web/ui/list.module.css";
+import styles from "./settings.module.css";
+import { EmptyRow } from "@/web/ui/EmptyNote";
+
+interface Props {
+  rows: readonly { unit: string; own: boolean; number: number }[];
+  /** Where each unit is used; one that is not listed is used nowhere. */
+  use: UnitUses;
+  selected: string;
+  onSelect: (unit: string) => void;
+}
+
+/** The units a BOQ line and a work type are measured in: the built-in ones and the user's own. */
+export function UnitsTable({ rows, use, selected, onSelect }: Props) {
+  return (
+    <div className={list.frame}>
+      <table className={`${list.table} ${styles.table}`}>
+        <colgroup>
+          <col className={styles.noCol} />
+          <col />
+          <col className={styles.sourceCol} />
+          <col className={styles.countCol} />
+          <col className={styles.countCol} />
+          <col className={styles.countCol} />
+        </colgroup>
+        <thead>
+          <tr>
+            <th>No.</th>
+            <th>Name</th>
+            <th>Source</th>
+            <th className={list.num}>Work types</th>
+            <th className={list.num}>Library lines</th>
+            <th className={list.num}>Projects</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ unit, own, number }) => (
+            <tr
+              key={unit}
+              data-row={unit}
+              className={unit === selected ? list.selected : own ? "" : styles.fixed}
+              onClick={own ? () => onSelect(unit) : undefined}
+            >
+              <td className={`${list.mono} ${list.muted}`}>{String(number).padStart(2, "0")}</td>
+              <td className={styles.name}>
+                {own ? (
+                  // a button, so the row can be opened from the keyboard too
+                  <button type="button" className={styles.open}>
+                    {unit}
+                  </button>
+                ) : (
+                  unitLabel(unit)
+                )}
+              </td>
+              <td className={list.muted}>{own ? "Your own" : "Built in"}</td>
+              <td className={list.num}>{usageOf(use, unit)?.workTypes ?? 0}</td>
+              <td className={list.num}>{usageOf(use, unit)?.libraryLines ?? 0}</td>
+              <td className={list.num}>{usageOf(use, unit)?.projects ?? 0}</td>
+            </tr>
+          ))}
+          {rows.length === 0 ? <EmptyRow span={6} title="No unit matches" size="small" /> : null}
+        </tbody>
+      </table>
+    </div>
+  );
+}

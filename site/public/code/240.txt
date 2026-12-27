@@ -1,0 +1,44 @@
+"use client";
+
+import { type ReactNode, type RefObject, useEffect, useRef } from "react";
+import styles from "./sheet.module.css";
+
+interface Props {
+  frame: RefObject<HTMLDivElement | null>;
+  /** The titles of the columns that slide, after Ref and Description. */
+  children: ReactNode;
+  /** The widths of a page's own columns, when they are not the BOQ's. */
+  className?: string;
+}
+
+/**
+ * The column titles of a wide table on a phone. The table scrolls sideways in its frame while the
+ * page scrolls down, so its own titles cannot stick to the window: this strip does, and follows the
+ * frame sideways. The table keeps its titles for a screen reader.
+ */
+export function PhoneHead({ frame, children, className }: Props) {
+  const track = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const from = frame.current;
+    if (!from) return;
+    const follow = () => {
+      if (track.current) track.current.style.transform = `translateX(-${from.scrollLeft}px)`;
+    };
+    follow();
+    from.addEventListener("scroll", follow, { passive: true });
+    return () => from.removeEventListener("scroll", follow);
+  }, [frame]);
+
+  return (
+    <div className={`${styles.phoneHead} ${className ?? ""}`} aria-hidden>
+      <span className={styles.headRef}>Ref</span>
+      <span className={styles.headText}>Description</span>
+      <div className={styles.headMoving}>
+        <div ref={track} className={styles.headTrack}>
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+}

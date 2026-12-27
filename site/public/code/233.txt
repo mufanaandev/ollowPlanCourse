@@ -1,0 +1,94 @@
+"use client";
+
+import { type FormEvent, useEffect, useState } from "react";
+import { Button } from "@/web/ui/Button";
+import { ConfirmButton } from "@/web/ui/ConfirmButton";
+import { TextField } from "@/web/ui/fields";
+import list from "@/web/ui/list.module.css";
+import type { Save } from "@/web/ui/useSave";
+
+interface Props {
+  /** What the list holds, as its headings and buttons name it. */
+  thing: "worker" | "unit";
+  /** The name of the one that is open; none for a new one. */
+  current?: string;
+  maxLength: number;
+  /** Something holds it, so it cannot be removed. */
+  used: boolean;
+  /** Something holds its name itself, so it cannot be renamed either. */
+  fixed?: boolean;
+  save: Save;
+  /** Told while something is typed and not saved, so the screen can ask before it is left. */
+  onDirty: (dirty: boolean) => void;
+  onAdd: (name: string) => Promise<void>;
+  onRename: (name: string) => Promise<void>;
+  onRemove: () => Promise<void>;
+  /** A new one was cancelled: the panel has nothing to show. */
+  onGone: () => void;
+}
+
+/** One name of a list of Settings: add it, rename it or remove it. */
+export function NamePanel(props: Props) {
+  const { thing, current, maxLength, used, fixed, save, onDirty, onGone } = props;
+  const isNew = current === undefined;
+  const was = current ?? "";
+  const [name, setName] = useState(was);
+  const changed = name !== was;
+  const valid = name.trim() !== "";
+  useEffect(() => {
+    onDirty(changed);
+    return () => onDirty(false);
+  }, [changed, onDirty]);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!valid || !changed || fixed) return;
+    await (isNew ? props.onAdd(name) : props.onRename(name));
+  };
+  const cancel = () => {
+    save.clear();
+    if (isNew) onGone();
+    else setName(was);
+  };
+  const title = thing === "worker" ? "Worker" : "Unit";
+
+  return (
+    <div className={list.panel}>
+      <h2 className={list.heading}>{isNew ? `Add ${thing}` : title}</h2>
+      <form className={list.form} onSubmit={(e) => void submit(e)} noValidate>
+        <TextField
+          label="Name"
+          value={name}
+          onChange={(next) => (fixed ? undefined : setName(next))}
+          error={save.errors.name}
+          maxLength={maxLength}
+          autoFocus={isNew}
+        />
+        {fixed ? <p className={list.muted}>In use, so it cannot be changed or removed.</p> : null}
+        {save.message ? (
+          <p className={list.failed} role="alert">
+            {save.message}
+          </p>
+        ) : null}
+        <div className={list.actions}>
+          <Button type="button" onClick={cancel} disabled={save.saving || (!isNew && !changed)}>
+            Cancel
+          </Button>
+          <Button type="submit" primary disabled={save.saving || !valid || !changed || fixed}>
+            {isNew ? "Add" : "Save"}
+          </Button>
+        </div>
+      </form>
+      {isNew ? null : (
+        <div className={list.actions}>
+          <ConfirmButton
+            label={`Remove ${thing}`}
+            question={`Remove this ${thing}?`}
+            disabled={save.saving || used}
+            onConfirm={() => void props.onRemove()}
+          />
+        </div>
+      )}
+    </div>
+  );
+}

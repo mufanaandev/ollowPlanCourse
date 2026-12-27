@@ -1,0 +1,67 @@
+import type { LinkType } from "@/core/schedule";
+import { ROW } from "./model";
+
+/** A bar in the chart: where it starts and ends sideways and the height of its middle. */
+export interface Box {
+  x1: number;
+  x2: number;
+  y: number;
+}
+
+export interface Route {
+  /** The line, from the point where the link leaves to the tip of the arrow. */
+  d: string;
+  /** The head of the arrow; it is only at the end where the link enters. */
+  arrow: string;
+  /** Where the link leaves: marked with a small dot, so the start is as clear as the end. */
+  from: { x: number; y: number };
+  /** Which way the head points. */
+  points: "right" | "left";
+}
+
+const CLEAR = 10; // the straight run into a bar
+const STUB = 6; // the run out of a bar
+const HEAD = 6;
+const HALF = 2.5;
+
+/**
+ * The elbow that joins two bars. It leaves the predecessor at the end the kind names (the finish for
+ * FS and FF, the start for SS and SF) and enters the successor at its start (FS, SS) or finish (FF, SF)
+ * with an arrow head pointing into the bar, always at the middle of the end of the bar. When there is no
+ * room for a straight run (a bar that starts right after the other ends) the link goes round, see below.
+ */
+export function routeLink(type: LinkType, from: Box, to: Box): Route {
+  const leaveRight = type === "FS" || type === "FF";
+  const enterLeft = type === "FS" || type === "SS";
+  const sx = leaveRight ? from.x2 : from.x1;
+  const ex = enterLeft ? to.x1 : to.x2;
+  const origin = { x: sx, y: from.y };
+
+  // a bar that starts right after the other ends leaves no room for a straight run into its start:
+  // leave the finish, drop to the line between the rows, run back, and enter the start from the left
+  if (type === "FS" && ex - sx < STUB + CLEAR) {
+    const down = to.y > from.y;
+    const gap = down ? to.y - ROW / 2 : to.y + ROW / 2;
+    const runIn = ex - CLEAR;
+    return {
+      d: `M ${sx} ${from.y} H ${sx + STUB} V ${gap} H ${runIn} V ${to.y} H ${ex}`,
+      arrow: `${ex},${to.y} ${ex - HEAD},${to.y - HALF} ${ex - HEAD},${to.y + HALF}`,
+      from: origin,
+      points: "right",
+    };
+  }
+
+  let bend: number;
+  if (type === "FS") bend = Math.max(sx + STUB, ex - CLEAR);
+  else if (type === "SS") bend = Math.min(sx, ex) - CLEAR;
+  else if (type === "FF") bend = Math.max(sx, ex) + CLEAR;
+  else bend = ex + CLEAR <= sx ? ex + CLEAR : sx - CLEAR;
+  const dir = ex >= bend ? 1 : -1;
+  const base = ex - dir * HEAD;
+  return {
+    d: `M ${sx} ${from.y} H ${bend} V ${to.y} H ${ex}`,
+    arrow: `${ex},${to.y} ${base},${to.y - HALF} ${base},${to.y + HALF}`,
+    from: origin,
+    points: dir === 1 ? "right" : "left",
+  };
+}

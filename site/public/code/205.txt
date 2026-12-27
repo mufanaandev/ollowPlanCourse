@@ -1,0 +1,156 @@
+"use client";
+
+import { sortWorkers } from "@/core/library/workers";
+import { useState } from "react";
+import type { ResolvedWorkType } from "@/core/productivity/merge";
+import { suggestWorkTypes } from "@/core/productivity/suggest";
+import type { SheetActivity, SheetLine } from "@/core/sheet";
+import { Button } from "@/web/ui/Button";
+import { formatAmount } from "@/core/format";
+import { unitLabel } from "@/web/ui/labels";
+import list from "@/web/ui/list.module.css";
+import { useWorkers } from "@/web/ui/WorkersContext";
+import type { Save } from "@/web/ui/useSave";
+import styles from "./productivity.module.css";
+
+interface Props {
+  activity: SheetActivity;
+  line: SheetLine;
+  lineKey: string;
+  /** What the line uses now (by the rules or by the user's choice). */
+  current: ResolvedWorkType | undefined;
+  /** The user pointed this line somewhere else than the rules would. */
+  overridden: boolean;
+  types: readonly ResolvedWorkType[];
+  revision: number;
+  save: Save;
+  onSaveAsOwn: () => void;
+}
+
+/** One line: its work type, a search for another one, and a way to make a work type of his own. */
+export function LinePanel(props: Props) {
+  const { activity, line, lineKey, current, overridden, types, revision, save } = props;
+  const unit = line.unit!;
+  const { nameOf } = useWorkers();
+  const [query, setQuery] = useState("");
+  // "All": every work type of the line's unit, for a user who does not know what to search for
+  const [all, setAll] = useState(false);
+  const listed =
+    all && query.trim() === ""
+      ? types.filter((t) => t.unit === unit)
+      : suggestWorkTypes(
+          types,
+          `${activity.name} ${line.text}`,
+          unit,
+          query,
+          all ? types.length : undefined,
+        );
+  const suggestions = listed.filter((t) => t.id !== current?.id);
+
+  const choose = (body: object) =>
+    save.save("/api/productivity/lines", "PATCH", { revision, lineKey, ...body });
+
+  return (
+    <div className={list.panel}>
+      <h2 className={list.heading}>Line</h2>
+      <p className={list.name}>{line.text}</p>
+      <p className={`${list.muted} ${list.note}`}>
+        {activity.name} · Unit {unitLabel(unit)}
+      </p>
+
+      <h3 className={list.heading}>Work type</h3>
+      {current ? (
+        <>
+          <p className={list.name}>{current.name}</p>
+          <ul className={styles.figureList}>
+            {sortWorkers(Object.keys(current.perWorker)).map((worker) => (
+              <li key={worker}>
+                <span>{nameOf(worker)}</span>
+                <span className={list.mono}>
+                  {formatAmount(current.perWorker[worker]!)} {unitLabel(unit)}/day
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <p className={list.muted}>Not set</p>
+      )}
+
+      <div className={list.form}>
+        <label className={styles.searchLabel}>
+          <span className={list.muted}>
+            {current ? "Use another work type" : "Choose a work type"}
+          </span>
+          <input
+            className={list.search}
+            type="search"
+            placeholder="Search work types"
+            aria-label="Search work types"
+            value={query}
+            maxLength={80}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
+        <div className={list.actions}>
+          <button
+            type="button"
+            className={list.chip}
+            aria-pressed={all}
+            onClick={() => setAll((v) => !v)}
+          >
+            All <span className={styles.unitText}>{unitLabel(unit)}</span>
+          </button>
+        </div>
+        <ul className={styles.suggestions}>
+          {suggestions.map((type) => (
+            <li key={type.id}>
+              <button
+                type="button"
+                className={styles.suggestion}
+                disabled={save.saving}
+                onClick={() => void choose({ workTypeId: type.id })}
+              >
+                {type.name}
+                {type.own ? <span className={list.muted}> · Your own</span> : null}
+              </button>
+            </li>
+          ))}
+          {suggestions.length === 0 ? (
+            <li className={list.muted}>
+              {query.trim() === "" ? "No suggestion" : "No work type matches"}
+            </li>
+          ) : null}
+        </ul>
+        {save.message ? (
+          <p className={list.failed} role="alert">
+            {save.message}
+          </p>
+        ) : null}
+        <div className={list.actions}>
+          <Button type="button" onClick={props.onSaveAsOwn} disabled={save.saving}>
+            Save as my work type
+          </Button>
+          {current ? (
+            <Button
+              type="button"
+              disabled={save.saving}
+              onClick={() => void choose({ workTypeId: null })}
+            >
+              No work type
+            </Button>
+          ) : null}
+          {overridden ? (
+            <Button
+              type="button"
+              disabled={save.saving}
+              onClick={() => void choose({ useDefault: true })}
+            >
+              Use the default
+            </Button>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}

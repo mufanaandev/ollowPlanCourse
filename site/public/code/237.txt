@@ -1,0 +1,39 @@
+.targets {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.legend {
+  padding: 0;
+  margin-bottom: var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--type-s);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.target {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-min);
+  color: var(--text-strong);
+  font-size: var(--type-m);
+}
+
+.target input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+
+@media (min-width: 900px) {
+  .target {
+    min-height: 28px;
+  }
+}

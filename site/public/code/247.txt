@@ -1,0 +1,28 @@
+import { parseDecimal, parseMoney } from "@/core/format";
+
+/** What a refused quantity or rate is told; the limits are those of `parseDecimal` and `parseMoney`. */
+export const QTY_RANGE = "A quantity is a number from 0 to 999,999";
+export const RATE_RANGE = "A rate is an amount from 0 to 9,999,999,999.99";
+
+/** The text a quantity cell starts with: empty for zero. */
+export const qtyText = (qty: number): string => (qty === 0 ? "" : String(Number(qty.toFixed(4))));
+
+/** A typed quantity; empty means zero, text that is not a number is undefined. */
+export const parseQty = (text: string): number | undefined =>
+  text.trim() === "" ? 0 : parseDecimal(text);
+
+/** The text a rate cell starts with, in dollars. */
+export const rateText = (cents: number): string =>
+  cents % 100 === 0 ? String(cents / 100) : (cents / 100).toFixed(2);
+
+/** A typed rate in whole cents; empty means zero, text that is not an amount is undefined. */
+export function parseRate(text: string): number | undefined {
+  const cents = parseMoney(text);
+  return cents === null ? 0 : cents;
+}
+
+/** The same, in dollars, for the field of the side panel. */
+export function parseRateDollars(text: string): number | undefined {
+  const cents = parseRate(text);
+  return cents === undefined ? undefined : cents / 100;
+}

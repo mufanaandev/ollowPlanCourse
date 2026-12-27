@@ -1,0 +1,120 @@
+"use client";
+
+import {
+  Children,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type WheelEvent,
+} from "react";
+import styles from "./manpower.module.css";
+import { CHART_SHARE, LOWEST_CHART } from "./shares";
+
+/** The height of the sideways bar under the columns. */
+const BAR = 16;
+
+interface Props {
+  phone: boolean;
+  /** The least height of the chart's part on a phone. */
+  phoneLowest?: number;
+  /** The width of the whole table, and of its columns that stay in place. */
+  width: number;
+  leftWidth: number;
+  /** The element the screen moves to slide the columns. */
+  scroller: RefObject<HTMLDivElement | null>;
+  /** Told the width there is for the table and the height of the chart. */
+  onMeasure: (width: number, chartHeight: number) => void;
+  /** The chart, then the table. */
+  children: ReactNode;
+}
+
+/**
+ * A chart over its table. On a computer the chart takes 55% of the height and the table 45%,
+ * however many rows it has: the rows scroll in their own part, and the sideways bar lies under the
+ * columns that move, not under the names that stay. A phone scrolls the whole as one.
+ */
+export function ChartFrame(props: Props) {
+  const {
+    phone,
+    phoneLowest = LOWEST_CHART,
+    width,
+    leftWidth,
+    scroller,
+    onMeasure,
+    children,
+  } = props;
+  const [chart, table] = Children.toArray(children);
+  const frame = useRef<HTMLDivElement>(null);
+  const top = useRef<HTMLDivElement>(null);
+  const bottom = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState<number | undefined>(undefined);
+  // the room the table's own scroll bar takes: the chart must be able to slide as far as the table
+  const [extra, setExtra] = useState(0);
+
+  const measure = useCallback(() => {
+    // on a phone the one scrolling frame is also the thing that slides
+    const whole = phone ? scroller.current : frame.current;
+    if (!whole) return;
+    const rows = bottom.current;
+    const share = Math.max(
+      phone ? phoneLowest : LOWEST_CHART,
+      Math.round((whole.clientHeight - BAR) * CHART_SHARE),
+    );
+    setHeight(share);
+    setExtra(rows ? rows.offsetWidth - rows.clientWidth : 0);
+    onMeasure(rows?.clientWidth ?? whole.clientWidth, share);
+  }, [onMeasure, phone, phoneLowest, scroller]);
+
+  useEffect(() => {
+    const watched = phone
+      ? [scroller.current]
+      : [frame.current, bottom.current, bottom.current?.firstElementChild];
+    const observer = new ResizeObserver(measure);
+    for (const element of watched) if (element) observer.observe(element);
+    return () => observer.disconnect();
+  }, [measure, phone, scroller]);
+
+  const follow = () => {
+    const at = scroller.current?.scrollLeft ?? 0;
+    if (top.current) top.current.scrollLeft = at;
+    if (bottom.current) bottom.current.scrollLeft = at;
+  };
+  // the columns change with Day, Week and Month: both parts stay where the bar is
+  useLayoutEffect(follow);
+  const wheel = (e: WheelEvent) => {
+    const turn = e.shiftKey ? e.deltaY : e.deltaX;
+    if (turn !== 0) scroller.current?.scrollBy({ left: turn });
+  };
+
+  if (phone)
+    return (
+      <div className={styles.frame} ref={scroller}>
+        <div style={{ width }}>
+          {chart}
+          {table}
+        </div>
+      </div>
+    );
+  return (
+    <div className={`${styles.frame} ${styles.split}`} ref={frame} onWheel={wheel}>
+      <div className={styles.splitTop} ref={top} style={{ height }}>
+        <div style={{ width: width + extra }}>{chart}</div>
+      </div>
+      <div className={styles.splitBottom} ref={bottom}>
+        <div style={{ width }}>{table}</div>
+      </div>
+      <div
+        className={styles.slide}
+        ref={scroller}
+        onScroll={follow}
+        style={{ marginLeft: leftWidth }}
+      >
+        <div style={{ width: width + extra - leftWidth, height: 1 }} />
+      </div>
+    </div>
+  );
+}

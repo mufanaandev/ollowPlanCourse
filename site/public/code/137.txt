@@ -1,0 +1,384 @@
+import "server-only";
+import type PDFDocument from "pdfkit";
+import { formatNumber } from "@/core/format";
+import { shortDates } from "@/core/format";
+import type { ReportChart } from "@/core/reports";
+
+type Doc = InstanceType<typeof PDFDocument>;
+
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** The colours of the paper: the same family as the pages, always on white. */
+export const INK = {
+  text: "#0d181e",
+  muted: "#5a6d77",
+  /** The frame of every sheet: a sky blue. */
+  frame: "#4aa8e3",
+  line: "#dbe3e8",
+  grid: "#cfe6f7",
+  plan: "#24465f",
+  accent: "#0b6e8a",
+  orange: "#d9822b",
+  red: "#c22f3d",
+  blue: "#2b6cc4",
+  light: "#a9c6e8",
+};
+
+/** The trade colours (--trade-0 and on). */
+export const TRADE = [
+  "#7a5aa6",
+  "#c0407a",
+  "#3d8f6a",
+  "#c9a227",
+  "#d9822b",
+  "#10728a",
+  "#5f6fc4",
+  "#7f95a1",
+  "#b8573e",
+  "#2f9aa8",
+  "#8a8f2a",
+  "#6b5b4f",
+  "#2f80d0",
+  "#6cab3f",
+  "#d267b8",
+  "#c98f5f",
+  "#3fb89c",
+  "#9a9ae0",
+];
+
+const DAY = 86_400_000;
+export const dayNumber = (iso: string): number => Date.parse(`${iso}T00:00:00Z`) / DAY;
+
+/** The top of an axis that holds `max` with round steps. */
+function niceStep(max: number, ticks: number): number {
+  const raw = max / ticks;
+  const pow = 10 ** Math.floor(Math.log10(raw));
+  const f = raw / pow;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * pow;
+}
+
+/** An axis from `min` to `max` (min at most 0) in round steps. */
+function axisOf(min: number, max: number): { lo: number; hi: number; step: number } {
+  const span = Math.max(max - Math.min(0, min), 1e-9);
+  const step = niceStep(span, 4);
+  return {
+    lo: Math.floor(Math.min(0, min) / step) * step,
+    hi: Math.ceil(max / step) * step || step,
+    step,
+  };
+}
+
+/** A chart value in whole dollars with the sign: "$11,442". */
+const money = (value: number): string => `$${formatNumber(Math.round(value), 0)}`;
+
+const short = (value: number, unit: "workers" | "days" | "dollars"): string => {
+  const abs = Math.abs(value);
+  const text =
+    unit === "dollars" && abs >= 1000
+      ? `${formatNumber(abs / 1000, abs >= 10_000 ? 0 : 1)}k`
+      : formatNumber(abs, abs < 10 && abs % 1 !== 0 ? 1 : 0);
+  return `${value < 0 ? "-" : ""}${unit === "dollars" ? "$" : ""}${text}`;
+};
+
+function text(
+  doc: Doc,
+  value: string,
+  x: number,
+  y: number,
+  size: number,
+  color: string,
+  align: "left" | "right" | "center" = "left",
+  width = 200,
+) {
+  doc.font("Helvetica").fontSize(size).fillColor(color);
+  const at = align === "left" ? x : align === "right" ? x - width : x - width / 2;
+  doc.text(value, at, y, { width, align, lineBreak: false });
+}
+
+const LEGEND_ROW = 11;
+
+/** The names of the series in a row; a row that is full wraps onto the next one. Returns the height used. */
+function legend(
+  doc: Doc,
+  rect: Rect,
+  items: Array<{ name: string; color: string; line?: boolean }>,
+): number {
+  let x = rect.x;
+  let y = rect.y;
+  doc.font("Helvetica").fontSize(7);
+  for (const item of items) {
+    const width = doc.widthOfString(item.name);
+    if (x > rect.x && x + 13 + width > rect.x + rect.w) {
+      x = rect.x;
+      y += LEGEND_ROW;
+    }
+    if (item.line)
+      doc
+        .moveTo(x, y + 4)
+        .lineTo(x + 10, y + 4)
+        .lineWidth(1.6)
+        .strokeColor(item.color)
+        .stroke();
+    else doc.rect(x, y + 1, 7, 7).fill(item.color);
+    text(doc, item.name, x + 13, y + 1.5, 7, INK.text, "left", width + 4);
+    x += 13 + width + 14;
+  }
+  return y - rect.y + 16;
+}
+
+/** The frame of a chart with a vertical scale: grid lines, labels at the left, returns the plot area. */
+function plot(
+  doc: Doc,
+  rect: Rect,
+  axis: { lo: number; hi: number; step: number },
+  unit: "workers" | "days" | "dollars",
+  topGap: number,
+  right = 4,
+): Rect {
+  const left = 38;
+  const bottom = 16;
+  const area = {
+    x: rect.x + left,
+    y: rect.y + topGap,
+    w: rect.w - left - right,
+    h: rect.h - topGap - bottom,
+  };
+  for (let v = axis.lo; v <= axis.hi + axis.step / 1000; v += axis.step) {
+    const y = area.y + area.h - ((v - axis.lo) / (axis.hi - axis.lo)) * area.h;
+    doc
+      .moveTo(area.x, y)
+      .lineTo(area.x + area.w, y)
+      .lineWidth(v === 0 ? 0.8 : 0.4)
+      .strokeColor(v === 0 ? INK.frame : INK.grid)
+      .stroke();
+    text(doc, short(v, unit), area.x - 4, y - 3.5, 6.5, INK.muted, "right", left - 4);
+  }
+  return area;
+}
+
+/** x labels under the plot: every n-th, so that they do not touch. */
+function xLabels(doc: Doc, area: Rect, labels: readonly string[], center: (i: number) => number) {
+  doc.font("Helvetica").fontSize(6.5);
+  const widest = Math.max(1, ...labels.map((l) => doc.widthOfString(l))) + 6;
+  const every = Math.max(1, Math.ceil(widest / (area.w / Math.max(1, labels.length))));
+  labels.forEach((label, i) => {
+    if (i % every === 0)
+      text(doc, label, center(i), area.y + area.h + 4, 6.5, INK.muted, "center", widest + 10);
+  });
+}
+
+export function drawChart(doc: Doc, rect: Rect, chart: ReportChart): void {
+  doc.save();
+  if (chart.kind === "groups") groups(doc, rect, chart);
+  else if (chart.kind === "bars") bars(doc, rect, chart);
+  else if (chart.kind === "cash") cash(doc, rect, chart);
+  else if (chart.kind === "curves") curves(doc, rect, chart);
+  doc.restore();
+}
+
+function groups(doc: Doc, rect: Rect, chart: Extract<ReportChart, { kind: "groups" }>) {
+  const nameW = 110;
+  const valueW = 56;
+  const row = Math.min(22, rect.h / Math.max(1, chart.labels.length));
+  const max = Math.max(1e-9, ...chart.values);
+  chart.labels.forEach((label, i) => {
+    const y = rect.y + i * row;
+    doc.font("Helvetica").fontSize(7);
+    const shown = fit(doc, label, nameW - 6);
+    text(doc, shown, rect.x + nameW - 4, y + row / 2 - 3.5, 7, INK.text, "right", nameW);
+    const w = (chart.values[i]! / max) * (rect.w - nameW - valueW);
+    doc
+      .rect(rect.x + nameW, y + row * 0.18, Math.max(0, w), row * 0.64)
+      .fill(i % 2 === 0 ? INK.plan : INK.accent);
+    text(
+      doc,
+      `$${formatNumber(Math.round(chart.values[i]!), 0)}`,
+      rect.x + nameW + w + 4,
+      y + row / 2 - 3.5,
+      7,
+      INK.text,
+      "left",
+      valueW,
+    );
+  });
+}
+
+function bars(doc: Doc, rect: Rect, chart: Extract<ReportChart, { kind: "bars" }>) {
+  const stacked = chart.stacked;
+  const count = chart.labels.length;
+  const totals = chart.labels.map((_, i) =>
+    stacked
+      ? chart.series.reduce((s, x) => s + (x.values[i] ?? 0), 0)
+      : Math.max(0, ...chart.series.map((x) => x.values[i] ?? 0)),
+  );
+  const axis = axisOf(0, Math.max(...totals, 1e-9));
+  const legendH = legend(doc, rect, [
+    ...chart.series.map((s, k) => ({
+      name: s.name,
+      color: chart.series.length === 1 ? INK.plan : TRADE[(s.colour ?? k) % TRADE.length]!,
+    })),
+    ...(chart.line ? [{ name: chart.line.name, color: INK.orange, line: true }] : []),
+  ]);
+  const area = plot(doc, rect, axis, chart.unit, legendH, chart.line ? 30 : 4);
+  const slot = area.w / Math.max(1, count);
+  const barW = Math.min(slot * 0.7, 48);
+  const scale = (v: number) => (v / (axis.hi - axis.lo)) * area.h;
+  const centre = (i: number) => area.x + i * slot + slot / 2;
+  chart.labels.forEach((_, i) => {
+    let y = area.y + area.h - scale(-axis.lo);
+    chart.series.forEach((s, k) => {
+      const h = scale(s.values[i] ?? 0);
+      if (h <= 0) return;
+      const color = chart.series.length === 1 ? INK.plan : TRADE[(s.colour ?? k) % TRADE.length]!;
+      if (stacked) {
+        y -= h;
+        doc.rect(centre(i) - barW / 2, y, barW, h).fill(color);
+      } else {
+        const each = barW / chart.series.length;
+        doc
+          .rect(centre(i) - barW / 2 + k * each, area.y + area.h - scale(-axis.lo) - h, each, h)
+          .fill(color);
+      }
+    });
+    if (barW > 20 && totals[i]! > 0)
+      text(
+        doc,
+        barW > 34 && chart.unit === "dollars"
+          ? formatNumber(Math.round(totals[i]!), 0)
+          : short(totals[i]!, chart.unit),
+        centre(i),
+        area.y + area.h - scale(totals[i]! - axis.lo) - 9,
+        6.5,
+        INK.text,
+        "center",
+        50,
+      );
+  });
+  if (chart.line) {
+    const pts = chart.line.values.map((v, i) => [centre(i), area.y + area.h - v * area.h] as const);
+    pts.forEach(([x, y], i) => (i === 0 ? doc.moveTo(x, y) : doc.lineTo(x, y)));
+    doc.lineWidth(1.6).lineJoin("round").strokeColor(INK.orange).stroke();
+    for (const share of [0, 0.5, 1])
+      text(
+        doc,
+        `${share * 100}%`,
+        area.x + area.w + 4,
+        area.y + area.h - share * area.h - 3.5,
+        6.5,
+        INK.muted,
+        "left",
+        26,
+      );
+  }
+  xLabels(doc, area, chart.labels, centre);
+}
+
+function cash(doc: Doc, rect: Rect, chart: Extract<ReportChart, { kind: "cash" }>) {
+  const lo = Math.min(0, ...chart.balance);
+  const hi = Math.max(0, ...chart.cost, ...chart.received);
+  const axis = axisOf(lo, hi);
+  legend(doc, rect, [
+    { name: "Cost out", color: INK.orange },
+    { name: "Received", color: INK.accent },
+    { name: "Balance to date", color: INK.plan, line: true },
+  ]);
+  const area = plot(doc, rect, axis, "dollars", 16);
+  const slot = area.w / Math.max(1, chart.labels.length);
+  const barW = Math.min(slot * 0.34, 26);
+  const y = (v: number) => area.y + area.h - ((v - axis.lo) / (axis.hi - axis.lo)) * area.h;
+  const centre = (i: number) => area.x + i * slot + slot / 2;
+  chart.labels.forEach((_, i) => {
+    doc
+      .rect(centre(i) - barW, y(chart.cost[i] ?? 0), barW, y(0) - y(chart.cost[i] ?? 0))
+      .fill(INK.orange);
+    doc
+      .rect(centre(i), y(chart.received[i] ?? 0), barW, y(0) - y(chart.received[i] ?? 0))
+      .fill(INK.accent);
+    // the value over each bar, when the bars are wide enough apart to carry it
+    if (slot >= 70) {
+      const cost = chart.cost[i] ?? 0;
+      const received = chart.received[i] ?? 0;
+      if (cost > 0)
+        text(
+          doc,
+          money(cost),
+          centre(i) - barW / 2,
+          y(cost) - 9,
+          6.5,
+          INK.text,
+          "center",
+          barW * 2,
+        );
+      if (received > 0)
+        text(
+          doc,
+          money(received),
+          centre(i) + barW / 2,
+          y(received) - 9,
+          6.5,
+          INK.text,
+          "center",
+          barW * 2,
+        );
+    }
+  });
+  chart.balance.forEach((v, i) =>
+    i === 0 ? doc.moveTo(centre(i), y(v)) : doc.lineTo(centre(i), y(v)),
+  );
+  doc.lineWidth(1.6).lineJoin("round").strokeColor(INK.plan).stroke();
+  chart.balance.forEach((v, i) => {
+    doc.circle(centre(i), y(v), 2).fill(v < 0 ? INK.red : INK.plan);
+  });
+  xLabels(doc, area, chart.labels, centre);
+}
+
+function curves(doc: Doc, rect: Rect, chart: Extract<ReportChart, { kind: "curves" }>) {
+  const max = Math.max(
+    1e-9,
+    ...chart.planned,
+    ...chart.points.flatMap((p) => [p.earned, p.actual]),
+  );
+  const axis = axisOf(0, max);
+  legend(doc, rect, [
+    { name: "Planned", color: INK.plan, line: true },
+    { name: "Earned", color: INK.accent, line: true },
+    { name: "Actual cost", color: INK.orange, line: true },
+  ]);
+  const area = plot(doc, rect, axis, "dollars", 16);
+  const n = chart.dates.length;
+  const at = (i: number) => area.x + (n <= 1 ? 0 : (i / (n - 1)) * area.w);
+  const y = (v: number) => area.y + area.h - ((v - axis.lo) / (axis.hi - axis.lo)) * area.h;
+  chart.planned.forEach((v, i) => (i === 0 ? doc.moveTo(at(i), y(v)) : doc.lineTo(at(i), y(v))));
+  doc.lineWidth(1.8).lineJoin("round").strokeColor(INK.plan).stroke();
+  const place = new Map(chart.dates.map((d, i) => [d, i]));
+  for (const [pick, color] of [
+    ["earned", INK.accent],
+    ["actual", INK.orange],
+  ] as const) {
+    const pts = chart.points.flatMap((p) =>
+      place.has(p.date) ? [[at(place.get(p.date)!), y(p[pick])] as const] : [],
+    );
+    pts.forEach(([x, py], i) => (i === 0 ? doc.moveTo(x, py) : doc.lineTo(x, py)));
+    if (pts.length > 0) doc.lineWidth(1.8).lineJoin("round").strokeColor(color).stroke();
+    for (const [x, py] of pts) doc.circle(x, py, 2).fill(color);
+  }
+  const ticks = Math.min(6, n);
+  const labels = chart.dates.map(shortDates(chart.dates[0], chart.dates.at(-1)));
+  for (let k = 0; k < ticks; k += 1) {
+    const i = ticks === 1 ? 0 : Math.round((k / (ticks - 1)) * (n - 1));
+    text(doc, labels[i]!, at(i), area.y + area.h + 4, 6.5, INK.muted, "center", 40);
+  }
+}
+
+/** Text cut with "…" so that it fits `width` in the font that is set. */
+export function fit(doc: Doc, value: string, width: number): string {
+  if (doc.widthOfString(value) <= width) return value;
+  let cut = value;
+  while (cut.length > 1 && doc.widthOfString(`${cut}…`) > width) cut = cut.slice(0, -1);
+  return `${cut.trimEnd()}…`;
+}

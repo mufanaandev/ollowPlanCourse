@@ -1,0 +1,35 @@
+import { UNITS } from "./types";
+
+/** The units the user added in Settings stand after the built-in ones, in the order they were made. */
+export const MAX_OWN_UNITS = 30;
+export const MAX_UNIT_NAME = 10;
+
+/** A unit starts with a letter or a digit (so an export never reads it as a formula). */
+export const UNIT_NAME = /^[\p{L}\p{N}][\p{L}\p{N} ²³./-]*$/u;
+
+export const isBuiltinUnit = (unit: string): boolean => (UNITS as readonly string[]).includes(unit);
+
+/** Two names are one unit when only capitals, spaces or a raised 2 or 3 differ: "m²" is "m2". */
+export const unitKey = (name: string): string =>
+  name.trim().toLowerCase().replaceAll("²", "2").replaceAll("³", "3").replace(/\s+/g, " ");
+
+export const allUnits = (own: readonly string[] = []): string[] => [...UNITS, ...own];
+
+/**
+ * The entry of a unit in a list of uses. A unit may be called "toString", so the uses are a list of
+ * pairs and not an object: nothing can read `uses[unit]` and take a property every object has.
+ */
+export const usageOf = <T>(
+  uses: ReadonlyArray<readonly [string, T]>,
+  unit: string,
+): T | undefined => uses.find(([name]) => name === unit)?.[1];
+
+/** Where a unit is used: work types measured in it, lines of the Library and projects. */
+export interface UnitUse {
+  workTypes: number;
+  libraryLines: number;
+  projects: number;
+}
+
+/** The use of every unit that is used anywhere, as pairs; read it with `usageOf`. */
+export type UnitUses = ReadonlyArray<readonly [unit: string, use: UnitUse]>;

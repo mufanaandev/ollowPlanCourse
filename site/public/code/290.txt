@@ -1,0 +1,6 @@
+/* the stand-in for the rows not drawn: nothing to see, whatever the stripes or the hover of the list say */
+table tbody tr.gap.gap td {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}

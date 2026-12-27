@@ -1,0 +1,1002 @@
+"use client";
+
+import { Fragment, useMemo, useState, useEffect, useRef } from "react";
+import type { Unit } from "@/core/library";
+import {
+  activityAmount,
+  addActivity,
+  addGroup,
+  addLine,
+  addPart,
+  changeLine,
+  groupAmount,
+  lineAmount,
+  partAmount,
+  removeActivity,
+  removeGroup,
+  removeLine,
+  removePart,
+  sheetAmount,
+  renameActivity,
+  renameGroup,
+  renamePart,
+  SHEET_TRADES,
+  validateSheet,
+  activitiesOf,
+  type Sheet,
+  type SheetActivity,
+  type SheetGroup,
+  type SheetLine,
+  type SheetPart,
+  lacksRate,
+  matchesLevels,
+  matchesSearch,
+  searchWords,
+  linesInSheet,
+  pricedLines,
+  addedRow,
+  rowKey,
+} from "@/core/sheet";
+import { AppShell } from "@/web/ui/AppShell";
+import { Button } from "@/web/ui/Button";
+import { ClipName } from "@/web/ui/ClipName";
+import { ConfirmButton } from "@/web/ui/ConfirmButton";
+import { SelectField, TextField } from "@/web/ui/fields";
+import { formatAmount, formatMoney, formatNumber } from "@/core/format";
+import { lineFigures } from "@/web/ui/lineFigures";
+import { Kpis } from "@/web/ui/Kpis";
+import { FloorCopy } from "./FloorCopy";
+import { PhoneHead } from "./PhoneHead";
+import { unitLabel } from "@/web/ui/labels";
+import { useUnits } from "@/web/ui/UnitsContext";
+import list from "@/web/ui/list.module.css";
+import { SidePanel } from "@/web/ui/SidePanel";
+import { useRowWindow, drawRows } from "@/web/ui/useRowWindow";
+import { useSave } from "@/web/ui/useSave";
+import { askLeave } from "@/web/ui/Ask";
+import { useUnsavedGuard } from "@/web/ui/useUnsavedGuard";
+import { InvalidFields } from "./invalid";
+import { ProjectPanel, type ProjectDetails } from "./ProjectPanel";
+import { ProjectTabs } from "./ProjectTabs";
+import { NumberCell, type CellControl, type CellKey } from "./NumberCell";
+import {
+  parseQty,
+  parseRate,
+  parseRateDollars,
+  QTY_RANGE,
+  qtyText,
+  RATE_RANGE,
+  rateText,
+} from "./lineCells";
+import { QtyField } from "./QtyField";
+import styles from "./sheet.module.css";
+import { EmptyRow } from "@/web/ui/EmptyNote";
+
+type Selection =
+  | { kind: "none" }
+  | { kind: "project" }
+  | { kind: "newGroup" }
+  | { kind: "group"; id: string }
+  | { kind: "part"; id: string }
+  | { kind: "activity"; id: string }
+  | { kind: "line"; activityId: string; lineId: string };
+
+/** Applies one change; true when it was made (a refusal of the pure rules is shown, not thrown). */
+type Change = (make: () => Sheet | { sheet: Sheet; next?: Selection }) => boolean;
+
+const money = (cents: number) =>
+  cents === 0 ? <span className={list.muted}>—</span> : formatMoney(cents);
+
+interface Props {
+  /** The sheet as saved, and the revision it was read at. */
+  saved: { sheet: Sheet; revision: number };
+  /** Where a change is saved (PATCH with the revision and the sheet). */
+  endpoint: string;
+  /** The page of the menu this screen belongs to. */
+  active: "library" | "projects";
+  /** Set on a project's screen (the Library has none): its name, which opens the project panel. */
+  project?: ProjectDetails;
+  /** The project's id, for the tabs to its other pages. */
+  projectId?: string;
+  /** Opens the project panel at once (the Reports page sends the user here to change the report header). */
+  openDetails?: boolean;
+}
+
+/** A BOQ written as group, part, activity, line. The Library and every project use it. */
+export function SheetScreen({ saved, endpoint, active, project, projectId, openDetails }: Props) {
+  const [draft, setDraft] = useState<Sheet>(saved.sheet);
+  const [selection, setSelection] = useState<Selection>(
+    openDetails && project ? { kind: "project" } : { kind: "none" },
+  );
+  const [problem, setProblem] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState(0);
+  const save = useSave();
+  const unsaved = JSON.stringify(draft) !== JSON.stringify(saved.sheet);
+  // the project's own details are typed in the panel and saved there, apart from the sheet
+  const [detailsDirty, setDetailsDirty] = useState(false);
+  useUnsavedGuard(unsaved || detailsDirty);
+
+  let sheetProblem: string | null = null;
+  try {
+    validateSheet(draft, saved.sheet);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    sheetProblem = error.message;
+  }
+  const message = problem ?? sheetProblem ?? save.message;
+  const blocked = sheetProblem !== null || invalid > 0;
+
+  const change: Change = (make) => {
+    try {
+      const made = make();
+      const { sheet, next } = "groups" in made ? { sheet: made, next: undefined } : made;
+      setDraft(sheet);
+      setProblem(null);
+      const added = addedRow(draft, sheet);
+      if (added) {
+        setReveal({ key: added });
+        // the new row may not match the words in the search box, and a new group, part or
+        // activity has no lines yet: the short list would hide it
+        setSearch("");
+        if (!added.startsWith("l:")) setOnlyNoRate(false);
+      }
+      if (next) setSelection(next);
+      return true;
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      setProblem(error.message);
+      return false;
+    }
+  };
+  // typing quantities and rates in the table: the lines that have a unit, in the order of the table
+  const [cell, setCell] = useState<CellKey | null>(null);
+  // "No rate" switched on: the table lists only those lines, under their own levels
+  const [onlyNoRate, setOnlyNoRate] = useState(false);
+  // the words in the search box: the table lists only the lines that have all of them
+  const [search, setSearch] = useState("");
+  const words = useMemo(() => searchWords(search), [search]);
+  // what was just added: the table moves to it, or it would look as if nothing happened
+  const [reveal, setReveal] = useState<{ key: string } | null>(null);
+  const table = useRef<HTMLTableElement>(null);
+  const frame = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!reveal) return;
+    const row = table.current?.querySelector(`[data-row="${CSS.escape(reveal.key)}"]`);
+    // on a phone the panel covers the lower part of the window
+    const phone = window.matchMedia("(max-width: 899px)").matches;
+    row?.scrollIntoView({ block: phone ? "start" : "center" });
+  }, [reveal]);
+  const noRate = linesInSheet(draft) - pricedLines(draft);
+  const [cellEdits, setCellEdits] = useState(0);
+  // the Library holds no quantities, so it has no Qty, no Amount and no Total
+  const withQty = project !== undefined;
+  const rows = useMemo(() => rowsOf(draft, onlyNoRate, words), [draft, onlyNoRate, words]);
+  const typable = useMemo(
+    () =>
+      rows.flatMap((r) =>
+        r.kind === "line" && r.line.unit !== null
+          ? [{ activityId: r.activity.id, lineId: r.line.id }]
+          : [],
+      ),
+    [rows],
+  );
+  const pinned = useMemo(() => widestRows(rows, withQty), [rows, withQty]);
+  // the box being typed in and the row just added stay drawn, wherever the table is scrolled to
+  const keep = [
+    cell ? rows.findIndex((r) => r.key === rowKey.line(cell.activityId, cell.lineId)) : -1,
+    reveal ? rows.findIndex((r) => r.key === reveal.key) : -1,
+  ];
+  const kinds = useMemo(() => rows.map((r) => r.kind), [rows]);
+  const { runs, offsets } = useRowWindow(frame, kinds, keep);
+  const cells: CellControl = {
+    active: cell,
+    open: setCell,
+    commit: (key, value) => {
+      const patch = key.column === "qty" ? { qty: value } : { rateCents: value };
+      const made = change(() => changeLine(draft, key.activityId, key.lineId, patch));
+      // the side panel shows a number typed once: it starts again from the new one
+      if (made) setCellEdits((n) => n + 1);
+      return made;
+    },
+    move: (key, step) => {
+      const at = typable.findIndex(
+        (k) => k.activityId === key.activityId && k.lineId === key.lineId,
+      );
+      const next = typable[at + step];
+      setCell(next ? { ...next, column: key.column } : null);
+    },
+    close: () => setCell(null),
+    refuse: setProblem,
+  };
+  const barShown = unsaved || save.saving;
+  const open = selection.kind !== "none";
+  const select = async (next: Selection) => {
+    // another choice or Close takes the details panel away, with what was typed in it
+    if (next.kind !== "project" && detailsDirty && !(await askLeave())) return;
+    setSelection(next);
+  };
+  const isOn = (test: (s: Selection) => boolean) => (test(selection) ? list.selected : "");
+
+  return (
+    <InvalidFields.Provider value={(d) => setInvalid((n) => n + d)}>
+      <AppShell
+        active={active}
+        tools={
+          <input
+            className={list.search}
+            type="search"
+            placeholder="Search"
+            aria-label="Search"
+            value={search}
+            maxLength={80}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setCell(null);
+              frame.current?.scrollTo({ top: 0 });
+            }}
+          />
+        }
+        rail={
+          projectId ? (
+            <ProjectTabs
+              projectId={projectId}
+              active="boq"
+              locked={unsaved}
+              onLocked={() => setProblem("Save or Cancel your changes before you leave the BOQ")}
+            />
+          ) : null
+        }
+      >
+        <div
+          className={`${list.layout} ${open ? list.roomForPanel : list.closed} ${barShown ? styles.barred : ""}`}
+        >
+          <div className={list.main}>
+            <div className={`${list.head} ${styles.figures} ${withQty ? styles.strip : ""}`}>
+              <div className={`${list.toolbar} ${styles.lead}`}>
+                {project ? (
+                  <button
+                    type="button"
+                    className={`${list.chip} ${styles.projectName}`}
+                    aria-pressed={selection.kind === "project"}
+                    title={`${project.name}: project details`}
+                    onClick={() => select({ kind: "project" })}
+                  >
+                    {project.name}
+                  </button>
+                ) : null}
+                <Button type="button" onClick={() => select({ kind: "newGroup" })}>
+                  + Add group
+                </Button>
+              </div>
+              <Kpis
+                items={[
+                  { label: "Groups", value: formatNumber(draft.groups.length, 0) },
+                  { label: "Activities", value: formatNumber(activitiesOf(draft).length, 0) },
+                  ...lineFigures(draft),
+                  {
+                    label: "No rate",
+                    value: formatNumber(noRate, 0),
+                    pressed: onlyNoRate,
+                    onPress: () => setOnlyNoRate((on) => !on),
+                  },
+                  ...(withQty
+                    ? [{ label: "Total", value: money(sheetAmount(draft)), wide: true }]
+                    : []),
+                ]}
+              />
+              {barShown ? (
+                <div className={`${list.toolbar} ${styles.saveBar}`}>
+                  <span
+                    className={styles.unsavedDot}
+                    role="img"
+                    aria-label="Not saved"
+                    title="Not saved"
+                  />
+                  <Button
+                    type="button"
+                    disabled={save.saving}
+                    onClick={() => {
+                      setDraft(saved.sheet);
+                      select({ kind: "none" });
+                      setProblem(null);
+                      save.clear();
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    primary
+                    disabled={save.saving || blocked}
+                    onClick={() =>
+                      void save.save(endpoint, "PATCH", {
+                        revision: saved.revision,
+                        sheet: draft,
+                      })
+                    }
+                  >
+                    Save
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+            {message ? (
+              <p className={`${list.failed} ${styles.problem}`} role="alert">
+                {message}
+              </p>
+            ) : null}
+            {withQty ? (
+              <PhoneHead frame={frame}>
+                <span className={styles.headQty}>Qty</span>
+                <span className={styles.headUnit}>Unit</span>
+                <span className={styles.headRate}>Rate</span>
+                <span className={styles.headAmount}>Amount</span>
+              </PhoneHead>
+            ) : null}
+            <div ref={frame} className={`${list.frame} ${withQty ? styles.projectFrame : ""}`}>
+              <table
+                ref={table}
+                className={`${list.table} ${styles.table} ${withQty ? styles.project : ""}`}
+              >
+                <colgroup>
+                  <col className={styles.refCol} />
+                  <col className={styles.tradeCol} />
+                  <col className={styles.codeCol} />
+                  <col className={styles.nameCol} />
+                  <col />
+                  {withQty ? <col className={styles.qtyCol} /> : null}
+                  <col className={styles.unitCol} />
+                  <col className={styles.rateCol} />
+                  {withQty ? <col className={styles.amountCol} /> : null}
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th>Ref</th>
+                    <th>Trade</th>
+                    <th>Activity ID</th>
+                    <th>Activity name</th>
+                    <th>Description</th>
+                    {withQty ? <th className={list.num}>Qty</th> : null}
+                    <th>Unit</th>
+                    <th className={list.num}>Rate</th>
+                    {withQty ? <th className={list.num}>Amount</th> : null}
+                  </tr>
+                </thead>
+                <tbody>
+                  {drawRows(rows, runs, offsets, withQty ? 9 : 7, (row) => (
+                    <RowView
+                      key={row.key}
+                      row={row}
+                      isOn={isOn}
+                      onSelect={select}
+                      cells={cells}
+                      withQty={withQty}
+                    />
+                  ))}
+                  {onlyNoRate && noRate === 0 ? (
+                    <EmptyRow span={withQty ? 9 : 7} title="Every line has a rate" size="small" />
+                  ) : null}
+                  {words.length > 0 && rows.length === 0 && !(onlyNoRate && noRate === 0) ? (
+                    <EmptyRow span={withQty ? 9 : 7} title="Nothing found" size="small" />
+                  ) : null}
+                  {draft.groups.length === 0 ? (
+                    <EmptyRow span={withQty ? 9 : 7} title="Start with your first group">
+                      <Button type="button" primary onClick={() => select({ kind: "newGroup" })}>
+                        + Add group
+                      </Button>
+                    </EmptyRow>
+                  ) : null}
+                  {pinned.map((row) => (
+                    <RowView
+                      key={`pinned:${row.key}`}
+                      row={row}
+                      pinned
+                      isOn={isOn}
+                      onSelect={select}
+                      cells={cells}
+                      withQty={withQty}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <SidePanel
+            open={open}
+            onClose={() => select({ kind: "none" })}
+            className={`${list.side} ${list.overList}`}
+          >
+            {selection.kind === "project" && project ? (
+              <>
+                <ProjectPanel
+                  key={saved.revision}
+                  details={project}
+                  revision={saved.revision}
+                  endpoint={endpoint}
+                  unsaved={unsaved}
+                  onDirty={setDetailsDirty}
+                />
+                <FloorCopy
+                  draft={draft}
+                  apply={(sheet) => {
+                    change(() => sheet);
+                    setCellEdits((n) => n + 1);
+                  }}
+                />
+              </>
+            ) : (
+              <Panel
+                key={cellEdits}
+                selection={selection}
+                draft={draft}
+                change={change}
+                close={() => select({ kind: "none" })}
+                withQty={withQty}
+              />
+            )}
+          </SidePanel>
+        </div>
+      </AppShell>
+    </InvalidFields.Provider>
+  );
+}
+
+/** One row of the table, in the order drawn; a long table draws only the rows in sight. */
+type Row =
+  | { kind: "group"; key: string; group: SheetGroup; amount: number }
+  | { kind: "part"; key: string; part: SheetPart; amount: number }
+  | { kind: "activity"; key: string; activity: SheetActivity; amount: number }
+  | { kind: "line"; key: string; activity: SheetActivity; line: SheetLine; amount: number };
+
+/**
+ * The rows of the sheet. With the short list on, or words in the search box, only the lines that
+ * qualify are listed, under their own levels; a level with none of them is left out.
+ */
+function rowsOf(sheet: Sheet, onlyNoRate: boolean, words: readonly string[]): Row[] {
+  const filtering = onlyNoRate || words.length > 0;
+  const rows: Row[] = [];
+  for (const group of sheet.groups) {
+    const inGroup: Row[] = [];
+    for (const part of group.parts) {
+      const inPart: Row[] = [];
+      for (const activity of part.activities) {
+        const lines = filtering
+          ? activity.lines.filter(
+              (line) =>
+                (!onlyNoRate || lacksRate(line)) &&
+                matchesSearch(words, group, part, activity, line),
+            )
+          : activity.lines;
+        // an activity with no lines yet is found by its own names (a text search only)
+        const bare =
+          activity.lines.length === 0 && !onlyNoRate && matchesLevels(words, group, part, activity);
+        if (filtering && lines.length === 0 && !bare) continue;
+        inPart.push({
+          kind: "activity",
+          key: rowKey.activity(activity.id),
+          activity,
+          amount: activityAmount(activity),
+        });
+        for (const line of lines)
+          inPart.push({
+            kind: "line",
+            key: rowKey.line(activity.id, line.id),
+            activity,
+            line,
+            amount: lineAmount(line),
+          });
+      }
+      if (filtering && inPart.length === 0) continue;
+      if (part.name !== null)
+        inGroup.push({ kind: "part", key: rowKey.part(part.id), part, amount: partAmount(part) });
+      inGroup.push(...inPart);
+    }
+    if (filtering && inGroup.length === 0) continue;
+    rows.push({ kind: "group", key: rowKey.group(group.id), group, amount: groupAmount(group) });
+    rows.push(...inGroup);
+  }
+  return rows;
+}
+
+/**
+ * The rows with the widest Qty, Rate and Amount. The columns have no fixed width, so rows drawn out
+ * of sight are kept in the table, hidden, and the columns keep their width as the table is scrolled.
+ */
+function widestRows(rows: readonly Row[], withQty: boolean): Row[] {
+  let qty: Row | null = null;
+  let rate: Row | null = null;
+  let amount: Row | null = null;
+  const longer = (best: Row | null, text: string, textOf: (row: Row) => string, row: Row) =>
+    best === null || text.length > textOf(best).length ? row : best;
+  const qtyOf = (row: Row) => (row.kind === "line" ? formatAmount(row.line.qty) : "");
+  const rateOf = (row: Row) => (row.kind === "line" ? formatMoney(row.line.rateCents) : "");
+  const amountOf = (row: Row) => formatMoney(row.amount);
+  for (const row of rows) {
+    if (row.kind === "line" && row.line.unit !== null) {
+      if (withQty) qty = longer(qty, qtyOf(row), qtyOf, row);
+      rate = longer(rate, rateOf(row), rateOf, row);
+    }
+    if (withQty) amount = longer(amount, amountOf(row), amountOf, row);
+  }
+  const found = [qty, rate, amount].filter((r): r is Row => r !== null);
+  return found.filter((r, i) => found.findIndex((o) => o.key === r.key) === i);
+}
+
+interface RowProps {
+  isOn: (test: (s: Selection) => boolean) => string;
+  onSelect: (s: Selection) => void;
+  cells: CellControl;
+  /** A project has quantities and amounts; the Library has neither. */
+  withQty: boolean;
+}
+
+/** A hidden copy of a row (see `widestRows`): it holds no box, and no screen reader or key reaches it. */
+const PINNED_PROPS = { "aria-hidden": true, inert: true } as const;
+
+function RowView({ row, pinned, ...rest }: RowProps & { row: Row; pinned?: boolean }) {
+  const cells = pinned ? { ...rest.cells, active: null } : rest.cells;
+  const extra = pinned
+    ? { ...PINNED_PROPS, className: styles.pinned }
+    : { "data-row": row.key, "data-kind": row.kind };
+  const props = { ...rest, cells, extra };
+  switch (row.kind) {
+    case "group":
+      return <GroupRow {...props} group={row.group} amount={row.amount} />;
+    case "part":
+      return <PartRow {...props} part={row.part} amount={row.amount} />;
+    case "activity":
+      return <ActivityRow {...props} activity={row.activity} amount={row.amount} />;
+    case "line":
+      return <LineRow {...props} activity={row.activity} line={row.line} amount={row.amount} />;
+  }
+}
+
+type RowExtra = Record<string, unknown>;
+
+/** The class of a row, with the one a hidden copy adds. */
+const classOf = (base: string, selected: string, extra: RowExtra) =>
+  `${base} ${selected} ${(extra.className as string | undefined) ?? ""}`;
+
+function GroupRow({
+  group,
+  amount,
+  isOn,
+  onSelect,
+  withQty,
+  extra,
+}: Omit<RowProps, "cells"> & { group: SheetGroup; amount: number; extra: RowExtra }) {
+  return (
+    <tr
+      {...extra}
+      className={classOf(
+        styles.group,
+        isOn((s) => s.kind === "group" && s.id === group.id),
+        extra,
+      )}
+      onClick={() => onSelect({ kind: "group", id: group.id })}
+    >
+      <td colSpan={withQty ? 8 : 7} className={styles.spanName}>
+        <ClipName name={group.name} />
+      </td>
+      {withQty ? <td className={list.num}>{money(amount)}</td> : null}
+    </tr>
+  );
+}
+
+function PartRow({
+  part,
+  amount,
+  isOn,
+  onSelect,
+  withQty,
+  extra,
+}: Omit<RowProps, "cells"> & { part: SheetPart; amount: number; extra: RowExtra }) {
+  return (
+    <tr
+      {...extra}
+      className={classOf(
+        styles.part,
+        isOn((s) => s.kind === "part" && s.id === part.id),
+        extra,
+      )}
+      onClick={() => onSelect({ kind: "part", id: part.id })}
+    >
+      <td colSpan={withQty ? 8 : 7} className={styles.spanName}>
+        <ClipName name={part.name ?? ""} />
+      </td>
+      {withQty ? <td className={list.num}>{money(amount)}</td> : null}
+    </tr>
+  );
+}
+
+/** What one cell of a line needs from the screen's control. */
+function cellProps(
+  cells: CellControl,
+  activityId: string,
+  lineId: string,
+  column: CellKey["column"],
+) {
+  const key: CellKey = { activityId, lineId, column };
+  const on = cells.active;
+  return {
+    active:
+      on !== null && on.activityId === activityId && on.lineId === lineId && on.column === column,
+    onOpen: () => cells.open(key),
+    onCommit: (value: number) => cells.commit(key, value),
+    onMove: (step: 1 | -1) => cells.move(key, step),
+    onClose: cells.close,
+    onRefuse: cells.refuse,
+  };
+}
+
+function ActivityRow({
+  activity,
+  amount,
+  isOn,
+  onSelect,
+  withQty,
+  extra,
+}: Omit<RowProps, "cells"> & { activity: SheetActivity; amount: number; extra: RowExtra }) {
+  return (
+    <tr
+      {...extra}
+      className={classOf(
+        styles.activity,
+        isOn((s) => s.kind === "activity" && s.id === activity.id),
+        extra,
+      )}
+      onClick={() => onSelect({ kind: "activity", id: activity.id })}
+    >
+      <td className={styles.stickRef}>
+        <span className={styles.phoneCode}>{activity.code}</span>
+      </td>
+      <td className={styles.off} />
+      <td className={`${list.mono} ${styles.off}`}>{activity.code}</td>
+      <td colSpan={withQty ? 5 : 4} className={styles.spanName}>
+        <ClipName name={activity.name} />
+      </td>
+      {withQty ? <td className={list.num}>{money(amount)}</td> : null}
+    </tr>
+  );
+}
+
+function LineRow({
+  activity,
+  line,
+  amount,
+  isOn,
+  onSelect,
+  cells,
+  withQty,
+  extra,
+}: RowProps & { activity: SheetActivity; line: SheetLine; amount: number; extra: RowExtra }) {
+  const picked = isOn(
+    (s) => s.kind === "line" && s.activityId === activity.id && s.lineId === line.id,
+  );
+  return (
+    <tr
+      {...extra}
+      className={classOf(styles.line, picked ? `${list.selected} ${styles.picked}` : "", extra)}
+      onClick={() => onSelect({ kind: "line", activityId: activity.id, lineId: line.id })}
+    >
+      <td className={`${list.mono} ${list.muted} ${styles.stickRef}`}>{line.ref}</td>
+      <td className={`${list.muted} ${styles.off}`}>{line.trade}</td>
+      <td className={styles.off} />
+      <td className={styles.off} />
+      <td
+        className={`${list.nameCell} ${styles.stickText} ${line.unit === null ? styles.heading : ""}`}
+      >
+        <ClipName name={line.text} />
+      </td>
+      {withQty ? (
+        <td className={`${list.num} ${styles.qtyCell}`}>
+          {line.unit === null ? null : (
+            <NumberCell
+              {...cellProps(cells, activity.id, line.id, "qty")}
+              label="Quantity"
+              value={line.qty}
+              text={qtyText(line.qty)}
+              parse={parseQty}
+              refusal={QTY_RANGE}
+              shown={line.qty === 0 ? null : formatAmount(line.qty)}
+            />
+          )}
+        </td>
+      ) : null}
+      <td className={list.mono}>{line.unit === null ? "" : unitLabel(line.unit)}</td>
+      <td className={`${list.num} ${styles.qtyCell}`}>
+        {line.unit === null ? null : (
+          <NumberCell
+            {...cellProps(cells, activity.id, line.id, "rate")}
+            label="Rate"
+            value={line.rateCents}
+            text={rateText(line.rateCents)}
+            parse={parseRate}
+            refusal={RATE_RANGE}
+            shown={formatMoney(line.rateCents)}
+          />
+        )}
+      </td>
+      {withQty ? <td className={list.num}>{money(amount)}</td> : null}
+    </tr>
+  );
+}
+
+interface PanelProps {
+  selection: Selection;
+  draft: Sheet;
+  change: Change;
+  close: () => void;
+  /** False in the Library: quantities are typed in a project. */
+  withQty: boolean;
+}
+
+function Panel({ selection, draft, change, close, withQty }: PanelProps) {
+  if (selection.kind === "newGroup")
+    return (
+      <NameForm
+        key="newGroup"
+        title="New group"
+        button="Add"
+        onAdd={(name) => {
+          const added = addGroup(draft, name);
+          return { sheet: added.sheet, next: { kind: "group" as const, id: added.id } };
+        }}
+        change={change}
+      />
+    );
+  if (selection.kind === "group") {
+    const group = draft.groups.find((g) => g.id === selection.id);
+    if (!group) return null;
+    const direct = group.parts.find((p) => p.name === null);
+    return (
+      <div className={list.panel} key={group.id}>
+        <h2 className={list.heading}>Group</h2>
+        <TextField
+          label="Name"
+          value={group.name}
+          maxLength={120}
+          onChange={(name) => change(() => renameGroup(draft, group.id, name))}
+        />
+        <NameForm
+          key={`part:${group.id}`}
+          title="New part"
+          button="Add part"
+          onAdd={(name) => ({ sheet: addPart(draft, group.id, name).sheet })}
+          change={change}
+        />
+        {direct ? (
+          <NameForm
+            key={`direct:${group.id}`}
+            title="New activity"
+            button="Add activity"
+            onAdd={(name) => ({ sheet: addActivity(draft, direct.id, name).sheet })}
+            change={change}
+          />
+        ) : null}
+        <div className={list.actions}>
+          <ConfirmButton
+            label="Remove group"
+            question="Remove this group with everything in it?"
+            onConfirm={() => {
+              change(() => removeGroup(draft, group.id));
+              close();
+            }}
+          />
+        </div>
+      </div>
+    );
+  }
+  if (selection.kind === "part") {
+    const part = draft.groups.flatMap((g) => g.parts).find((p) => p.id === selection.id);
+    if (!part) return null;
+    return (
+      <div className={list.panel} key={part.id}>
+        <h2 className={list.heading}>Part</h2>
+        <TextField
+          label="Name"
+          value={part.name ?? ""}
+          maxLength={120}
+          onChange={(name) => change(() => renamePart(draft, part.id, name))}
+        />
+        <NameForm
+          key={`activity:${part.id}`}
+          title="New activity"
+          button="Add activity"
+          onAdd={(name) => {
+            const added = addActivity(draft, part.id, name);
+            return { sheet: added.sheet, next: { kind: "activity" as const, id: added.id } };
+          }}
+          change={change}
+        />
+        <div className={list.actions}>
+          <ConfirmButton
+            label="Remove part"
+            question="Remove this part with its activities and lines?"
+            onConfirm={() => {
+              change(() => removePart(draft, part.id));
+              close();
+            }}
+          />
+        </div>
+      </div>
+    );
+  }
+  if (selection.kind === "activity") {
+    const activity = activitiesOf(draft).find((a) => a.id === selection.id);
+    if (!activity) return null;
+    return (
+      <div className={list.panel} key={activity.id}>
+        <h2 className={list.heading}>Activity</h2>
+        <TextField
+          label="Name"
+          value={activity.name}
+          maxLength={120}
+          onChange={(name) => change(() => renameActivity(draft, activity.id, name))}
+        />
+        <div className={list.row}>
+          <span>Activity ID</span>
+          <span>{activity.code}</span>
+        </div>
+        <NameForm
+          key={`line:${activity.id}`}
+          title="New line"
+          button="Add line"
+          onAdd={(text) => {
+            const added = addLine(draft, activity.id, { text });
+            return {
+              sheet: added.sheet,
+              next: { kind: "line" as const, activityId: activity.id, lineId: added.id },
+            };
+          }}
+          change={change}
+        />
+        <div className={list.actions}>
+          <ConfirmButton
+            label="Remove activity"
+            question="Remove this activity and its lines?"
+            onConfirm={() => {
+              change(() => removeActivity(draft, activity.id));
+              close();
+            }}
+          />
+        </div>
+      </div>
+    );
+  }
+  if (selection.kind === "line") {
+    const activity = activitiesOf(draft).find((a) => a.id === selection.activityId);
+    const line = activity?.lines.find((l) => l.id === selection.lineId);
+    if (!activity || !line) return null;
+    return (
+      <LinePanel
+        key={`${activity.id}:${line.id}`}
+        activity={activity}
+        line={line}
+        draft={draft}
+        change={change}
+        close={close}
+        withQty={withQty}
+      />
+    );
+  }
+  return null;
+}
+
+const HEADING = "";
+const TRADE_OPTIONS = [
+  { value: "", label: "—" },
+  ...SHEET_TRADES.map((t) => ({ value: t, label: t })),
+];
+
+function LinePanel(props: {
+  activity: SheetActivity;
+  line: SheetLine;
+  draft: Sheet;
+  change: Change;
+  close: () => void;
+  withQty: boolean;
+}) {
+  const { activity, line, draft, change, close, withQty } = props;
+  const units = useUnits();
+  const unitOptions = [
+    { value: HEADING, label: "None (heading)" },
+    ...units.map((u) => ({ value: u, label: unitLabel(u) })),
+  ];
+  const set = (patch: Parameters<typeof changeLine>[3]) =>
+    change(() => changeLine(draft, activity.id, line.id, patch));
+  return (
+    <div className={list.panel}>
+      <h2 className={list.heading}>Line</h2>
+      <p className={`${list.muted} ${list.note}`}>
+        {line.ref || "Heading"} in {activity.name}
+      </p>
+      <TextField
+        label="Description"
+        value={line.text}
+        maxLength={300}
+        onChange={(text) => set({ text })}
+      />
+      <SelectField
+        label="Trade"
+        value={line.trade}
+        onChange={(trade) => set({ trade })}
+        options={TRADE_OPTIONS}
+      />
+      <SelectField
+        label="Unit"
+        value={line.unit ?? HEADING}
+        onChange={(value) => set({ unit: value === HEADING ? null : (value as Unit) })}
+        options={unitOptions}
+      />
+      {line.unit === null ? null : (
+        <>
+          {withQty ? (
+            <QtyField
+              label="Quantity"
+              value={line.qty}
+              refusal={QTY_RANGE}
+              onChange={(qty) => set({ qty })}
+            />
+          ) : (
+            <div className={list.row}>
+              <span>Quantity</span>
+              <span className={list.muted}>Entered in a project</span>
+            </div>
+          )}
+          <QtyField
+            label="Rate"
+            value={line.rateCents / 100}
+            parse={parseRateDollars}
+            refusal={RATE_RANGE}
+            onChange={(rate) => set({ rateCents: Math.round(rate * 100) })}
+          />
+          {withQty ? (
+            <div className={list.row}>
+              <span>Amount</span>
+              <span>{formatMoney(lineAmount(line))}</span>
+            </div>
+          ) : null}
+        </>
+      )}
+      <div className={list.actions}>
+        <ConfirmButton
+          label="Remove line"
+          question="Remove this line?"
+          onConfirm={() => {
+            change(() => removeLine(draft, activity.id, line.id));
+            close();
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** A name to type and a button: makes the new group, part, activity or line. */
+function NameForm(props: {
+  title: string;
+  button: string;
+  onAdd: (name: string) => { sheet: Sheet; next?: Selection };
+  change: Change;
+}) {
+  const { title, button, onAdd, change } = props;
+  const [name, setName] = useState("");
+  return (
+    <Fragment>
+      <h3 className={list.subheading}>{title}</h3>
+      <TextField label="Name" value={name} maxLength={300} onChange={setName} />
+      <div className={list.actions}>
+        <Button
+          type="button"
+          primary
+          onClick={() => {
+            if (change(() => onAdd(name))) setName("");
+          }}
+        >
+          {button}
+        </Button>
+      </div>
+    </Fragment>
+  );
+}

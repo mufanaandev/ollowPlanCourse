@@ -1,0 +1,19 @@
+import "server-only";
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import { AuthError, requireUser, type SessionUser } from "./auth";
+import { cookieName } from "./sessions";
+
+/** For a page: the signed-in user, or a move to the login page that comes back here. */
+export async function requirePageUser(
+  path: string,
+  { duringSetUp = false } = {},
+): Promise<SessionUser> {
+  const token = (await cookies()).get(cookieName())?.value;
+  const user = await requireUser(token).catch((error) => {
+    if (error instanceof AuthError) redirect(`/login?next=${encodeURIComponent(path)}`);
+    throw error;
+  });
+  if (user.mustSetUp && !duringSetUp) redirect("/two-factor");
+  return user;
+}

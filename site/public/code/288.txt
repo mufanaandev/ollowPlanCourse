@@ -1,0 +1,13 @@
+"use client";
+
+import { useRef } from "react";
+
+/** On a phone the detail panel is under the table: bring it into view when a row is chosen. */
+export function usePanelFocus() {
+  const panel = useRef<HTMLElement>(null);
+  const show = () => {
+    if (window.matchMedia("(max-width: 899px)").matches)
+      requestAnimationFrame(() => panel.current?.scrollIntoView({ behavior: "smooth" }));
+  };
+  return { panel, show };
+}

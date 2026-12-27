@@ -1,0 +1,471 @@
+/* the colours of the trades are tokens of the style sheet (--trade-0 and on) */
+.work {
+  display: flex;
+  flex-direction: column;
+  min-height: 420px;
+  /* no side room: the frame runs from the rail to the edge, like the BOQ table */
+  padding: 0 0 var(--space-2);
+}
+
+/* the chart and the table share one frame, so one scroll bar at the bottom moves both */
+.frame {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-inline: 0;
+  background: var(--panel);
+}
+
+.chartRow {
+  position: relative;
+  display: flex;
+}
+
+/* a figure to date: the curve and the day the user looks at */
+.toDate {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  flex: none;
+  box-sizing: border-box;
+  border-right: 2px solid var(--accent);
+  background: var(--panel);
+  font-size: var(--type-s);
+}
+
+.wdHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: var(--space-3) var(--space-4) 0;
+}
+
+.wdHead strong {
+  color: var(--text-strong);
+  font-size: var(--type-m, var(--type-s));
+}
+
+.wdTotal {
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: var(--type-2xl);
+  font-weight: 700;
+}
+
+.wdControls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+
+/* the day box and the Today button are the same size */
+.wdControls select,
+.wdControls button {
+  box-sizing: border-box;
+  height: var(--field-height);
+  min-height: var(--field-height);
+}
+
+.wdLabel {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-muted);
+}
+
+/* the day box wears the marker colour: the yellow on the curve, the chart and the table */
+select.markerBox {
+  width: 130px;
+  border: 2px solid var(--marker);
+  font-weight: 700;
+}
+
+.curve {
+  display: block;
+  cursor: crosshair;
+}
+
+.axis {
+  fill: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.curveFill {
+  fill: var(--accent-fill);
+}
+
+.curveLine {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2.4;
+  stroke-linejoin: round;
+}
+
+.markerLine {
+  stroke: var(--marker);
+  stroke-width: 2;
+}
+
+.markerGuide {
+  stroke: var(--marker);
+  stroke-dasharray: 4 3;
+}
+
+.markerDot {
+  fill: var(--marker);
+  stroke: var(--panel);
+  stroke-width: 2;
+}
+
+.markerBand {
+  fill: var(--marker-soft);
+}
+
+/* the figures of the day: no box, only a thin halo of the panel colour behind each line so it reads over the curve */
+.calloutTitle,
+.calloutText {
+  fill: var(--accent);
+  paint-order: stroke;
+  stroke: var(--panel);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+
+.calloutTitle {
+  font-size: var(--type-m);
+  font-weight: 700;
+}
+
+.calloutText {
+  font-size: 12.5px;
+}
+
+.lineLabelPeak,
+.lineLabelAvailable {
+  font-size: var(--type-xs);
+  font-weight: 700;
+  paint-order: stroke;
+  stroke: var(--panel);
+  stroke-width: 3px;
+}
+
+.lineLabelPeak {
+  fill: var(--danger-mark);
+}
+
+.lineLabelAvailable {
+  fill: var(--accent);
+}
+
+.histogram {
+  flex: none;
+  display: block;
+}
+
+.gridline {
+  stroke: var(--line);
+}
+
+.baseline {
+  stroke: var(--line-strong);
+}
+
+.barValue {
+  fill: var(--text);
+  font-size: var(--type-xs);
+}
+
+.peakValue {
+  fill: var(--danger-mark);
+  font-size: var(--type-xs);
+  font-weight: 700;
+}
+
+.peakLine {
+  stroke: var(--danger-mark);
+  stroke-dasharray: 5 4;
+}
+
+.availableLine {
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-dasharray: 2 4;
+}
+
+.table {
+  table-layout: fixed;
+}
+
+.table .stick {
+  position: sticky;
+  z-index: 1;
+  background: var(--panel);
+}
+
+.table thead th.stick {
+  background: var(--table-head);
+  z-index: 3;
+}
+
+.table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  height: 22px;
+}
+
+/* the second line of the head, with the month (or year) over all of its columns */
+.table thead tr.bandRow th {
+  top: 22px;
+  border-top: 1px solid var(--table-head-text);
+  font-weight: 400;
+  font-size: var(--type-xs);
+  text-align: left;
+  padding-left: var(--space-2);
+}
+
+.table tr.total .stick {
+  background: var(--wbs-1);
+}
+
+.periodHead {
+  padding: 0 1px;
+  font-size: var(--type-xs);
+  text-align: center;
+}
+
+.cell {
+  padding: 0;
+  font-size: var(--type-xs);
+  border-left: 1px solid var(--line);
+  font-weight: 700;
+  text-align: center;
+}
+
+.cellOn {
+  background: var(--accent-fill);
+}
+
+/* more workers needed than there are: red in every row, a lighter red on the dark Total row */
+.over,
+.table td.over {
+  color: var(--danger-mark);
+}
+
+.table tr.total td.over:not(.peakCell) {
+  color: var(--danger-on-dark);
+}
+
+.table td.peakCell {
+  background: var(--danger-text);
+  color: var(--panel);
+}
+
+.spare td {
+  color: var(--text-muted);
+}
+
+/* the column of the day the user looks at, over whatever the cell already shows */
+.table .markCol {
+  background-image: linear-gradient(var(--marker-soft), var(--marker-soft));
+}
+
+/* the colour of a trade in the chart, in front of its name in the table */
+.dot {
+  display: inline-block;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-right: var(--space-2);
+  border-radius: var(--radius);
+  vertical-align: baseline;
+}
+
+.legendText {
+  fill: var(--text);
+  font-size: 11.5px;
+}
+
+/* Cash flow: the zero line, the balance line and its labels */
+.zeroLine {
+  stroke: var(--text-muted);
+  stroke-width: 1.4;
+}
+
+.balanceLine {
+  fill: none;
+  stroke: var(--plan);
+  stroke-width: 2.4;
+  stroke-linejoin: round;
+}
+
+.balanceDot {
+  fill: var(--plan);
+  stroke: var(--panel);
+  stroke-width: 2;
+}
+
+.lowDot {
+  fill: var(--danger-mark);
+  stroke: var(--panel);
+  stroke-width: 2;
+}
+
+.balanceText,
+.lowText {
+  font-size: 11.5px;
+  font-weight: 700;
+  paint-order: stroke;
+  stroke: var(--panel);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+
+.balanceText {
+  fill: var(--plan);
+}
+
+.lowText {
+  fill: var(--danger-mark);
+}
+
+/* the payment terms: a label over a box, two to a line */
+.terms {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-4);
+}
+
+.term {
+  display: flex;
+  flex-direction: column;
+  /* a label on two lines must not push its box below the others */
+  justify-content: flex-end;
+  gap: var(--space-1);
+  color: var(--text-muted);
+}
+
+.term input {
+  width: 100%;
+  height: 26px;
+  font-size: var(--type-m, var(--type-s));
+  font-weight: 700;
+  text-align: right;
+  padding: 0 var(--space-3);
+}
+
+/* the money to carry: a flat box like the key numbers, a teal head like a table, red with a word beside it */
+/* every other month is tinted in the chart and in the table, the months between stay white */
+.monthBand {
+  fill: var(--month-tint);
+}
+
+.cellTint {
+  background: var(--month-tint);
+}
+
+/*
+ * A phone (decision 135), Manpower and Budget: the curve takes the width of the window and the bars
+ * start under it, over their columns; only the name column of the table stays while the rest slides.
+ */
+.stacked {
+  flex-direction: column;
+}
+
+.stacked > .toDate {
+  border-right: 0;
+}
+
+.stacked > svg {
+  margin-left: var(--left-width);
+}
+
+.phoneTable td.stick:first-child {
+  z-index: 2;
+  white-space: normal;
+}
+
+.phoneTable thead th.stick:first-child {
+  z-index: 4;
+}
+
+/*
+ * A computer, Manpower and Budget: the chart and the table share the height 55 to 45 however many
+ * rows there are (decision 138). The rows scroll in their part, and the sideways bar lies under the
+ * columns that move only.
+ */
+.split {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.splitTop {
+  flex: none;
+  overflow: hidden;
+}
+
+.splitBottom {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+}
+
+.splitBottom > div,
+.splitBottom table {
+  height: 100%;
+}
+
+.slide {
+  flex: none;
+  height: 16px;
+  overflow: auto hidden;
+}
+
+/* the empty row that takes the height the rows leave, so the totals stand at the foot */
+.splitBottom table tr.filler td {
+  height: 100%;
+  padding-block: 0;
+}
+
+/* many rows: the totals stay in sight under them */
+.splitBottom table tbody tr.total td,
+.splitBottom table tbody tr.spare td {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+}
+
+.splitBottom table tbody tr.total:not(:last-child) td {
+  /* the height of the row under it, less a pixel: a scaled screen leaves a seam between the two */
+  bottom: 29px;
+}
+
+.splitBottom table tbody tr.total td.stick,
+.splitBottom table tbody tr.spare td.stick {
+  z-index: 3;
+}
+
+.splitBottom table tbody tr.spare td {
+  background-color: var(--panel);
+}
+
+.splitBottom table tbody tr.spare td.cellTint {
+  background-color: var(--month-tint);
+}
+
+/* the workers table is read like the other tables: the size of the app, so a date is never cut */
+.table th,
+.table td {
+  font-size: var(--type-m);
+}
+
+/* the month or year over the columns: it holds its place beside the names while its columns pass */
+.bandName {
+  position: sticky;
+  display: inline-block;
+}

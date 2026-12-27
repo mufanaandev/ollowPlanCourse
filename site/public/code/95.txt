@@ -1,0 +1,49 @@
+import {
+  CURRENCY_SIGN,
+  formatAmount,
+  formatDate,
+  formatNumber,
+  formatPercent,
+  formatMoney,
+} from "@/core/format";
+import type { IsoDate } from "@/core/engine/calendar";
+import type { Cents } from "@/core/engine";
+import type { Cell, ColumnKind } from "./types";
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "2027-01-04" to "04 Jan". */
+export const dayMonth = (iso: IsoDate): string => formatDate(iso).slice(0, 6);
+
+/** "2027-01" or "2027-01-04" to "Jan 2027". */
+export function monthName(value: string): string {
+  const [year, month] = value.split("-");
+  return `${MONTHS[Number(month) - 1] ?? month} ${year}`;
+}
+
+/** Whole dollars with the sign: "$42,830". */
+export const dollars = (cents: Cents): string => {
+  // the size is rounded and then signed, so a half goes the same way as on the screens
+  const whole = Math.round(Math.abs(cents) / 100);
+  return `${cents < 0 && whole > 0 ? "-" : ""}${CURRENCY_SIGN}${formatNumber(whole, 0)}`;
+};
+
+/** A cell as it is printed. */
+export function cellText(kind: ColumnKind, cell: Cell): string {
+  if (cell === null || cell === "") return "";
+  if (typeof cell === "string") return kind === "date" ? formatDate(cell) : cell;
+  switch (kind) {
+    case "int":
+      return formatNumber(cell, 0);
+    case "number":
+      return formatAmount(cell);
+    case "money":
+      return formatMoney(cell);
+    case "dollars":
+      return dollars(cell);
+    case "percent":
+      return formatPercent(cell);
+    default:
+      return String(cell);
+  }
+}

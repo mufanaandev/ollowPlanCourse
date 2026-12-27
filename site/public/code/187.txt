@@ -1,0 +1,93 @@
+// What works on the site: cranes, the excavator and the workers.
+import { MATERIAL as M } from "./materials";
+import type { Mesh, V2, V3 } from "./mesh";
+
+export interface CraneState {
+  x: number;
+  z: number;
+  height: number;
+  angle: number;
+  reach: number;
+  /** How far along the arm the hook is, and how far below it hangs. */
+  hook: number;
+  drop: number;
+  load: boolean;
+}
+
+const CORNERS: V2[] = [
+  [-1, -1],
+  [1, -1],
+  [1, 1],
+  [-1, 1],
+];
+
+function mast(mesh: Mesh, x: number, z: number, height: number) {
+  for (const [i, j] of CORNERS) mesh.beam([x + i, 0, z + j], [x + i, height, z + j], 0.16, M.PAINT);
+  for (let y = 0; y < height - 2; y += 2.6)
+    CORNERS.forEach(([i, j], k) => {
+      const [p, q] = CORNERS[(k + 1) % 4]!;
+      mesh.beam([x + i, y, z + j], [x + p, y + 2.6, z + q], 0.07, M.PAINT);
+      mesh.beam([x + i, y + 2.6, z + j], [x + p, y + 2.6, z + q], 0.07, M.PAINT);
+    });
+}
+
+export function addCrane(mesh: Mesh, crane: CraneState) {
+  const { x, z, height, angle, reach, hook, drop, load } = crane;
+  mast(mesh, x, z, height);
+  const dx = Math.cos(angle);
+  const dz = Math.sin(angle);
+  const at = (r: number, y: number, side = 0): V3 => [
+    x + dx * r - dz * side,
+    y,
+    z + dz * r + dx * side,
+  ];
+  for (let r = -11; r < reach; r += 3) {
+    const end = Math.min(reach, r + 3);
+    for (const side of [-0.8, 0.8]) {
+      mesh.beam(at(r, height, side), at(end, height, side), 0.13, M.PAINT);
+      mesh.beam(at(r, height, side), at(r + 1.5, height + 1.7), 0.06, M.PAINT);
+      mesh.beam(at(r + 1.5, height + 1.7), at(end, height, side), 0.06, M.PAINT);
+    }
+    mesh.beam(at(r + 1.5, height + 1.7), at(end + 1.5, height + 1.7), 0.1, M.PAINT);
+  }
+  mesh.beam(at(0, height), at(0, height + 8), 0.3, M.PAINT);
+  for (const r of [0, reach, -11]) {
+    const red = at(r, r ? height + 1.9 : height + 8);
+    mesh.box(red[0], red[1], red[2], 0.8, 0.8, 0.8, M.BEACON);
+  }
+  mesh.beam(at(0, height + 8), at(reach * 0.7, height + 1.7), 0.045, M.DARK);
+  mesh.beam(at(0, height + 8), at(-10, height + 1.7), 0.045, M.DARK);
+  const weight = at(-9.5, height - 1.8);
+  mesh.box(weight[0], weight[1], weight[2], 3.4, 2, 2, M.CONCRETE);
+  const cab = at(2.2, height - 2.6, 1.4);
+  mesh.box(cab[0], cab[1], cab[2], 2, 2.2, 2, M.METAL);
+  mesh.box(cab[0], cab[1] + 0.7, cab[2] + 0.2, 2.1, 1.1, 2, M.DARK);
+  const head = at(hook, height);
+  const low: V3 = [head[0], height - drop, head[2]];
+  mesh.beam(head, low, 0.05, M.DARK);
+  if (!load) return;
+  const y = height - drop - 2.2;
+  for (const s of [-2.2, 2.2]) mesh.beam(low, [low[0] + s, y + 1, low[2]], 0.05, M.DARK);
+  mesh.box(low[0], y - 1.2, low[2], 5, 2.3, 0.5, M.GLASS);
+  mesh.box(low[0], y - 1.5, low[2], 5.3, 0.3, 0.8, M.METAL);
+}
+
+export function addExcavator(mesh: Mesh, x: number, z: number, time: number) {
+  mesh.box(x, 0.3, z, 7, 1.2, 3.4, M.DARK);
+  mesh.box(x - 0.6, 1.5, z, 4.2, 2.2, 3, M.PAINT);
+  mesh.box(x + 0.4, 3.6, z, 2, 1.5, 2.4, M.DARK);
+  const elbow: V3 = [x + 6, 6 + Math.sin(time * 1.7), z];
+  const bucket: V3 = [x + 8.6, 1.2 + Math.sin(time * 1.7) * 0.9, z];
+  mesh.beam([x + 1, 3, z], elbow, 0.45, M.PAINT);
+  mesh.beam(elbow, bucket, 0.34, M.PAINT);
+  mesh.box(bucket[0], bucket[1] - 0.9, z, 1.8, 1.1, 2, M.DARK);
+}
+
+export function addWorkers(mesh: Mesh, time: number) {
+  for (let k = 0; k < 6; k++) {
+    const x = -40 + k * 17 + Math.sin(time * 0.6 + k * 2) * 4;
+    mesh.box(x, 0, 23, 0.5, 0.9, 0.4, M.DARK);
+    mesh.box(x, 0.9, 23, 0.75, 0.9, 0.5, k % 2 ? M.PAINT : M.METAL);
+    mesh.box(x, 1.85, 23, 0.45, 0.4, 0.45, M.PAINT);
+  }
+}

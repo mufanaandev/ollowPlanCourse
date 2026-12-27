@@ -1,0 +1,34 @@
+// Shared by the account scripts: the database and typed answers.
+import { createInterface } from "node:readline";
+import { Writable } from "node:stream";
+import { MongoClient } from "mongodb";
+
+export async function connect() {
+  const client = new MongoClient(process.env.MONGODB_URI ?? "mongodb://127.0.0.1:27017", {
+    serverSelectionTimeoutMS: 5000,
+  });
+  await client.connect();
+  return { client, db: client.db(process.env.MONGODB_DB ?? "ollowplan") };
+}
+
+/** Asks a question; a hidden answer is not shown while it is typed. */
+export function ask(question, { hidden = false } = {}) {
+  // a password is typed by a person, never piped in
+  if (hidden && !process.stdin.isTTY) throw new Error("Run this in your own terminal window");
+  let muted = false;
+  const output = new Writable({
+    write(chunk, encoding, done) {
+      if (!muted) process.stdout.write(chunk, encoding);
+      done();
+    },
+  });
+  const reader = createInterface({ input: process.stdin, output, terminal: true });
+  return new Promise((resolve) => {
+    reader.question(question, (answer) => {
+      reader.close();
+      if (hidden) process.stdout.write("\n");
+      resolve(answer);
+    });
+    muted = hidden;
+  });
+}

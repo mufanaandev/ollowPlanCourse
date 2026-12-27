@@ -1,0 +1,10 @@
+import "server-only";
+
+/**
+ * The caller's address, for the login limits. It is believed only when a proxy of ours sets it
+ * (TRUST_PROXY=1, Nginx `real_ip`); otherwise a caller could write any address, so it is unknown (null).
+ */
+export function clientIp(request: Request): string | null {
+  if (process.env.TRUST_PROXY !== "1") return null;
+  return request.headers.get("x-real-ip")?.slice(0, 64) || null;
+}

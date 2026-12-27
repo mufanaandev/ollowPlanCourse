@@ -1,0 +1,20 @@
+import type { ProjectStatus } from "./status";
+
+/** One row of the register. */
+export interface ProjectSummary {
+  id: string;
+  /** Order of creation, for example "P-001". */
+  number: string;
+  name: string;
+  client: string;
+  location: string;
+  status: ProjectStatus;
+  /** Floors above the ground ("G + n"), or null when the sheet has no floors. */
+  middleFloors: number | null;
+  startDate: string;
+  /** The last day of the Schedule; null while no activity has a duration. */
+  finishDate: string | null;
+  totalCents: number;
+  createdAt: string;
+  updatedAt: string;
+}

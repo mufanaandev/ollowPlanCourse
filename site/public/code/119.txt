@@ -1,0 +1,17 @@
+import { type NextRequest, NextResponse } from "next/server";
+import { contentSecurityPolicy } from "@/server/csp";
+import { isAllowedHost } from "@/server/hosts";
+
+/** Runs before every page and API call. */
+export function proxy(request: NextRequest) {
+  if (!isAllowedHost(request.headers.get("host")))
+    return new NextResponse("Forbidden", { status: 403 });
+  const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
+  const policy = contentSecurityPolicy(nonce, process.env.NODE_ENV === "development");
+  // Next reads the nonce from the request and puts it on its own scripts
+  const headers = new Headers(request.headers);
+  headers.set("Content-Security-Policy", policy);
+  const response = NextResponse.next({ request: { headers } });
+  response.headers.set("Content-Security-Policy", policy);
+  return response;
+}

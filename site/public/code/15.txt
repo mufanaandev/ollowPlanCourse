@@ -1,0 +1,7 @@
+import { endOtherSessions } from "@/server/account";
+import { protectedRoute } from "@/server/http";
+import { tokenFrom } from "@/server/sessions";
+
+export const DELETE = protectedRoute("account:self", ({ request, user }) =>
+  endOtherSessions(user.id, tokenFrom(request)),
+);

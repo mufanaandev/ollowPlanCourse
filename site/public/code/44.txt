@@ -1,0 +1,28 @@
+import { connection } from "next/server";
+import { defaultWorkTypes } from "@/core/productivity/defaults";
+import { requirePageUser } from "@/server/page-auth";
+import { getLibrary } from "@/server/library";
+import { getProductivity } from "@/server/productivity";
+import { getSettings, listWorkers } from "@/server/workers";
+import { allUnits } from "@/core/library/units";
+import { UnitsProvider } from "@/web/ui/UnitsContext";
+import { WorkersProvider } from "@/web/ui/WorkersContext";
+import { ProductivityScreen } from "@/web/screens/productivity/ProductivityScreen";
+
+export default async function ProductivityPage() {
+  await connection(); // the Library and the user's changes differ per request: never prerender
+  const user = await requirePageUser("/productivity");
+  const [library, state] = await Promise.all([getLibrary(user.id), getProductivity(user.id)]);
+  const units = allUnits((await getSettings(user.id)).units);
+  return (
+    <WorkersProvider workers={await listWorkers(user.id)}>
+      <UnitsProvider units={units}>
+        <ProductivityScreen
+          sheet={library.sheet}
+          state={state}
+          defaults={defaultWorkTypes(library.sheet)}
+        />
+      </UnitsProvider>
+    </WorkersProvider>
+  );
+}

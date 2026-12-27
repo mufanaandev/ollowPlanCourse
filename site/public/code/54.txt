@@ -1,0 +1,17 @@
+import { connection } from "next/server";
+import { requirePageUser } from "@/server/page-auth";
+import { unitUse } from "@/server/units";
+import { workerUse } from "@/server/worker-use";
+import { getSettings } from "@/server/workers";
+import { SettingsScreen } from "@/web/screens/settings/SettingsScreen";
+
+export default async function SettingsPage() {
+  await connection(); // the user's settings differ per request: never prerender
+  const user = await requirePageUser("/settings");
+  const [settings, use, units] = await Promise.all([
+    getSettings(user.id),
+    workerUse(user.id),
+    unitUse(user.id),
+  ]);
+  return <SettingsScreen settings={settings} use={use} unitUse={units} />;
+}

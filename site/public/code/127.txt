@@ -1,0 +1,56 @@
+import "server-only";
+import { z } from "zod";
+
+const schema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]),
+  MONGODB_URI: z.string().regex(/^mongodb(\+srv)?:\/\//),
+  MONGODB_DB: z.string().regex(/^[A-Za-z0-9_]{1,63}$/),
+  /** 32 random bytes in base64: encrypts the authenticator secrets. */
+  AUTH_KEY: z
+    .string()
+    .regex(/^[A-Za-z0-9+/]{43}=$/)
+    .optional(),
+  /** The domain names of the deployed app, separated by commas; empty on this computer. */
+  APP_HOSTS: z
+    .string()
+    .regex(/^[A-Za-z0-9.-]+(:\d{1,5})?(,\s*[A-Za-z0-9.-]+(:\d{1,5})?)*$/)
+    .optional(),
+  /** 1 behind our own proxy (it sets the caller's address), 0 without one. */
+  TRUST_PROXY: z.enum(["0", "1"]).optional(),
+});
+
+export type ServerEnv = z.infer<typeof schema>;
+
+/**
+ * Reads and checks the server settings. Production refuses unsafe settings: any DEV_* setting stops
+ * the start. A test run may only touch a database whose name ends in `_test`.
+ */
+export function readEnv(source: Record<string, string | undefined> = process.env): ServerEnv {
+  const parsed = schema.safeParse({
+    NODE_ENV: source.NODE_ENV,
+    MONGODB_URI: source.MONGODB_URI ?? "mongodb://127.0.0.1:27017",
+    MONGODB_DB: source.MONGODB_DB ?? "ollowplan",
+    AUTH_KEY: source.AUTH_KEY || undefined,
+    TRUST_PROXY: source.TRUST_PROXY || undefined,
+    APP_HOSTS: source.APP_HOSTS || undefined,
+  });
+  if (!parsed.success)
+    throw new Error(
+      "Invalid server settings (NODE_ENV, MONGODB_URI, MONGODB_DB, AUTH_KEY, TRUST_PROXY, APP_HOSTS)",
+    );
+  const env = parsed.data;
+  if (env.NODE_ENV === "production" && Object.keys(source).some((k) => k.startsWith("DEV_")))
+    throw new Error("A DEV_* setting is present in production");
+  if (env.NODE_ENV === "production" && (!env.AUTH_KEY || !env.TRUST_PROXY))
+    throw new Error("Production needs AUTH_KEY and TRUST_PROXY");
+  // APP_HOSTS means other people can reach the app: the proxy and the database login are then a must
+  if (env.NODE_ENV === "production" && env.APP_HOSTS) {
+    if (env.TRUST_PROXY !== "1")
+      throw new Error("A deployed app runs behind its proxy: TRUST_PROXY must be 1");
+    if (!/^mongodb(\+srv)?:\/\/[^/@]+:[^/@]+@/.test(env.MONGODB_URI))
+      throw new Error("A deployed app needs a database user: put it in MONGODB_URI");
+  }
+  if (env.NODE_ENV === "test" && !env.MONGODB_DB.endsWith("_test"))
+    throw new Error("Tests may only use a database whose name ends in _test");
+  return env;
+}

@@ -1,0 +1,13 @@
+export type Theme = "light" | "dark";
+
+export const THEME_COOKIE = "theme";
+
+/** Light is the default: anything but an exact "dark" is light. */
+export function parseTheme(value: string | undefined): Theme {
+  return value === "dark" ? "dark" : "light";
+}
+
+/** A display preference, not a secret: the browser writes it and the server reads it. */
+export function themeCookie(theme: Theme): string {
+  return `${THEME_COOKIE}=${theme}; Path=/; Max-Age=31536000; SameSite=Lax`;
+}

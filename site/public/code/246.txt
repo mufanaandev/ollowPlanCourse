@@ -1,0 +1,15 @@
+"use client";
+
+import { createContext, useContext, useEffect } from "react";
+
+/** Fields that show an error tell the editor, so it does not save the value from before it. */
+export const InvalidFields = createContext<(change: 1 | -1) => void>(() => {});
+
+export function useInvalidField(bad: boolean) {
+  const report = useContext(InvalidFields);
+  useEffect(() => {
+    if (!bad) return;
+    report(1);
+    return () => report(-1);
+  }, [bad, report]);
+}

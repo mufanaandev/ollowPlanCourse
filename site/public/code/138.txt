@@ -1,0 +1,111 @@
+import "server-only";
+import writeXlsxFile from "write-excel-file/node";
+import type { Cell as ExcelCell, Row } from "write-excel-file/node";
+import { formatDate } from "@/core/format";
+import type { Cell, Column, ReportData, ReportRow } from "@/core/reports";
+import type { TitleBlock } from "./report-pdf";
+
+const HEAD = { backgroundColor: "#0d181e", color: "#f2fbfd", fontWeight: "bold" as const };
+const LOOK: Record<
+  ReportRow["style"],
+  { backgroundColor?: string; color?: string; fontWeight?: "bold" }
+> = {
+  project: { backgroundColor: "#2b6cc4", color: "#ffffff", fontWeight: "bold" },
+  group: { backgroundColor: "#24465f", color: "#ffffff", fontWeight: "bold" },
+  part: { backgroundColor: "#a9c6e8", fontWeight: "bold" },
+  activity: {},
+  line: { color: "#5a6d77" },
+  total: { backgroundColor: "#d9eef5", fontWeight: "bold" },
+  sub: { backgroundColor: "#eef2f4", color: "#5a6d77" },
+  plain: {},
+};
+const FORMAT = {
+  int: "#,##0",
+  number: "#,##0.00",
+  money: "$#,##0.00",
+  dollars: "$#,##0",
+  percent: "0.0%",
+} as const;
+
+/** A name for the sheet: Excel allows 31 characters and none of  [ ] : * ? / \ */
+const sheetName = (title: string): string =>
+  title
+    .replace(/[[\]:*?/\\]/g, " ")
+    .slice(0, 31)
+    .trim() || "Report";
+
+const isoToDate = (iso: string): Date | null => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  return match
+    ? new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])))
+    : null;
+};
+
+/**
+ * One cell. A text is always written as a text cell (never read as a formula, even when it starts
+ * with = + - or @); a number stays a number, money goes in dollars, a date is a real date.
+ */
+function cellOf(column: Column, value: Cell, look: object): ExcelCell {
+  if (value === null || value === "") return { value: "", type: String, ...look } as ExcelCell;
+  if (typeof value === "string") {
+    const date = column.kind === "date" ? isoToDate(value) : null;
+    return date
+      ? ({ value: date, type: Date, format: "dd mmm yyyy", align: "left", ...look } as ExcelCell)
+      : ({ value, type: String, ...look } as ExcelCell);
+  }
+  if (column.kind === "text") return { value: String(value), type: String, ...look } as ExcelCell;
+  const amount = column.kind === "money" || column.kind === "dollars" ? value / 100 : value;
+  return {
+    value: amount,
+    type: Number,
+    format: FORMAT[column.kind as keyof typeof FORMAT],
+    ...look,
+  } as ExcelCell;
+}
+
+/**
+ * The report as an .xlsx file with real numbers: the table on the first sheet, its header row frozen,
+ * and the title block, the six figures and the notes on a second sheet called "Report info".
+ */
+export async function reportXlsx(report: ReportData, block: TitleBlock): Promise<Buffer> {
+  const { columns, rows } = report.table;
+  const info = (value: string, style: object = {}): Row => [
+    { value, type: String, ...style } as ExcelCell,
+  ];
+  const lines: Array<[string, string]> = [
+    ["Company", block.company],
+    ["Project", block.project],
+    ["Client", block.client],
+    ["Location", block.location],
+    ["Report", report.title],
+    ["Date", block.date],
+    ["Prepared by", block.preparedBy],
+    ...(report.statusDate
+      ? ([["Status date", formatDate(report.statusDate)]] as Array<[string, string]>)
+      : []),
+  ];
+  const infoRows: Row[] = [
+    info(report.title, { fontWeight: "bold", fontSize: 14 }),
+    ...lines.map(([label, value]) => info(`${label}: ${value}`)),
+    info(""),
+    ...report.figures.map((f) => info(`${f.label}: ${f.value}`, { fontWeight: "bold" })),
+    ...(report.notes.length > 0 ? [info(""), ...report.notes.map((n) => info(n))] : []),
+  ];
+  const table: Row[] = [
+    columns.map((c) => ({ value: c.label, type: String, ...HEAD }) as ExcelCell),
+    ...rows.map((row) =>
+      columns.map((c, i) =>
+        cellOf(row.kind ? { ...c, kind: row.kind } : c, row.cells[i] ?? null, LOOK[row.style]),
+      ),
+    ),
+  ];
+  return writeXlsxFile([
+    {
+      sheet: sheetName(report.title),
+      data: table,
+      columns: columns.map((c) => ({ width: Math.max(9, Math.round(c.weight * 0.9)) })),
+      stickyRowsCount: 1,
+    },
+    { sheet: "Report info", data: infoRows, columns: [{ width: 70 }] },
+  ]).toBuffer();
+}

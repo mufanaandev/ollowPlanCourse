@@ -1,0 +1,42 @@
+"use client";
+
+import { useState } from "react";
+import { Button } from "./Button";
+import list from "./list.module.css";
+
+interface Props {
+  /** On the button that starts the removal, for example "Remove line". */
+  label: string;
+  /** What is asked before it happens, for example "Remove this line?". */
+  question: string;
+  onConfirm: () => void;
+  disabled?: boolean;
+  /** The button that does it; "Remove" when not given. */
+  confirmLabel?: string;
+}
+
+/** A removal that asks once: the first press only asks, the second does it. */
+export function ConfirmButton({ label, question, onConfirm, disabled, confirmLabel }: Props) {
+  const [asking, setAsking] = useState(false);
+  if (!asking || disabled)
+    return (
+      <Button type="button" disabled={disabled} onClick={() => setAsking(true)}>
+        {label}
+      </Button>
+    );
+  return (
+    <>
+      <p className={list.name} role="alert">
+        {question}
+      </p>
+      <div className={list.actions}>
+        <Button type="button" primary onClick={onConfirm}>
+          {confirmLabel ?? "Remove"}
+        </Button>
+        <Button type="button" onClick={() => setAsking(false)}>
+          Keep
+        </Button>
+      </div>
+    </>
+  );
+}

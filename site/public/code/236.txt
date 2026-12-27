@@ -1,0 +1,54 @@
+/* Fixed layout: every column but the name has the width written here; the frame scrolls on a phone. */
+.table {
+  table-layout: fixed;
+  min-width: 560px;
+}
+
+.noCol {
+  width: 56px;
+}
+
+.sourceCol {
+  width: 200px;
+}
+
+.countCol {
+  width: 140px;
+}
+
+@media (max-width: 899px) {
+  .sourceCol,
+  .countCol {
+    width: 110px;
+  }
+}
+
+table td.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* a built-in worker is not pressed */
+table tbody tr.fixed {
+  cursor: default;
+}
+
+table tbody tr.fixed:hover td {
+  background: var(--panel);
+}
+
+.open {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

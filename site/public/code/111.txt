@@ -1,0 +1,57 @@
+import type { WorkerId } from "@/core/library/workers";
+
+/** How two activities are tied: Finish to Start, Start to Start, Finish to Finish, Start to Finish. */
+export const LINK_TYPES = ["FS", "SS", "FF", "SF"] as const;
+export type LinkType = (typeof LINK_TYPES)[number];
+
+/** `from` is the predecessor and `to` the successor. Lag is in working days; negative means overlap. */
+export interface Link {
+  from: string;
+  to: string;
+  type: LinkType;
+  lag: number;
+}
+
+/** The most workers of one trade on one day. */
+export const MAX_WORKERS = 500;
+
+/**
+ * What the user set for the trades of one activity: for each trade, the workers on each working day
+ * of the activity (a 0 is a day it is not on site). A trade with no entry follows the automatic plan.
+ */
+export type CrewEdits = Partial<Record<WorkerId, number[]>>;
+
+/** The crew edits of the activities, by activity id. */
+export type ProjectCrew = Record<string, CrewEdits>;
+
+/** How many workers of each trade the contractor has for this project (a trade with no entry: not set). */
+export type AvailableWorkers = Partial<Record<WorkerId, number>>;
+
+/**
+ * What the user typed in the Schedule: the duration of an activity in working days (an activity with
+ * no duration is not scheduled yet) and the links between activities. Dates are always calculated.
+ */
+export interface ProjectSchedule {
+  durations: Record<string, number>;
+  links: Link[];
+  crew: ProjectCrew;
+  available: AvailableWorkers;
+  /**
+   * What the system recommended for an activity, kept so the screen can tell who filled a duration:
+   * the same number in `durations` is the system's, another number is the user's, and a recommended
+   * activity with no duration is one the user emptied.
+   */
+  recommended: Record<string, number>;
+}
+
+/** A stored schedule as a whole one: a project saved before recommendations had none. */
+export const scheduleOf = (stored: Partial<ProjectSchedule> | undefined): ProjectSchedule => ({
+  durations: stored?.durations ?? {},
+  links: stored?.links ?? [],
+  crew: stored?.crew ?? {},
+  available: stored?.available ?? {},
+  recommended: stored?.recommended ?? {},
+});
+
+export const MAX_DURATION = 3650;
+export const MAX_LAG = 365;

@@ -1,0 +1,24 @@
+/** What a signed in person sees about their own account. */
+
+export interface Device {
+  id: string;
+  name: string;
+  lastSeenAt: string;
+  current: boolean;
+}
+
+export interface Activity {
+  id: string;
+  at: string;
+  type: string;
+}
+
+export interface AccountView {
+  twoFactor: boolean;
+  required: boolean;
+  passwordMin: number;
+  passwordChangedAt: string | null;
+  lastSignIn: string | null;
+  devices: Device[];
+  activity: Activity[];
+}

@@ -1,0 +1,24 @@
+import { BUILTIN_SHEET } from "@/core/library/sheet";
+import { activitiesOf, type Sheet } from "@/core/sheet";
+import { assignWorkTypes, lineKey } from "./assign";
+
+let ofReadySheet: ReturnType<typeof assignWorkTypes> | undefined;
+
+/**
+ * The work type id every line starts with, by line key: what the rules read from its names. A line
+ * of the ready sheet whose names the user changed keeps the one it had there.
+ * Called on the server only: it carries the whole ready sheet, which a browser does not need.
+ */
+export function defaultWorkTypes(sheet: Sheet): Record<string, string> {
+  ofReadySheet ??= assignWorkTypes(BUILTIN_SHEET);
+  const byNames = assignWorkTypes(sheet);
+  const found: Record<string, string> = {};
+  for (const activity of activitiesOf(sheet))
+    for (const line of activity.lines) {
+      const key = lineKey(activity, line.id);
+      const ready = ofReadySheet.get(key);
+      const type = byNames.get(key) ?? (ready?.unit === line.unit ? ready : undefined);
+      if (type) found[key] = type.id;
+    }
+  return found;
+}

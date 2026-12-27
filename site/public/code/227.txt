@@ -1,0 +1,345 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import {
+  LINK_TYPES,
+  MAX_LAG,
+  wouldLoop,
+  type CrewPlan,
+  type Link,
+  type LinkType,
+  type Placed,
+} from "@/core/schedule";
+import type { IsoDate } from "@/core/engine/calendar";
+import type { WorkerId } from "@/core/library/workers";
+import { Button } from "@/web/ui/Button";
+import { formatAmount, formatDate } from "@/core/format";
+import type { Holiday } from "@/core/project";
+import { CalendarTab } from "./CalendarTab";
+import { CrewTab, type CrewPending } from "./CrewTab";
+import { IntBox } from "./IntBox";
+import styles from "./schedule.module.css";
+
+export type PaneTab = "details" | "predecessors" | "successors" | "crew" | "calendar";
+
+const TABS: ReadonlyArray<{ tab: PaneTab; label: string }> = [
+  { tab: "details", label: "Activity Details" },
+  { tab: "predecessors", label: "Predecessors" },
+  { tab: "successors", label: "Successors" },
+  { tab: "crew", label: "Crew" },
+  { tab: "calendar", label: "Calendar" },
+];
+
+/** What the pane needs to know of an activity. */
+export interface ActivityInfo {
+  id: string;
+  code: number;
+  name: string;
+  group: string;
+  /** Null when the activity sits straight under its group. */
+  part: string | null;
+  lines: number;
+  manDays: number;
+}
+
+interface Props {
+  /** The activity the pane is about; null when none is chosen. */
+  activity: ActivityInfo | null;
+  all: readonly ActivityInfo[];
+  placed: ReadonlyMap<string, Placed>;
+  links: readonly Link[];
+  onLinks: (links: Link[]) => void;
+  /** The Crew of the chosen activity and the working days it covers. */
+  crew: CrewPlan | null;
+  crewDates: readonly IsoDate[];
+  crewPending: CrewPending | null;
+  onCrewWindow: (trade: WorkerId, from: number, to: number) => void;
+  onCrewDay: (trade: WorkerId, day: number, workers: number) => void;
+  onCrewSettle: (day: number) => void;
+  onCrewCancel: () => void;
+  weekdays: readonly number[];
+  onWeekdays: (days: number[]) => void;
+  holidays: readonly Holiday[];
+  onHolidays: (holidays: Holiday[]) => void;
+  tab: PaneTab;
+  onTab: (tab: PaneTab) => void;
+  open: boolean;
+  onOpen: (open: boolean) => void;
+  height: number;
+  onResize: (height: number) => void;
+}
+
+const key = (l: Link) => `${l.from}>${l.to}`;
+const date = (p: Placed | undefined, which: "start" | "finish") => (p ? formatDate(p[which]) : "");
+
+/** The bottom pane: what ties the chosen activity to the others. */
+export function Pane(props: Props) {
+  const { activity, tab, open } = props;
+  const drag = (e: React.PointerEvent<HTMLDivElement>) => {
+    const startY = e.clientY;
+    const startHeight = props.height;
+    const move = (m: PointerEvent) =>
+      props.onResize(
+        Math.min(window.innerHeight - 220, Math.max(140, startHeight + startY - m.clientY)),
+      );
+    const stop = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", stop);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+  };
+
+  return (
+    <section className={styles.pane} style={open ? { height: props.height } : undefined}>
+      {open ? (
+        <div className={styles.resizer} onPointerDown={drag} role="separator" aria-label="Resize" />
+      ) : null}
+      <div className={styles.tabs} role="tablist">
+        {TABS.map(({ tab: id, label }) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={open && tab === id}
+            className={styles.tab}
+            onClick={() => {
+              props.onTab(id);
+              props.onOpen(true);
+            }}
+          >
+            {label}
+          </button>
+        ))}
+        <button
+          type="button"
+          className={styles.paneToggle}
+          aria-expanded={open}
+          onClick={() => props.onOpen(!open)}
+        >
+          {open ? "▾ Hide" : "▴ Show"}
+        </button>
+      </div>
+      {open ? (
+        <div className={styles.paneBody}>
+          {tab === "calendar" ? (
+            <CalendarTab
+              weekdays={props.weekdays}
+              onWeekdays={props.onWeekdays}
+              holidays={props.holidays}
+              onHolidays={props.onHolidays}
+            />
+          ) : activity === null ? null : tab === "details" ? (
+            <Details activity={activity} placed={props.placed} links={props.links} />
+          ) : tab === "crew" ? (
+            props.crew && (
+              <CrewTab
+                plan={props.crew}
+                dates={props.crewDates}
+                pending={props.crewPending}
+                onWindow={props.onCrewWindow}
+                onDay={props.onCrewDay}
+                onSettle={props.onCrewSettle}
+                onCancel={props.onCrewCancel}
+              />
+            )
+          ) : (
+            <Links
+              key={`${activity.id}-${tab}`}
+              {...props}
+              activity={activity}
+              side={tab === "predecessors" ? "pred" : "succ"}
+            />
+          )}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+/** One long row of small facts about the chosen activity. */
+function Details({
+  activity,
+  placed,
+  links,
+}: {
+  activity: ActivityInfo;
+  placed: ReadonlyMap<string, Placed>;
+  links: readonly Link[];
+}) {
+  const at = placed.get(activity.id);
+  const facts: Array<{ label: string; value: string; width: number; critical?: boolean }> = [
+    { label: "Activity ID", value: String(activity.code), width: 7 },
+    { label: "Activity name", value: activity.name, width: 14 },
+    { label: "Part", value: activity.part ?? "", width: 13 },
+    { label: "Group", value: activity.group, width: 13 },
+    { label: "Lines", value: String(activity.lines), width: 5 },
+    { label: "Man Days", value: formatAmount(activity.manDays), width: 7 },
+    { label: "Duration", value: at ? String(at.duration) : "", width: 7 },
+    { label: "Start", value: date(at, "start"), width: 9 },
+    { label: "Finish", value: date(at, "finish"), width: 9 },
+    {
+      label: "Total Float",
+      value: at ? String(at.floatDays) : "",
+      width: 7,
+      critical: at?.floatDays === 0,
+    },
+    {
+      label: "Predecessors",
+      value: String(links.filter((l) => l.to === activity.id).length),
+      width: 8,
+    },
+    {
+      label: "Successors",
+      value: String(links.filter((l) => l.from === activity.id).length),
+      width: 8,
+    },
+  ];
+  return (
+    <table className={`${styles.paneTable} ${styles.detailsTable}`}>
+      <colgroup>
+        {facts.map((f) => (
+          <col key={f.label} style={{ width: `${f.width}%` }} />
+        ))}
+      </colgroup>
+      <thead>
+        <tr>
+          {facts.map((f) => (
+            <th key={f.label}>{f.label}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          {facts.map((f) => (
+            <td key={f.label} className={f.critical ? styles.critical : undefined}>
+              {f.value}
+            </td>
+          ))}
+        </tr>
+      </tbody>
+    </table>
+  );
+}
+
+function Links(props: Props & { activity: ActivityInfo; side: "pred" | "succ" }) {
+  const { activity, all, placed, links, onLinks, side } = props;
+  const before = side === "pred";
+  const [pickedKey, setPickedKey] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const byId = useMemo(() => new Map(all.map((a) => [a.id, a])), [all]);
+  const mine = links.filter((l) => (before ? l.to : l.from) === activity.id);
+
+  const change = (target: Link, next: Partial<Link>) =>
+    onLinks(links.map((l) => (l === target ? { ...l, ...next } : l)));
+
+  // the activity that goes before (or after) the chosen one: not itself, not linked yet, no loop
+  const candidates = all.filter((a) => {
+    if (a.id === activity.id) return false;
+    const [from, to] = before ? [a.id, activity.id] : [activity.id, a.id];
+    return !links.some((l) => l.from === from && l.to === to) && !wouldLoop(links, from, to);
+  });
+
+  return (
+    <div className={styles.linksPane}>
+      <table className={styles.paneTable}>
+        <thead>
+          <tr>
+            <th>Activity ID</th>
+            <th>Activity name</th>
+            <th>Relationship type</th>
+            <th className={styles.num}>Lag (days)</th>
+            <th>Start</th>
+            <th>Finish</th>
+          </tr>
+        </thead>
+        <tbody>
+          {mine.map((link) => {
+            const other = byId.get(before ? link.from : link.to);
+            const p = placed.get(other?.id ?? "");
+            return (
+              <tr
+                key={key(link)}
+                className={key(link) === pickedKey ? styles.selected : undefined}
+                onClick={() => setPickedKey(key(link))}
+              >
+                <td className={styles.code}>{other?.code}</td>
+                <td>{other?.name}</td>
+                <td>
+                  <select
+                    className={styles.box}
+                    aria-label="Relationship type"
+                    value={link.type}
+                    onChange={(e) => change(link, { type: e.target.value as LinkType })}
+                  >
+                    {LINK_TYPES.map((t) => (
+                      <option key={t}>{t}</option>
+                    ))}
+                  </select>
+                </td>
+                <td className={styles.num}>
+                  <IntBox
+                    value={link.lag}
+                    min={-MAX_LAG}
+                    max={MAX_LAG}
+                    label="Lag in days"
+                    onCommit={(v) => change(link, { lag: v ?? 0 })}
+                  />
+                </td>
+                <td>{date(p, "start")}</td>
+                <td>{date(p, "finish")}</td>
+              </tr>
+            );
+          })}
+          {adding ? (
+            <tr>
+              <td colSpan={2}>
+                <select
+                  className={styles.pick}
+                  aria-label={before ? "Add a predecessor" : "Add a successor"}
+                  autoFocus
+                  defaultValue=""
+                  onChange={(e) => {
+                    if (e.target.value === "") return;
+                    const [from, to] = before
+                      ? [e.target.value, activity.id]
+                      : [activity.id, e.target.value];
+                    onLinks([...links, { from, to, type: "FS", lag: 0 }]);
+                    setAdding(false);
+                  }}
+                  onBlur={() => setAdding(false)}
+                  onKeyDown={(e) => e.key === "Escape" && setAdding(false)}
+                >
+                  <option value="" disabled>
+                    Choose an activity
+                  </option>
+                  {candidates.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.code} {a.name}
+                    </option>
+                  ))}
+                </select>
+              </td>
+              <td colSpan={4} />
+            </tr>
+          ) : null}
+        </tbody>
+      </table>
+      <div className={styles.paneButtons}>
+        <Button type="button" disabled={candidates.length === 0} onClick={() => setAdding(true)}>
+          Add
+        </Button>
+        <Button
+          type="button"
+          disabled={pickedKey === null || !mine.some((l) => key(l) === pickedKey)}
+          onClick={() => {
+            onLinks(links.filter((l) => key(l) !== pickedKey));
+            setPickedKey(null);
+          }}
+        >
+          Remove
+        </Button>
+      </div>
+    </div>
+  );
+}

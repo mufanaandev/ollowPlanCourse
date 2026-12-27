@@ -1,0 +1,58 @@
+// The made-up project the landing page plays through: no figure here comes from anybody's data.
+import type { Stages } from "../scene/tower";
+
+export const BAC = 250000;
+const START = Date.UTC(2026, 3, 22);
+const DAY = 864e5;
+
+export const clamp = (v: number, low = 0, high = 1) => Math.max(low, Math.min(high, v));
+/** How far `p` has gone from `a` to `b`, between 0 and 1. */
+export const span = (p: number, a: number, b: number) => clamp((p - a) / (b - a));
+
+export const planned = (t: number) => (BAC * (1 / (1 + Math.exp(-9 * (t - 0.5))) - 0.011)) / 0.978;
+export const earned = (t: number) =>
+  planned(clamp(t - 0.05 * Math.sin(Math.PI * t) + 0.025 * Math.sin(3 * Math.PI * t) * (1 - t)));
+export const actual = (t: number) => earned(t) * (1 + 0.08 * Math.sin(Math.PI * t * 0.9));
+
+export const money = (v: number) => "$" + Math.round(v).toLocaleString("en-US");
+export const date = (t: number, year = true) =>
+  new Date(START + Math.round(t * 364) * DAY).toLocaleDateString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    ...(year && { year: "numeric" }),
+    timeZone: "UTC",
+  });
+
+export interface Activity {
+  id: string;
+  name: string;
+  start: number;
+  finish: number;
+  cost: number;
+}
+
+const activity = (id: string, name: string, start: number, finish: number, cost: number) => ({
+  id,
+  name,
+  start,
+  finish,
+  cost,
+});
+
+export const ACTIVITIES: Activity[] = [
+  activity("10", "Mobilization", 0, 0.12, 530),
+  activity("20", "Substructure", 0.07, 0.22, 9800),
+  activity("30", "Superstructure", 0.18, 0.66, 96400),
+  activity("40", "Finishes", 0.34, 0.8, 48200),
+  activity("50", "Electrical", 0.5, 0.9, 57100),
+  activity("60", "Mechanical", 0.74, 1, 37970),
+];
+
+/** The shares of the frame, the block walls and the face that stand at this date. */
+export const stagesAt =
+  (p: number) =>
+  (lag: number): Stages => ({
+    frame: span(p, 0.18 + lag, 0.62 + lag),
+    walls: span(p, 0.34 + lag, 0.76 + lag),
+    face: span(p, 0.5 + lag, 0.88 + lag),
+  });

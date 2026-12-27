@@ -1,0 +1,4 @@
+/** The part of the frame's height the chart takes on a computer; the table has the rest. */
+export const CHART_SHARE = 0.55;
+/** The chart never goes under this height. */
+export const LOWEST_CHART = 200;

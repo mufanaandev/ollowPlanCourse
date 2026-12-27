@@ -1,0 +1,14 @@
+import { idParam, MAX_SHEET_BYTES, protectedRoute, readJson } from "@/server/http";
+import { deleteProject, getProject, updateProject } from "@/server/projects";
+
+export const GET = protectedRoute("projects:read", ({ user, params }) =>
+  getProject(user.id, idParam(params)),
+);
+
+export const PATCH = protectedRoute("projects:write", async ({ request, user, params }) =>
+  updateProject(user.id, idParam(params), await readJson(request, MAX_SHEET_BYTES)),
+);
+
+export const DELETE = protectedRoute("projects:write", async ({ request, user, params }) =>
+  deleteProject(user.id, idParam(params), await readJson(request)),
+);

@@ -1,0 +1,44 @@
+import type { ReactNode } from "react";
+import styles from "./Kpis.module.css";
+
+export interface Kpi {
+  label: string;
+  value: ReactNode;
+  /** Takes a whole row on a phone (long numbers). */
+  wide?: boolean;
+  /** Makes the whole box a switch, for example to list only what it counts. */
+  onPress?: () => void;
+  pressed?: boolean;
+}
+
+/** The row of key numbers above a list. */
+export function Kpis({ items }: { items: Kpi[] }) {
+  return (
+    <dl className={styles.kpis}>
+      {items.map((item) => (
+        <div
+          key={item.label}
+          className={[item.wide && styles.wide, item.onPress && styles.pressable]
+            .filter(Boolean)
+            .join(" ")}
+        >
+          <dt>{item.label}</dt>
+          <dd>
+            {item.onPress ? (
+              <button
+                type="button"
+                aria-label={`${item.label}: ${item.value}`}
+                aria-pressed={item.pressed}
+                onClick={item.onPress}
+              >
+                {item.value}
+              </button>
+            ) : (
+              item.value
+            )}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}

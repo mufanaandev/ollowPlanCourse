@@ -1,0 +1,85 @@
+@media (min-width: 900px) {
+  .register {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .register .frame {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+  }
+
+  .register .table th {
+    position: sticky;
+    top: 0;
+  }
+
+  /* with nothing to list, the empty note reaches the bottom of the page */
+  .register .blank {
+    height: 100%;
+  }
+}
+
+.heading {
+  margin: 0;
+  padding: var(--space-3) var(--gutter) var(--space-2);
+  color: var(--accent);
+  font-size: var(--type-l);
+  font-weight: 400;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+/* The table sits in a scroll frame so the page never scrolls sideways. */
+.frame {
+  overflow-x: auto;
+}
+
+/* fixed columns: the small ones have their own width, Project, Client and Location share the rest
+   equally and are cut on one line (arrow); below this width the frame scrolls sideways */
+.table {
+  min-width: 1264px;
+  table-layout: fixed;
+}
+
+.noCol {
+  width: 64px;
+}
+
+.statusCol {
+  width: 88px;
+}
+
+.floorsCol {
+  width: 92px;
+}
+
+.dateCol {
+  width: 116px;
+}
+
+.totalCol {
+  width: 140px;
+}
+
+.changedCol {
+  width: 104px;
+}
+
+/* ClipName needs a cell that may be narrower than its text */
+.table td.textCell {
+  max-width: 0;
+}
+
+/* the whole row opens the project; the name stays a real link for the keyboard, drawn as plain text */
+table.table tbody tr {
+  cursor: pointer;
+}
+
+.table td a {
+  color: var(--text-strong);
+  text-decoration: none;
+}

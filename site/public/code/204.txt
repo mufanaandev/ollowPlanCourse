@@ -1,0 +1,47 @@
+"use client";
+
+import type { Unit } from "@/core/library";
+import { parseFigure, type FigureTexts } from "@/core/productivity/figures";
+import { TextField } from "@/web/ui/fields";
+import { unitLabel } from "@/web/ui/labels";
+import list from "@/web/ui/list.module.css";
+import { useWorkers } from "@/web/ui/WorkersContext";
+import styles from "./productivity.module.css";
+
+interface Props {
+  unit: Unit;
+  texts: FigureTexts;
+  onChange: (texts: FigureTexts) => void;
+  /** Said under a field the server refused. */
+  error?: string;
+}
+
+/** One field per worker: the units one of them does in a day. Empty = the worker is not used. */
+export function FigureFields({ unit, texts, onChange, error }: Props) {
+  const { workers } = useWorkers();
+  return (
+    <fieldset className={styles.figures}>
+      <legend className={list.muted}>Per worker, {unitLabel(unit)} per day</legend>
+      {workers.map(({ id, name }) => {
+        const text = texts[id] ?? "";
+        return (
+          <TextField
+            key={id}
+            label={name}
+            value={text}
+            numeric
+            maxLength={10}
+            optional
+            error={text.trim() !== "" && parseFigure(text) === null ? "Check this" : undefined}
+            onChange={(value) => onChange({ ...texts, [id]: value })}
+          />
+        );
+      })}
+      {error ? (
+        <p className={list.failed} role="alert">
+          {error}
+        </p>
+      ) : null}
+    </fieldset>
+  );
+}

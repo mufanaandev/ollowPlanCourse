@@ -1,0 +1,204 @@
+import {
+  addCalendarDays,
+  type Calendar,
+  type IsoDate,
+  startOfWeek,
+  workingDaysBetween,
+} from "@/core/engine/calendar";
+import { sortWorkers, type WorkerId } from "@/core/library/workers";
+import type { AvailableWorkers, CrewPlan } from "@/core/schedule";
+
+export type TradeWorkers = Partial<Record<WorkerId, number>>;
+
+/** One scheduled activity: its working days, and the crew planned for each of them. */
+export interface ManpowerActivity {
+  dates: readonly IsoDate[];
+  plan: CrewPlan;
+}
+
+/** The workers of each trade on one date, all activities together. */
+export interface ManpowerDay {
+  date: IsoDate;
+  perTrade: TradeWorkers;
+  total: number;
+}
+
+/** The workers needed on every working day of `axis`: what the crews of the activities add up to. */
+export function manpowerByDay(
+  axis: readonly IsoDate[],
+  activities: readonly ManpowerActivity[],
+): ManpowerDay[] {
+  const index = new Map(axis.map((date, i) => [date, i]));
+  const days: ManpowerDay[] = axis.map((date) => ({ date, perTrade: {}, total: 0 }));
+  for (const { dates, plan } of activities) {
+    dates.forEach((date, d) => {
+      const day = days[index.get(date) ?? -1];
+      if (!day) return;
+      plan.rows.forEach((row, r) => {
+        const workers = plan.perDay[d]?.[r] ?? 0;
+        if (workers <= 0) return;
+        day.perTrade[row.trade] = (day.perTrade[row.trade] ?? 0) + workers;
+        day.total += workers;
+      });
+    });
+  }
+  return days;
+}
+
+export type Period = "day" | "week" | "month";
+
+/** A stretch of days shown as one column: the worker days of every trade over its working days. */
+export interface ManpowerPeriod {
+  from: IsoDate;
+  to: IsoDate;
+  /** The working days in it. */
+  days: number;
+  perTrade: TradeWorkers;
+  total: number;
+}
+
+/** The week (Saturday to Friday) or month a date belongs to; a day is its own key. */
+export const periodKey = (date: IsoDate, period: Period): string =>
+  period === "day" ? date : period === "week" ? startOfWeek(date) : date.slice(0, 7);
+
+/** The days grouped by day, week (Saturday to Friday) or month, each with the worker days of its days added up. */
+export function byPeriod(days: readonly ManpowerDay[], period: Period): ManpowerPeriod[] {
+  const groups: ManpowerPeriod[] = [];
+  let key = "";
+  for (const day of days) {
+    const k = periodKey(day.date, period);
+    let group = groups[groups.length - 1];
+    if (!group || k !== key) {
+      group = { from: day.date, to: day.date, days: 0, perTrade: {}, total: 0 };
+      groups.push(group);
+      key = k;
+    }
+    group.to = day.date;
+    group.days += 1;
+    group.total += day.total;
+    for (const [trade, workers] of Object.entries(day.perTrade) as [WorkerId, number][]) {
+      group.perTrade[trade] = (group.perTrade[trade] ?? 0) + workers;
+    }
+  }
+  return groups;
+}
+
+/**
+ * The days, weeks or months of working days that follow `last`, for the empty columns that carry a
+ * chart on to the edge of the window.
+ */
+export function periodsAfter(
+  calendar: Calendar,
+  last: IsoDate,
+  period: Period,
+  count: number,
+): Array<{ from: IsoDate; to: IsoDate }> {
+  if (count <= 0) return [];
+  // enough calendar days for that many stretches, weekends and some days off included
+  const span = count * { day: 2, week: 8, month: 32 }[period] + 40;
+  const after = workingDaysBetween(calendar, addCalendarDays(last, 1), addCalendarDays(last, span));
+  const found: Array<{ from: IsoDate; to: IsoDate }> = [];
+  let key = periodKey(last, period);
+  for (const date of after) {
+    const k = periodKey(date, period);
+    const open = found[found.length - 1];
+    if (k === key) {
+      if (open) open.to = date;
+      continue;
+    }
+    if (found.length === count) break;
+    found.push({ from: date, to: date });
+    key = k;
+  }
+  return found;
+}
+
+/** The figures of one trade over the whole project. */
+export interface TradeFigures {
+  trade: WorkerId;
+  /** The Man Days of the scheduled activities. */
+  manDays: number;
+  /** The most workers on one day. */
+  peak: number;
+  /** The workers on the days the trade is on site, on average. */
+  average: number;
+  from: IsoDate | null;
+  to: IsoDate | null;
+}
+
+export interface ManpowerFigures {
+  trades: TradeFigures[];
+  peak: number;
+  peakDate: IsoDate | null;
+  /** Worker days: every worker on every day added up. */
+  workerDays: number;
+  averagePerDay: number;
+}
+
+/** The trades that work in the project, in the order of the worker list, with the whole-project figures. */
+export function figures(
+  days: readonly ManpowerDay[],
+  activities: readonly ManpowerActivity[],
+): ManpowerFigures {
+  const manDays = new Map<WorkerId, number>();
+  for (const { plan } of activities)
+    for (const row of plan.rows)
+      manDays.set(row.trade, (manDays.get(row.trade) ?? 0) + row.manDays);
+  const trades: TradeFigures[] = sortWorkers(manDays.keys()).map((trade) => {
+    const on = days.filter((d) => (d.perTrade[trade] ?? 0) > 0);
+    const sum = on.reduce((s, d) => s + d.perTrade[trade]!, 0);
+    return {
+      trade,
+      manDays: manDays.get(trade)!,
+      peak: Math.max(0, ...on.map((d) => d.perTrade[trade]!)),
+      average: on.length === 0 ? 0 : sum / on.length,
+      from: on[0]?.date ?? null,
+      to: on[on.length - 1]?.date ?? null,
+    };
+  });
+  const peak = Math.max(0, ...days.map((d) => d.total));
+  const workerDays = days.reduce((s, d) => s + d.total, 0);
+  return {
+    trades,
+    peak,
+    peakDate: peak === 0 ? null : (days.find((d) => d.total === peak)?.date ?? null),
+    workerDays,
+    averagePerDay: days.length === 0 ? 0 : workerDays / days.length,
+  };
+}
+
+/** The workers the contractor has, all trades added up; null until every working trade has a figure. */
+export function availableTotal(
+  available: AvailableWorkers,
+  trades: readonly WorkerId[],
+): number | null {
+  if (trades.length === 0 || trades.some((t) => available[t] === undefined)) return null;
+  return trades.reduce((sum, t) => sum + available[t]!, 0);
+}
+
+/** A figure of each working day (workers, money): the one thing the pages that look at one day need. */
+export interface DayTotal {
+  date: IsoDate;
+  total: number;
+}
+
+/** The day to look at when the user asks for `date`: that day, or the nearest working day of the project. */
+export function nearestDay(days: readonly DayTotal[], date: IsoDate): IsoDate | null {
+  if (days.length === 0) return null;
+  if (date <= days[0]!.date) return days[0]!.date;
+  return (days.find((d) => d.date >= date) ?? days[days.length - 1]!).date;
+}
+
+/** What is used up by the end of a day: the sum to date, its share of all, and the figure of that day. */
+export function usedTo(
+  days: readonly DayTotal[],
+  date: IsoDate,
+): { used: number; share: number; today: number } {
+  const all = days.reduce((s, d) => s + d.total, 0);
+  const used = days.filter((d) => d.date <= date).reduce((s, d) => s + d.total, 0);
+  return {
+    used,
+    share: all === 0 ? 0 : used / all,
+    today: days.find((d) => d.date === date)?.total ?? 0,
+  };
+}

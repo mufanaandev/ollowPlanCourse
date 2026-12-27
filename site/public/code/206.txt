@@ -1,0 +1,123 @@
+"use client";
+
+import { type FormEvent, useEffect, useState } from "react";
+import type { Unit } from "@/core/library";
+import { parseFigures, sameTexts, textsOf, type FigureTexts } from "@/core/productivity/figures";
+import type { PerWorker } from "@/core/library/workTypes";
+import type { ProductivityState } from "@/core/productivity/merge";
+import { Button } from "@/web/ui/Button";
+import { SelectField, TextField } from "@/web/ui/fields";
+import { unitLabel } from "@/web/ui/labels";
+import { useUnits } from "@/web/ui/UnitsContext";
+import list from "@/web/ui/list.module.css";
+import type { Save } from "@/web/ui/useSave";
+import { FigureFields } from "./FigureFields";
+
+/** The line a new work type is made for: it is pointed to the new work type in the same save. */
+export interface ForLine {
+  key: string;
+  text: string;
+  unit: Unit;
+  /** What the line uses now: the new work type starts from it. */
+  figures?: PerWorker;
+}
+
+interface Props {
+  revision: number;
+  save: Save;
+  forLine?: ForLine;
+  /** Given the id of the work type just made. */
+  onDone: (id: string) => void;
+  onCancel: () => void;
+  onDirty: (dirty: boolean) => void;
+}
+
+/** "Add work type" and "Save as my work type": a work type of his own, in his own list. */
+export function NewWorkTypeForm(props: Props) {
+  const { revision, save, forLine, onDone, onCancel, onDirty } = props;
+  const [name, setName] = useState(forLine?.text ?? "");
+  const units = useUnits();
+  const [unit, setUnit] = useState<Unit>(forLine?.unit ?? "m2");
+  const [note, setNote] = useState("");
+  const [first] = useState<FigureTexts>(() => textsOf(forLine?.figures ?? {}));
+  const [texts, setTexts] = useState<FigureTexts>(first);
+  const dirty =
+    name !== (forLine?.text ?? "") ||
+    unit !== (forLine?.unit ?? "m2") ||
+    note !== "" ||
+    !sameTexts(texts, first);
+  useEffect(() => {
+    onDirty(dirty);
+    return () => onDirty(false);
+  }, [dirty, onDirty]);
+
+  const parsed = parseFigures(texts);
+  const valid = parsed.ok && name.trim() !== "";
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!valid) return;
+    const saved = await save.save<ProductivityState>("/api/productivity/work-types", "POST", {
+      revision,
+      name,
+      unit,
+      note,
+      perWorker: parsed.perWorker,
+      ...(forLine ? { lineKey: forLine.key } : {}),
+    });
+    // the newest work type is the last of the user's own
+    if (saved) onDone(saved.own.at(-1)!.id);
+  };
+
+  return (
+    <div className={list.panel}>
+      <h2 className={list.heading}>{forLine ? "Save as my work type" : "Add work type"}</h2>
+      {forLine ? (
+        <p className={`${list.muted} ${list.note}`}>
+          The line takes the new work type. Name it so you can find it again.
+        </p>
+      ) : null}
+      <form className={list.form} onSubmit={(e) => void submit(e)} noValidate>
+        <TextField
+          label="Name"
+          value={name}
+          onChange={setName}
+          error={save.errors.name}
+          maxLength={120}
+          autoFocus
+        />
+        {forLine ? null : (
+          <SelectField
+            label="Unit"
+            value={unit}
+            onChange={(value) => setUnit(value as Unit)}
+            options={units.map((u) => ({ value: u, label: unitLabel(u) }))}
+            error={save.errors.unit}
+          />
+        )}
+        <TextField
+          label="Note"
+          value={note}
+          onChange={setNote}
+          error={save.errors.note}
+          maxLength={200}
+          optional
+        />
+        <FigureFields unit={unit} texts={texts} onChange={setTexts} error={save.errors.perWorker} />
+        {save.message ? (
+          <p className={list.failed} role="alert">
+            {save.message}
+          </p>
+        ) : null}
+        <div className={list.actions}>
+          <Button type="button" onClick={onCancel} disabled={save.saving}>
+            Cancel
+          </Button>
+          <Button type="submit" primary disabled={save.saving || !valid}>
+            Add
+          </Button>
+        </div>
+      </form>
+    </div>
+  );
+}

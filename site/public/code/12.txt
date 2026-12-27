@@ -1,0 +1,26 @@
+// The latest sign ins, refused tries and account changes.
+//   npm run security-log
+import { connect } from "./account.mjs";
+
+const { client, db } = await connect();
+try {
+  const events = await db
+    .collection("security_events")
+    .find()
+    .sort({ at: -1 })
+    .limit(100)
+    .toArray();
+  const emails = new Map(
+    (await db.collection("users").find().toArray()).map((u) => [u._id.toHexString(), u.email]),
+  );
+  console.table(
+    events.map(({ at, type, userId, emailHash, ip }) => ({
+      at: at.toLocaleString(),
+      type,
+      account: emails.get(userId) ?? emailHash?.slice(0, 12) ?? "",
+      ip: ip ?? "",
+    })),
+  );
+} finally {
+  await client.close();
+}

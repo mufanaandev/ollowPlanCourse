@@ -1,0 +1,28 @@
+import type { ReactNode } from "react";
+import styles from "./parts.module.css";
+
+export function Card(props: {
+  title: string;
+  /** A control at the right of the title. */
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className={styles.card}>
+      <header className={styles.title}>
+        <h2>{props.title}</h2>
+        {props.action}
+      </header>
+      <div className={styles.body}>{props.children}</div>
+    </section>
+  );
+}
+
+const TONE = { good: "", warn: styles.warn, bad: styles.bad };
+
+/** On or off, with a small square of its colour. */
+export function State({ level, children }: { level: keyof typeof TONE; children: ReactNode }) {
+  return (
+    <span className={`${styles.status} ${TONE[level]}`}>{children}</span>
+  );
+}

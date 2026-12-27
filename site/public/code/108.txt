@@ -1,0 +1,21 @@
+import { wouldLoop } from "./calc";
+import type { Link, LinkType } from "./types";
+
+/** An end of an activity's bar. */
+export type End = "start" | "finish";
+
+/** The kind of link made by joining an end of the predecessor to an end of the successor. */
+export function linkTypeOf(from: End, to: End): LinkType {
+  if (from === "finish") return to === "start" ? "FS" : "FF";
+  return to === "start" ? "SS" : "SF";
+}
+
+/**
+ * The links with a new one added. A link between the same two activities in the same direction is
+ * replaced (a pair has one link). Null when the link would close a loop or ties an activity to itself.
+ */
+export function addLink(links: readonly Link[], link: Link): Link[] | null {
+  if (link.from === link.to || wouldLoop(links, link.from, link.to)) return null;
+  const same = (l: Link) => l.from === link.from && l.to === link.to;
+  return links.some(same) ? links.map((l) => (same(l) ? link : l)) : [...links, link];
+}

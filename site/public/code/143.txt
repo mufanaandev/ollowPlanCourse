@@ -1,0 +1,21 @@
+import "server-only";
+import { ObjectId } from "mongodb";
+import { getDb, securityEventsOf, type SecurityEventType } from "./db";
+
+/**
+ * One line about a sign in or a change to an account, so that an attack can be seen
+ * (npm run security-log). Never a password, a code or an e-mail; MongoDB removes it after 180 days.
+ */
+export async function recordEvent(
+  type: SecurityEventType,
+  who: { userId?: string; emailHash?: string; ip?: string | null },
+): Promise<void> {
+  const { ip, ...rest } = who;
+  await securityEventsOf(await getDb()).insertOne({
+    _id: new ObjectId(),
+    at: new Date(),
+    type,
+    ...rest,
+    ...(ip ? { ip } : {}),
+  });
+}

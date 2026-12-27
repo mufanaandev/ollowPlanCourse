@@ -1,0 +1,14 @@
+import Link from "next/link";
+import styles from "@/web/ui/Fallback.module.css";
+
+/** A wrong address. It says nothing about who is signed in or what the app is made of. */
+export default function NotFound() {
+  return (
+    <main className={styles.page}>
+      <h1 className={styles.title}>Page not found</h1>
+      <Link className={styles.home} href="/">
+        Home
+      </Link>
+    </main>
+  );
+}

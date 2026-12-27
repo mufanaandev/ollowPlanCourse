@@ -1,0 +1,150 @@
+.shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+  padding: var(--space-1) var(--gutter);
+  border-bottom: 1px solid var(--line);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--accent);
+  font-size: var(--type-l);
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+}
+
+.mark {
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.tools {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 120px;
+}
+
+.tools input {
+  flex: 1;
+  max-width: none;
+}
+
+.theme {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-min);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  /* Sign out is a button, which does not take the page's font by itself */
+  font-family: inherit;
+  cursor: pointer;
+  font-size: var(--type-s);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  text-decoration: none;
+}
+
+.tab[aria-current="page"] {
+  border-color: var(--accent);
+  background: var(--accent-fill);
+  color: var(--text-strong);
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.main {
+  flex: 1;
+  min-width: 0;
+}
+
+.content {
+  min-width: 0;
+}
+
+/* the pages of a project stand down the left, from the top bar to the foot (decision 142) */
+@media (min-width: 600px) {
+  .withRail {
+    position: relative;
+  }
+
+  .rail {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 44px;
+  }
+
+  .content {
+    /* as tall as the window, so a long table scrolls inside its own frame, under its sticky titles */
+    height: 100%;
+    margin-left: 44px;
+    border-left: 1px solid var(--line);
+  }
+}
+
+/* A phone: the screens take their own row, four tabs across 360 px. */
+@media (max-width: 899px) {
+  .tabs {
+    order: 1;
+    width: 100%;
+  }
+
+  .tools {
+    order: 2;
+    flex-basis: 100%;
+  }
+
+  .tab {
+    padding: 0 var(--space-2);
+    letter-spacing: 0.08em;
+  }
+}
+
+@media (min-width: 900px) {
+  .tab {
+    min-height: 28px;
+  }
+
+  .tools input {
+    height: 28px;
+  }
+
+  .shell {
+    height: 100vh;
+  }
+
+  .main {
+    min-height: 0;
+    overflow-y: auto;
+  }
+}

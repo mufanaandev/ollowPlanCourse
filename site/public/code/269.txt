@@ -1,0 +1,29 @@
+"use client";
+
+import { ask } from "./Ask";
+import { hasUnsaved, setLeaving } from "./useUnsavedGuard";
+
+export function SignOutButton({ className }: { className?: string }) {
+  async function signOut() {
+    // unsaved work is named before the session ends, not after
+    const question = hasUnsaved() ? "Sign out without saving?" : "Do you want to sign out?";
+    if (!(await ask(question, { yes: "Sign out", no: "Cancel" }))) return;
+    const response = await fetch("/api/auth/logout", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    }).catch(() => null);
+    // a full load, so nothing of the signed-in screens stays in memory
+    if (response?.ok || response?.status === 401) {
+      setLeaving(true);
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.assign("/login");
+    }
+  }
+
+  return (
+    <button type="button" className={className} onClick={signOut}>
+      Sign out
+    </button>
+  );
+}

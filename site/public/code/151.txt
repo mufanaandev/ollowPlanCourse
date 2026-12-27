@@ -1,0 +1,36 @@
+"use client";
+
+import type { AccountView } from "@/core/account/types";
+import { AppShell } from "@/web/ui/AppShell";
+import { Kpis } from "@/web/ui/Kpis";
+import list from "@/web/ui/list.module.css";
+import { ActivityCard } from "./ActivityCard";
+import { DevicesCard } from "./DevicesCard";
+import { PasswordCard } from "./PasswordCard";
+import { TwoFactorCard } from "./TwoFactorCard";
+import { day, when } from "./when";
+import styles from "./account.module.css";
+
+/** My account: the password, the second factor, where one is signed in and what happened. */
+export function AccountScreen({ view }: { view: AccountView }) {
+  return (
+    <AppShell active="account">
+      <div className={list.head}>
+        <Kpis
+          items={[
+            { label: "Two factor", value: view.twoFactor ? "On" : "Off" },
+            { label: "Password changed", value: day(view.passwordChangedAt) },
+            { label: "Signed in devices", value: view.devices.length },
+            { label: "Last sign in", value: view.lastSignIn ? when(view.lastSignIn) : "—" },
+          ]}
+        />
+      </div>
+      <div className={styles.grid}>
+        <PasswordCard min={view.passwordMin} />
+        <TwoFactorCard on={view.twoFactor} required={view.required} />
+        <DevicesCard devices={view.devices} />
+        <ActivityCard activity={view.activity} />
+      </div>
+    </AppShell>
+  );
+}

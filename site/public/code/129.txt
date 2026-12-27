@@ -1,0 +1,21 @@
+const LOCAL_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?$/i;
+
+/** This computer's own names. */
+export function isLocalHost(host: string | null): boolean {
+  return host !== null && LOCAL_HOST.test(host);
+}
+
+/** The real names the app is served under once deployed (APP_HOSTS, separated by commas). */
+export const appHosts = (value = process.env.APP_HOSTS): string[] =>
+  (value ?? "")
+    .split(",")
+    .map((name) => name.trim().toLowerCase())
+    .filter(Boolean);
+
+/**
+ * The app answers only under this computer's own names and the ones in APP_HOSTS. A site that points
+ * its own domain at this address sends its domain in the Host header, and is refused.
+ */
+export function isAllowedHost(host: string | null): boolean {
+  return host !== null && (isLocalHost(host) || appHosts().includes(host.toLowerCase()));
+}

@@ -1,0 +1,351 @@
+import "server-only";
+import { ObjectId } from "mongodb";
+import {
+  DEFAULT_SETTINGS,
+  DEFAULT_STATUS,
+  holidayDates,
+  toNameKey,
+  type ProjectSettings,
+  type ProjectStatus,
+  type ProjectSummary,
+} from "@/core/project";
+import { resolveWorkTypes } from "@/core/productivity/merge";
+import { defaultWorkTypes } from "@/core/productivity/defaults";
+import {
+  EMPTY_PRODUCTIVITY,
+  figureKey,
+  takeBase,
+  type ProjectProductivity,
+} from "@/core/resources";
+import { createCalendar } from "@/core/engine/calendar";
+import { normalizeProgress, onlyKnownActivities, type ProjectProgress } from "@/core/earned";
+import { TOO_MUCH_HELD } from "@/core/engine/cashflow";
+import { DEFAULT_TERMS, type PaymentTerms } from "@/core/engine";
+import { calculate, onlyActivities, scheduleOf, type ProjectSchedule } from "@/core/schedule";
+import {
+  activitiesOf,
+  CODE_STEP,
+  middleFloorCount,
+  numberActivities,
+  sheetAmount,
+  withMiddleFloors,
+  type Sheet,
+} from "@/core/sheet";
+import { DUPLICATE_KEY, getDb, projectsOf, type ProjectDoc } from "./db";
+import {
+  ConflictError,
+  InvalidInputError,
+  NameTakenError,
+  NotFoundError,
+  MAX_PROJECTS,
+  ProjectLimitError,
+} from "./errors";
+import { getLibrary } from "./library";
+import { getProductivity } from "./productivity";
+import {
+  createProjectSchema,
+  deleteProjectSchema,
+  parseInput,
+  updateProjectSchema,
+} from "./schemas";
+import { checkSheetChange } from "./sheet-rules";
+import { unitsOfProject } from "./units";
+import { assertKnownUnits, assertKnownWorkers } from "./workers";
+import { workersOfProject } from "./worker-use";
+
+/** The day the project was made (YYYY-MM-DD): the fixed date of a first-shape progress record that has no status date. */
+const madeOn = (doc: { createdAt: Date }) => doc.createdAt.toISOString().slice(0, 10);
+
+export interface ProjectView {
+  id: string;
+  name: string;
+  client: string;
+  location: string;
+  companyName: string;
+  preparedBy: string;
+  status: ProjectStatus;
+  revision: number;
+  sheet: Sheet;
+  productivity: ProjectProductivity;
+  schedule: ProjectSchedule;
+  payment: PaymentTerms;
+  progress: ProjectProgress;
+  settings: ProjectSettings;
+  createdAt: string;
+  updatedAt: string;
+}
+
+function view(doc: ProjectDoc): ProjectView {
+  return {
+    id: doc._id.toHexString(),
+    name: doc.name,
+    client: doc.client ?? "",
+    location: doc.location ?? "",
+    companyName: doc.companyName ?? "",
+    preparedBy: doc.preparedBy ?? "",
+    status: doc.status ?? DEFAULT_STATUS,
+    revision: doc.revision,
+    sheet: doc.sheet,
+    productivity: doc.productivity ?? EMPTY_PRODUCTIVITY,
+    schedule: scheduleOf(doc.schedule),
+    payment: doc.payment ?? DEFAULT_TERMS,
+    progress: normalizeProgress(doc.progress, madeOn(doc)),
+    settings: doc.settings,
+    createdAt: doc.createdAt.toISOString(),
+    updatedAt: doc.updatedAt.toISOString(),
+  };
+}
+
+/** A bad id gives the same answer as a record that is not there or is not yours. */
+function toObjectId(id: string): ObjectId {
+  if (!/^[0-9a-f]{24}$/.test(id)) throw new NotFoundError();
+  return new ObjectId(id);
+}
+
+/** The unique index decides, so two requests at the same moment cannot both take a name. */
+async function refuseSameName<T>(write: () => Promise<T>): Promise<T> {
+  try {
+    return await write();
+  } catch (error) {
+    if ((error as { code?: number }).code === DUPLICATE_KEY) throw new NameTakenError();
+    throw error;
+  }
+}
+
+function summarize(doc: ProjectDoc, position: number): ProjectSummary {
+  return {
+    id: doc._id.toHexString(),
+    number: `P-${String(position).padStart(3, "0")}`,
+    name: doc.name,
+    client: doc.client ?? "",
+    location: doc.location ?? "",
+    status: doc.status ?? DEFAULT_STATUS,
+    middleFloors: middleFloorCount(doc.sheet),
+    startDate: doc.settings.startDate,
+    finishDate: finishOf(doc),
+    totalCents: sheetAmount(doc.sheet),
+    createdAt: doc.createdAt.toISOString(),
+    updatedAt: doc.updatedAt.toISOString(),
+  };
+}
+
+/** The finish the Schedule works out; a schedule that cannot be worked out shows none. */
+function finishOf(doc: ProjectDoc): string | null {
+  const schedule = scheduleOf(doc.schedule);
+  try {
+    return calculate(
+      createCalendar({
+        workingWeekdays: doc.settings.workingWeekdays,
+        holidays: holidayDates(doc.settings),
+      }),
+      doc.settings.startDate,
+      schedule.durations,
+      schedule.links,
+    ).finish;
+  } catch {
+    return null;
+  }
+}
+
+export async function listProjects(userId: string): Promise<ProjectSummary[]> {
+  const projects = projectsOf(await getDb());
+  // the newest ones; a number is the project's place among all of the user's projects
+  const count = await projects.countDocuments({ userId });
+  const docs = await projects
+    .find({ userId })
+    .sort({ createdAt: -1 })
+    .limit(MAX_PROJECTS)
+    .toArray();
+  return docs
+    .map((doc, index) => summarize(doc, count - index))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+/** The report header of the user's newest project: a new project starts with a copy of it, so the same words are not typed twice. */
+export async function lastReportHeader(
+  userId: string,
+): Promise<{ companyName: string; preparedBy: string }> {
+  const [doc] = await projectsOf(await getDb())
+    .find({ userId })
+    .sort({ createdAt: -1 })
+    .limit(1)
+    .toArray();
+  return { companyName: doc?.companyName ?? "", preparedBy: doc?.preparedBy ?? "" };
+}
+
+/** A new project is a copy of the user's Library sheet as it is now; a later Library change does not reach it. */
+export async function createProject(userId: string, input: unknown): Promise<ProjectView> {
+  const { name, client, location, companyName, preparedBy, startDate, middleFloors, start } =
+    parseInput(createProjectSchema, input);
+  if ((await projectsOf(await getDb()).countDocuments({ userId })) >= MAX_PROJECTS)
+    throw new ProjectLimitError();
+  // an empty project has no groups: the user builds the BOQ from the first group
+  const library: Sheet =
+    start === "empty" ? { groups: [], nextCode: CODE_STEP } : (await getLibrary(userId)).sheet;
+  // a Library with no floors has nothing to change
+  const present = middleFloorCount(library);
+  // a new project is numbered in the order of its own table, added floors included
+  const sheet = numberActivities(
+    start === "empty" || present === null || present === middleFloors
+      ? library
+      : withMiddleFloors(library, middleFloors),
+  );
+  // the project takes a copy of the user's productivity as it is now; a later change of the
+  // Productivity page never reaches it
+  const state = await getProductivity(userId);
+  const base = takeBase(library, sheet, resolveWorkTypes(state), state, defaultWorkTypes(library));
+  const now = new Date();
+  const doc: ProjectDoc = {
+    _id: new ObjectId(),
+    userId,
+    name,
+    nameKey: toNameKey(name),
+    client,
+    location,
+    companyName,
+    preparedBy,
+    status: DEFAULT_STATUS,
+    sheet,
+    productivity: { base, edits: {} },
+    settings: {
+      ...DEFAULT_SETTINGS,
+      workingWeekdays: [...DEFAULT_SETTINGS.workingWeekdays],
+      startDate,
+    },
+    revision: 1,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await refuseSameName(async () => projectsOf(await getDb()).insertOne(doc));
+  return view(doc);
+}
+
+/** Read by _id AND userId. */
+async function findOwned(userId: string, id: string): Promise<ProjectDoc> {
+  const doc = await projectsOf(await getDb()).findOne({ _id: toObjectId(id), userId });
+  if (!doc) throw new NotFoundError();
+  return doc;
+}
+
+export async function getProject(userId: string, id: string): Promise<ProjectView> {
+  return view(await findOwned(userId, id));
+}
+
+/** Removes the project when nobody changed it since the caller read it; the name is free again. */
+export async function deleteProject(
+  userId: string,
+  id: string,
+  input: unknown,
+): Promise<{ deleted: true }> {
+  const { revision } = parseInput(deleteProjectSchema, input);
+  const current = await findOwned(userId, id); // not found or not yours: 404
+  const result = await projectsOf(await getDb()).deleteOne({
+    _id: current._id,
+    userId,
+    revision,
+  });
+  if (result.deletedCount !== 1) throw new ConflictError();
+  return { deleted: true };
+}
+
+export async function updateProject(
+  userId: string,
+  id: string,
+  input: unknown,
+): Promise<ProjectView> {
+  const change = parseInput(updateProjectSchema, input);
+  const current = await findOwned(userId, id); // not found or not yours: 404
+  if (change.sheet) checkSheetChange(current.sheet, change.sheet);
+  if (change.payment) {
+    // both are taken from each payment; refused only when one of the two is changed, so a project
+    // stored before the rule can still change its other terms
+    const was = current.payment ?? DEFAULT_TERMS;
+    const next = change.payment;
+    const moved =
+      next.advancePercent !== was.advancePercent || next.retentionPercent !== was.retentionPercent;
+    if (moved && next.advancePercent + next.retentionPercent > 100)
+      throw new InvalidInputError(TOO_MUCH_HELD);
+  }
+  // what the saved project already holds is let through, so a name that got out of Settings does not
+  // make every later save fail
+  const heldUnits = unitsOfProject(current);
+  const heldWorkers = workersOfProject(current);
+  await assertKnownUnits(
+    userId,
+    activitiesOf(change.sheet ?? { groups: [], nextCode: 1 }).flatMap((a) =>
+      a.lines.map((l) => l.unit),
+    ),
+    "sheet",
+    heldUnits,
+  );
+  await assertKnownUnits(
+    userId,
+    Object.values(change.resourceEdits ?? {}).map((line) => line.unit),
+    "resourceEdits",
+    heldUnits,
+  );
+  await assertKnownWorkers(
+    userId,
+    Object.values(change.resourceEdits ?? {}).flatMap((line) => Object.keys(line.trades)),
+    "resourceEdits",
+    heldWorkers,
+  );
+  await assertKnownWorkers(
+    userId,
+    [
+      ...Object.values(change.schedule?.crew ?? {}).flatMap((activity) => Object.keys(activity)),
+      ...Object.keys(change.schedule?.available ?? {}),
+    ],
+    "schedule",
+    heldWorkers,
+  );
+
+  const set: Partial<ProjectDoc> = { updatedAt: new Date() };
+  if (change.sheet) set.sheet = change.sheet;
+  if (change.sheet || change.resourceEdits)
+    set.productivity = onlyLinesOf(change.sheet ?? current.sheet, {
+      base: current.productivity?.base ?? {},
+      edits: change.resourceEdits ?? current.productivity?.edits ?? {},
+    });
+  if (change.sheet || change.schedule)
+    set.schedule = onlyActivities(
+      change.schedule ?? scheduleOf(current.schedule),
+      new Set(activitiesOf(change.sheet ?? current.sheet).map((a) => a.id)),
+    );
+  if (change.payment) set.payment = change.payment;
+  if (change.sheet || change.progress)
+    set.progress = onlyKnownActivities(
+      change.progress ?? normalizeProgress(current.progress, madeOn(current)),
+      new Set(activitiesOf(change.sheet ?? current.sheet).map((a) => a.id)),
+    );
+  if (change.settings) set.settings = change.settings;
+  if (change.name !== undefined) {
+    set.name = change.name;
+    set.nameKey = toNameKey(change.name);
+  }
+  if (change.client !== undefined) set.client = change.client;
+  if (change.location !== undefined) set.location = change.location;
+  if (change.companyName !== undefined) set.companyName = change.companyName;
+  if (change.preparedBy !== undefined) set.preparedBy = change.preparedBy;
+  if (change.status !== undefined) set.status = change.status;
+  // one atomic step: only the revision the caller read may be replaced
+  const updated = await refuseSameName(async () =>
+    projectsOf(await getDb()).findOneAndUpdate(
+      { _id: current._id, userId, revision: change.revision },
+      { $set: set, $inc: { revision: 1 } },
+      { returnDocument: "after" },
+    ),
+  );
+  if (!updated) throw new ConflictError();
+  return view(updated);
+}
+
+/** The figures of the lines that are still in the sheet: a removed line takes its figures with it. */
+function onlyLinesOf(sheet: Sheet, productivity: ProjectProductivity): ProjectProductivity {
+  const keys = new Set<string>();
+  for (const activity of activitiesOf(sheet))
+    for (const line of activity.lines) keys.add(figureKey(activity, line.id));
+  const keep = <T>(all: Record<string, T>) =>
+    Object.fromEntries(Object.entries(all).filter(([key]) => keys.has(key)));
+  return { base: keep(productivity.base), edits: keep(productivity.edits) };
+}

@@ -1,0 +1,89 @@
+"use client";
+
+import { useState } from "react";
+import {
+  copyFloorQuantities,
+  floorNames,
+  GROUND_FLOOR,
+  ROOF_FLOOR,
+  type Sheet,
+} from "@/core/sheet";
+import { Button } from "@/web/ui/Button";
+import { SelectField } from "@/web/ui/fields";
+import list from "@/web/ui/list.module.css";
+import styles from "./FloorCopy.module.css";
+
+interface Props {
+  draft: Sheet;
+  /** Puts the new sheet on the screen (not saved until the user saves). */
+  apply: (sheet: Sheet) => void;
+}
+
+/** The floors a quantity is usually repeated on: not the Ground or the Roof, which differ. */
+const usualTargets = (names: readonly string[], from: string) =>
+  names.filter((n) => n !== from && n !== GROUND_FLOOR && n !== ROOF_FLOOR);
+
+/** Copies the quantities of one floor onto the floors the user ticks, so a repeated floor is typed once. */
+export function FloorCopy({ draft, apply }: Props) {
+  // real floors only: a part such as "All floors" holds other work and is not a floor to copy
+  const names = floorNames(draft).filter((n) => /\sfloor$/i.test(n));
+  const [from, setFrom] = useState(
+    names.includes("First floor") ? "First floor" : (names[0] ?? ""),
+  );
+  const [ticked, setTicked] = useState<string[]>(() => usualTargets(names, from));
+  const [result, setResult] = useState<string | null>(null);
+  if (names.length < 2) return null;
+
+  const targets = names.filter((n) => n !== from);
+  const chosen = ticked.filter((n) => targets.includes(n));
+
+  return (
+    <div className={list.panel}>
+      <h2 className={list.heading}>Copy floor quantities</h2>
+      <SelectField
+        label="From"
+        value={from}
+        options={names.map((n) => ({ value: n, label: n }))}
+        onChange={(next) => {
+          setFrom(next);
+          setTicked(usualTargets(names, next));
+          setResult(null);
+        }}
+      />
+      <fieldset className={styles.targets}>
+        <legend className={styles.legend}>To</legend>
+        {targets.map((name) => (
+          <label key={name} className={styles.target}>
+            <input
+              type="checkbox"
+              checked={chosen.includes(name)}
+              onChange={(e) => {
+                setTicked(e.target.checked ? [...chosen, name] : chosen.filter((n) => n !== name));
+                setResult(null);
+              }}
+            />
+            {name}
+          </label>
+        ))}
+      </fieldset>
+      <div className={list.actions}>
+        <Button
+          type="button"
+          disabled={chosen.length === 0}
+          onClick={() => {
+            const copy = copyFloorQuantities(draft, from, chosen);
+            apply(copy.sheet);
+            setResult(
+              copy.unmatched > 0
+                ? `${copy.copied} lines copied, ${copy.unmatched} had no match`
+                : `${copy.copied} lines copied`,
+            );
+          }}
+        >
+          Copy
+        </Button>
+      </div>
+      {result ? <p className={`${list.muted} ${list.note}`}>{result}</p> : null}
+    </div>
+  );
+}
