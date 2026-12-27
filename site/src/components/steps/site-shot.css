@@ -1,0 +1,59 @@
+.siteFrame {
+  position: relative;
+  display: block;
+  border: 1px solid #e0dee3;
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgb(44 124 255 / 14%);
+}
+
+.siteFrame img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+
+/* A blue frame with a white edge shows on the dark and on the light pages. */
+.siteMark {
+  position: absolute;
+  border-radius: 6px;
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 7px rgb(255 255 255 / 85%);
+}
+
+.siteShot b {
+  display: inline-grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--blue);
+  color: var(--paper);
+  font-size: 11px;
+}
+
+.siteMark b {
+  position: absolute;
+  top: -12px;
+  left: -14px;
+}
+
+.siteShot figcaption {
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+.siteShot figcaption ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  list-style: none;
+}
+
+.siteShot figcaption > a {
+  display: inline-block;
+  margin-top: 4px;
+  color: var(--blue);
+  overflow-wrap: anywhere;
+}

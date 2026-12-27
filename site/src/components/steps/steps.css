@@ -1,0 +1,96 @@
+.steps {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+  margin-top: 12px;
+  list-style: none;
+}
+
+/* Number, then the text and the picture of the step in two equal halves. */
+.steps > li {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: start;
+  font-size: 15px;
+}
+
+.stepNumber {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--blue);
+  color: var(--paper);
+  font-weight: 700;
+}
+
+.stepPicture,
+.stepSite {
+  align-self: center;
+  justify-self: end;
+  width: 100%;
+  margin-left: 16px;
+}
+
+.stepPicture {
+  max-width: 560px;
+  height: auto;
+  border: 1px solid #e0dee3;
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgb(44 124 255 / 14%);
+}
+
+.stepSite {
+  max-width: 560px;
+}
+
+.stepBody h3 {
+  font-size: 17px;
+}
+
+.stepBody p {
+  color: var(--muted);
+}
+
+.stepBody a.button {
+  margin-top: 6px;
+}
+
+.process {
+  margin-top: 6px;
+  padding-left: 16px;
+  color: var(--muted);
+  list-style: disc;
+}
+
+
+/* The walkthrough follows the lines it shows; a fix stands under the command it is about. */
+.process + .stepWalk {
+  margin: 6px 0 20px;
+}
+
+.process {
+  margin-top: 16px;
+}
+
+.helpRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 12px 0 22px;
+}
+
+.helpRow .guideHelp[open] {
+  flex-basis: 100%;
+}
+
+.mark {
+  color: #1d4ed8;
+  font-weight: 700;
+}
+
+.mark.remove {
+  color: #b91c1c;
+}
