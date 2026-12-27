@@ -1,0 +1,113 @@
+/* Stays under the header, so that every recording of the page shows where the course is. */
+.statusLine {
+  position: sticky;
+  top: var(--header);
+  z-index: 2;
+  height: var(--status);
+  padding: 6px var(--gutter) 0;
+  background: var(--wash) fixed;
+}
+
+/* The blue fades into the page on the right, so that no edge shows where they meet. */
+.statusLine::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 50%;
+  height: 56px;
+  background: var(--wash) fixed;
+  mask-image: linear-gradient(90deg, transparent, #000 30%), linear-gradient(#000, transparent);
+  mask-composite: intersect;
+  pointer-events: none;
+}
+
+.statusLine ol {
+  display: flex;
+  list-style: none;
+}
+
+/* Equal columns, so that the circles stand evenly; a line runs from each one to the next. */
+.statusLine li {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.statusLine li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 22px;
+  left: calc(50% + 26px);
+  width: calc(100% - 52px);
+  height: 3px;
+  border-radius: 2px;
+  background: #bcd4ff;
+}
+
+.statusLine li.past:not(:last-child)::after {
+  background: #b4b8c2;
+}
+
+.statusLine button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.25;
+  cursor: pointer;
+}
+
+.statusLine button > span {
+  display: grid;
+  place-items: center;
+  height: 46px;
+}
+
+.statusLine b {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--blue);
+  color: var(--paper);
+  font-size: 12px;
+}
+
+.statusLine button:hover b {
+  filter: brightness(0.9);
+}
+
+.statusLine .past b {
+  background: #b4b8c2;
+}
+
+.statusLine [aria-current] {
+  color: #157a43;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.statusLine [aria-current] b {
+  width: 42px;
+  height: 42px;
+  background: #18a558;
+  box-shadow: 0 0 0 4px rgb(24 165 88 / 20%);
+  font-size: 18px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .statusLine b {
+    transition:
+      width 0.25s ease,
+      height 0.25s ease,
+      background 0.25s ease;
+  }
+}

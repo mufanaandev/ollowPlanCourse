@@ -1,0 +1,439 @@
+/* The look of the page itself: white, blue, the network lines and the lines of the tree. */
+.guide {
+  position: fixed;
+  top: calc(var(--header) + var(--status));
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  width: 274px;
+  overflow-y: auto;
+  padding: 14px;
+  border-left: 1px solid #cfe0ff;
+  background:
+    linear-gradient(rgb(238 244 255 / 85%), rgb(247 250 255 / 90%)),
+    var(--paper) url("/network.svg") right -500px top -40px / 1440px auto;
+}
+
+/* Only the panel's own buttons: a popup opened from it keeps its look. */
+.guide .guideVideo,
+.guide .guideStep,
+.guide .guideHead button {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.guideHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 15px;
+}
+
+.guide .guideHead button {
+  color: var(--blue);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.guideHeadButtons {
+  display: flex;
+  gap: 14px;
+}
+
+.guide .guideHeadButtons button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.guideCount {
+  margin: 2px 0 6px;
+  color: var(--muted);
+}
+
+.guideLine {
+  height: 2px;
+  margin-bottom: 12px;
+  background: #cfe0ff;
+}
+
+.guideLine span {
+  display: block;
+  height: 2px;
+  background: var(--blue);
+}
+
+.guide .guideVideo,
+.guide .guideStep {
+  display: flex;
+  width: 100%;
+}
+
+.guide .guideVideo {
+  padding: 6px 0;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.guide .guideVideo.active {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.guideNumber {
+  flex: none;
+  width: 24px;
+  color: var(--part, var(--blue));
+  font-weight: 600;
+}
+
+.guideStep .guideNumber {
+  width: 30px;
+}
+
+/* The part under its count, so that a long title keeps the width. */
+.guideSide {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  margin-left: auto;
+  padding-left: 8px;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.guideDoneCount {
+  color: var(--blue);
+}
+
+/* A fixed column, so that the names and the counts stay in line. */
+.guidePart {
+  width: 40px;
+  color: var(--part);
+  text-align: right;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.guideSteps {
+  margin-left: 6px;
+  list-style: none;
+}
+
+/* The same lines as the project tree. */
+.guideSteps li {
+  position: relative;
+  padding-left: 20px;
+}
+
+.guideSteps li::before {
+  content: "";
+  position: absolute;
+  top: 15px;
+  left: 0;
+  width: 14px;
+  border-top: 1px solid var(--part, #6f6b76);
+}
+
+.guideSteps li::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-left: 1px solid var(--part, #6f6b76);
+}
+
+.guideSteps li:last-child::after {
+  bottom: auto;
+  height: 15px;
+}
+
+.guide .guideStep {
+  padding: 5px 0;
+}
+
+/* The open step has the blue of the panel's buttons, its number too. */
+.guide .guideStep.current,
+.guide .guideStep.current .guideNumber {
+  color: var(--blue);
+}
+
+.guide .guideStep.current {
+  font-weight: 600;
+}
+
+.guideTick {
+  margin-left: auto;
+  color: #1f9d55;
+  font-weight: 700;
+}
+
+.guideDetail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 0 10px 12px;
+  line-height: 1.5;
+}
+
+/* The words of a step stand back from its title; commands and buttons stay upright. */
+.guideButtons {
+  display: flex;
+  gap: 8px;
+}
+
+.guideButtons .button {
+  padding: 3px 11px;
+}
+
+.guideButtons .button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.guideButtons .guideNext {
+  margin-left: auto;
+}
+
+/* Minimized: a small column that floats clear of the edge. */
+.guideRail {
+  position: fixed;
+  top: calc(var(--header) + var(--status) + 8px);
+  right: 10px;
+  max-height: calc(100vh - var(--header) - var(--status) - 24px);
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  width: 31px;
+  padding: 6px 0;
+  overflow-y: auto;
+  border-radius: 11px;
+  font-size: 10px;
+  background: var(--blue);
+  box-shadow: 0 10px 30px rgb(44 124 255 / 35%);
+  color: var(--paper);
+}
+
+.guideRail button {
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.railOpen {
+  margin-bottom: 4px;
+  padding: 1px 0;
+}
+
+.railItem {
+  flex: 0 1 30px;
+  width: 24px;
+  min-height: 18px;
+}
+
+/* White squares with the number in the color of its part; the current one is filled with it. */
+.guideRail .railItem {
+  background: var(--paper);
+  color: var(--part, var(--blue));
+}
+
+.railItem:hover {
+  filter: brightness(0.94);
+}
+
+.guideRail .railItem.active {
+  background: var(--part, var(--blue));
+  box-shadow: 0 0 0 2px var(--paper);
+  color: var(--paper);
+}
+
+/* The panel comes out from the edge towards the left. */
+@media (prefers-reduced-motion: no-preference) {
+  .guide {
+    animation: guide-in 0.25s ease-out;
+  }
+}
+
+@keyframes guide-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+
+/* The place on the page that the open step talks about. */
+.guided {
+  border-radius: 8px;
+  outline: 2px solid var(--blue);
+  outline-offset: 6px;
+}
+
+/* A step of the page is a wide row with a picture: only its text is framed. */
+.steps > li.guided {
+  outline: 0;
+}
+
+.steps > li.guided .stepBody {
+  border-radius: 8px;
+  outline: 2px solid var(--blue);
+  outline-offset: 6px;
+}
+
+/* While the panel is open, the pictures beside it step back, so that the eye stays on the steps. */
+.stepPicture,
+.stepSite {
+  transition:
+    filter 0.4s ease,
+    opacity 0.4s ease;
+}
+
+body:has(.guide) :is(.gallery, .stepPicture, .stepSite) {
+  filter: blur(6px);
+  opacity: 0.6;
+}
+
+/* Files that a step frames one by one: a close frame, so that neighbours do not cross. */
+.tree li.guided:has(> .file) {
+  outline: 0;
+}
+
+.tree li.guided > .file {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+
+/* The count of the files and the command that fills them, between the tree and the open panel. */
+.stepCounter {
+  position: fixed;
+  top: calc(var(--header) + var(--status) + 62px);
+  right: 322px;
+  z-index: 5;
+  width: clamp(300px, calc(100vw - 1084px), 372px);
+  overflow: hidden;
+  border: 1px solid #dbe7ff;
+  border-radius: 18px;
+  background: #fff;
+  box-shadow: 0 18px 44px rgb(20 50 110 / 14%);
+}
+
+.stepCounter p {
+  margin: 0;
+}
+
+.stepCounterPart {
+  padding: 18px 22px;
+}
+
+.stepCounterPart + .stepCounterPart {
+  border-top: 1px solid #eaf0fb;
+}
+
+.stepCounterStep,
+.stepCounterVideo {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.stepCounterTitle {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.stepCounterCount {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding-top: 12px;
+}
+
+.stepCounterCount b {
+  color: #157a43;
+  font-size: 40px;
+  line-height: 1;
+}
+
+.stepCounterCount span {
+  margin-left: auto;
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.stepCounterLine {
+  height: 6px;
+  margin-top: 12px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: #e6eeff;
+}
+
+.stepCounterLine span {
+  display: block;
+  height: 100%;
+  background: #18a558;
+}
+
+.stepCounterFill {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: #f7faff;
+}
+
+.stepCounterFill code {
+  padding: 12px 14px;
+  border: 1px solid #dbe7ff;
+  border-radius: 10px;
+  background: #fff;
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.stepCounterFill code span {
+  white-space: nowrap;
+}
+
+.stepCounterFill .button {
+  padding-block: 9px;
+}
+
+.stepCounterFill p {
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.stepCounter .stepCounterVideo {
+  padding-block: 12px;
+}
+
+/* No room between the tree and the panel: the card sits at the bottom and is shorter. */
+@media (max-width: 1399px) {
+  .stepCounter {
+    top: auto;
+    right: 286px;
+    bottom: 16px;
+    width: 300px;
+  }
+
+  .stepCounterPart {
+    padding: 10px 16px;
+  }
+
+  .stepCounterFill {
+    gap: 8px;
+  }
+
+  .stepCounterFill p,
+  .stepCounter .stepCounterVideo {
+    display: none;
+  }
+}

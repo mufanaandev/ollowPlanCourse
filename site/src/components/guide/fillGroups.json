@@ -1,0 +1,8 @@
+{
+  "projects": ["projects"],
+  "boq": ["boq", "library"],
+  "schedule": ["manDays", "schedule"],
+  "money": ["money"],
+  "reports": ["reports"],
+  "signin": ["signIn"]
+}
