@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Jost } from "next/font/google";
 import "./globals.css";
+import "@/components/parts/parts.css";
 
 const jost = Jost({ subsets: ["latin"] });
 

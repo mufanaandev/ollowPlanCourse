@@ -1,3 +1,11 @@
+import { ProjectTree } from "@/components/tree/ProjectTree";
+
 export default function Home() {
-  return <main />;
+  return (
+    <>
+      <main>
+        <ProjectTree />
+      </main>
+    </>
+  );
 }

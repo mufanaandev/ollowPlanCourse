@@ -1,0 +1,63 @@
+/* Starts just past the tree; narrow enough that two pictures fit the window height. */
+.gallery {
+  justify-self: end;
+  width: min(720px, 50% - 28px, (100vh - 90px) * 0.8);
+  margin-left: calc(50% + 28px);
+}
+
+.galleryStack {
+  position: sticky;
+  top: calc(48px + var(--status));
+  display: grid;
+}
+
+/* All pairs lie on one another: the old one slides out while the new one slides in. */
+.galleryPair {
+  grid-area: 1 / 1;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  opacity: 0;
+  transform: translateX(48px);
+  transition:
+    opacity 0.8s ease,
+    transform 0.8s ease;
+}
+
+.galleryPair.active {
+  opacity: 1;
+  transform: none;
+}
+
+.galleryPair img {
+  width: 100%;
+  height: auto;
+  border: 1px solid #e0dee3;
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgb(44 124 255 / 14%);
+}
+
+@media (max-width: 1099px) {
+  .gallery {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .galleryPair {
+    transition: none;
+  }
+}
+
+/* While a file is open the pictures step back, so that the eye stays on the code. */
+.gallery {
+  transition:
+    filter 0.4s ease,
+    opacity 0.4s ease;
+}
+
+/* A file left open inside a minimized folder does not count. */
+.treeArea:has(.codeBox:not(ul[hidden] .codeBox)) .gallery {
+  filter: blur(6px);
+  opacity: 0.6;
+}

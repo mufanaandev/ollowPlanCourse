@@ -1,0 +1,47 @@
+.commandLabel {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.command {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-top: 6px;
+  padding: 4px 6px 4px 12px;
+  border: 1px solid #e0dee3;
+  border-radius: 7px;
+  background: var(--paper);
+}
+
+.commandLabel + .command {
+  margin-top: 2px;
+}
+
+.command code {
+  font:
+    12px Consolas,
+    monospace;
+}
+
+.commandButtons {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
+.commandButtons .button {
+  align-self: stretch;
+  justify-content: center;
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+}
+
+/* A link beside a button is as tall and level as the button. */
+.commandButtons a.button.outline {
+  margin: 0;
+  line-height: inherit;
+}

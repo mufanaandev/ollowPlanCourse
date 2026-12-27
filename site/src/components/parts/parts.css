@@ -1,0 +1,47 @@
+/* One color for each part of the app. Green is left for what is done. */
+[data-part="core"] {
+  --part: #7c4ddb;
+}
+
+[data-part="server"] {
+  --part: #c2650a;
+}
+
+[data-part="web"] {
+  --part: #d6336c;
+}
+
+[data-part="app"] {
+  --part: #0b7d8c;
+}
+
+[data-part="setup"] {
+  --part: #6b7280;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-bottom: 8px;
+}
+
+.legendItem {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+
+.legendItem::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--part);
+}
+
+.legendItem small {
+  color: var(--muted);
+  font-size: 12px;
+}

@@ -1,0 +1,90 @@
+/* A plain dark editor, close enough to VS Code to recognise the places. */
+.seeScriptSteps {
+  margin-left: 8px;
+}
+
+.scriptPractice {
+  width: 660px;
+}
+
+.editor {
+  background: #1f1f1f;
+  color: #cccccc;
+  font-size: 12px;
+}
+
+.editorMenu {
+  display: flex;
+  gap: 16px;
+  padding: 6px 12px;
+  background: #181818;
+}
+
+.editorMain {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  height: 260px;
+}
+
+.explorer {
+  padding: 8px 10px;
+  background: #181818;
+  border-right: 1px solid #333333;
+}
+
+.explorerHead {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.explorer .nested {
+  padding-left: 14px;
+}
+
+.nameInput {
+  border: 1px solid #0078d4;
+  padding: 0 4px;
+}
+
+.chosen {
+  background: #37373d;
+}
+
+.editorRight {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.editorTab {
+  align-self: flex-start;
+  margin: 3px 3px 0;
+  padding: 3px 12px;
+}
+
+.editorCode {
+  flex: 1;
+  margin: 4px;
+  padding: 4px 8px;
+  overflow: hidden;
+  min-height: 0;
+}
+
+.terminal {
+  margin: 4px;
+  padding: 6px 8px;
+  border-top: 1px solid #333333;
+  font-family: Consolas, monospace;
+}
+
+.scriptFoot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.scriptFoot .practiceCount {
+  margin: 0 auto 0 0;
+}

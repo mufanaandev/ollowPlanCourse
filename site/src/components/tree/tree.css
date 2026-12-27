@@ -1,0 +1,274 @@
+.tree {
+  --line: #6f6b76;
+  --border: #e0dee3;
+  --icon: #8a86a0;
+  --code-bg: #131118;
+  --code-bar: #23202b;
+  --code-ink: #e8e6ef;
+  --code-comment: #8fa9d8;
+  --code-keyword: #7db0ff;
+  --folder: var(--ink);
+  --done: #1f9d55;
+  --done-ink: #1f7a44;
+  --done-bg: #e8f7ee;
+  /* Ends where the command boxes of the setup steps end. */
+  width: calc(50% + 12px);
+  padding-top: 10px;
+}
+
+/* The section's text, the tree and the pictures share one space; open code and file cards pass over the pictures. */
+.treeArea {
+  display: grid;
+}
+
+.treeArea > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+.file,
+.codeBox {
+  position: relative;
+  z-index: 1;
+}
+
+/* The colors and the two buttons stay under the header while the tree scrolls. */
+.treeBar {
+  position: sticky;
+  top: calc(var(--header) + var(--status));
+  z-index: 2;
+  width: max-content;
+  max-width: calc(100vw - 100px);
+  padding: 6px 12px 6px 0;
+  border-radius: 0 0 8px 0;
+  background: var(--paper);
+}
+
+.treeControls {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.treeControls .button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.tree ul {
+  margin-left: 22px;
+  list-style: none;
+}
+
+.tree li {
+  position: relative;
+  padding: 10px 0 0 30px;
+}
+
+.tree li::before {
+  content: "";
+  position: absolute;
+  top: 24px;
+  left: 0;
+  width: 28px;
+  border-top: 1px solid var(--line);
+}
+
+/* Each branch draws its own piece of the vertical line, so the last one can stop early. */
+.tree li::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-left: 1px solid var(--line);
+}
+
+.tree li:last-child::after {
+  bottom: auto;
+  height: 25px;
+}
+
+.folder {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding-left: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.folder[data-part] {
+  color: var(--part);
+}
+
+.arrow {
+  width: 10px;
+  color: var(--part, var(--folder));
+  font-size: 12px;
+}
+
+.folder.root {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.folderIcon {
+  position: relative;
+  width: 14px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--part, var(--folder));
+}
+
+.folderIcon::before {
+  content: "";
+  position: absolute;
+  top: -3px;
+  left: 0;
+  width: 6px;
+  height: 4px;
+  border-radius: 2px 2px 0 0;
+  background: var(--part, var(--folder));
+}
+
+.file {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 6px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--paper);
+  box-shadow: 0 4px 14px rgb(44 124 255 / 10%);
+}
+
+.file.open {
+  border-color: var(--blue);
+}
+
+.file.done {
+  border-color: var(--done);
+  background: var(--done-bg);
+}
+
+/* The left edge keeps the color of the part, open or done. */
+.file[data-part] {
+  border-left: 4px solid var(--part);
+}
+
+.tick {
+  width: 9px;
+  color: var(--done);
+}
+
+.file .button.undo {
+  border-color: var(--done);
+  color: var(--done-ink);
+}
+
+.fileIcon {
+  width: 9px;
+  height: 12px;
+  border: 1.5px solid var(--icon);
+  border-radius: 2px;
+}
+
+.fileName {
+  flex: 1;
+}
+
+/* A deep file has little room: its code may pass over the pictures, which step back. */
+.codeBox {
+  width: max(100%, 680px);
+  max-width: 760px;
+  margin: 4px 0 0;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--code-bg);
+  color: var(--code-ink);
+}
+
+.codeBar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 5px 10px;
+  background: var(--code-bar);
+  font-size: 11px;
+}
+
+.codeBox pre {
+  max-height: 420px;
+  overflow: auto;
+  padding: 10px 14px;
+  font:
+    12px/1.6 Consolas,
+    monospace;
+}
+
+.codeBox code {
+  font: inherit;
+}
+
+.hljs-comment {
+  color: var(--code-comment);
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-name {
+  color: var(--code-keyword);
+}
+
+.makeFiles {
+  max-width: calc(50% + 12px);
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid #e0dee3;
+  border-radius: 8px;
+  background: var(--paper);
+}
+
+.makeFiles h3 {
+  margin-bottom: 6px;
+  font-size: 14px;
+}
+
+
+/* Without the pictures the tree has the whole page. */
+@media (max-width: 1099px) {
+  .tree {
+    width: auto;
+  }
+
+  .codeBox {
+    width: auto;
+  }
+
+  .makeFiles {
+    max-width: none;
+  }
+}
+
+/* A file outside the open step: it can be read, not taken. */
+.codeBox.locked pre {
+  user-select: none;
+}
+
+.codeBox.locked .codeBar button,
+.file button:disabled {
+  border-color: #c9ccd4;
+  background: #eef0f4;
+  color: #8a8794;
+  cursor: not-allowed;
+}
