@@ -1,7 +1,6 @@
 import { mongoInstaller, nodeInstaller, vscodeInstaller } from "./installers";
 import folder from "./pictures/folder.webp";
 import marks from "./pictures/marks.json";
-import mongo from "./pictures/mongo.webp";
 import node from "./pictures/node.webp";
 import vscode from "./pictures/vscode.webp";
 import nodeMac from "./pictures/node-mac.webp";
@@ -102,10 +101,10 @@ export const setupSteps: Step[] = [
   {
     id: "step-mongo",
     title: "Install MongoDB 8.0",
-    text: "It keeps your data. Press Select Package if you see it, then change the version to 8.0.",
+    text: "It keeps your data. The button downloads the Windows installer itself (.msi, about 790 MB): there is nothing to choose.",
     download: {
       label: "Download MongoDB",
-      href: "https://www.mongodb.com/try/download/community",
+      href: "https://fastdl.mongodb.org/windows/mongodb-windows-x86_64-8.0.40-signed.msi",
     },
     installer: mongoInstaller,
     process: [
@@ -125,17 +124,11 @@ export const setupSteps: Step[] = [
           { label: "MongoDB shows 1060?", problem: "mongo-missing" },
       ] },
     ],
-    site: {
-      picture: mongo,
-      marks: marks.mongo,
-      clicks: ["Version 8.0", "Platform Windows x64", "Package msi", "Press Download"],
-    },
     mac: {
       text: "It keeps your data. On a Mac it is installed with Homebrew, by commands. It needs macOS 15 or newer. Run them one by one and wait for each.",
       download: { label: "About Homebrew", href: "https://brew.sh" },
       installer: null,
       process: null,
-      site: null,
       commands: [
         { label: "1. Apple's tools (if it says already installed, go on)", command: "xcode-select --install" },
         { label: "2. Homebrew: it asks for your Mac password", command: '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"' },
