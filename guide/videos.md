@@ -6,7 +6,7 @@ Eleven videos, one for each number in the Steps panel and in the status line und
 |---|---|---|
 | 1 | How It Works | 3 |
 | 2 | Start Here | 4 |
-| 3 | Set Up Your Computer | 4 |
+| 3 | Set Up Your Computer | 3 |
 | 4 | Make The Project | 5 |
 | 5 | See Your Projects | 5 |
 | 6 | BOQ And Library | 4 |
@@ -34,12 +34,11 @@ At the end: the student has this course running on their own computer.
 4. See what we will build.
 
 ## 3. Set Up Your Computer
-At the end: Node.js, MongoDB and VS Code are installed and checked.
+At the end: MongoDB and VS Code are installed and checked (Node.js in video 2).
 
-1. Check Node.js.
-2. Install MongoDB.
-3. Check MongoDB.
-4. Install VS Code.
+1. Install MongoDB.
+2. Check MongoDB.
+3. Install VS Code.
 
 ## 4. Make The Project
 At the end: the empty project has its folders, settings files and packages.

@@ -82,11 +82,6 @@ export const videos: Video[] = [
     part: "setup",
     steps: [
       {
-        id: "setup-node",
-        title: "Check Node.js",
-        target: { id: "step-node" },
-      },
-      {
         id: "setup-mongo",
         title: "Install MongoDB",
         target: { id: "step-mongo" },
