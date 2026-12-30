@@ -5,7 +5,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const TAG = "v1.0.5";
+const TAG = "v1.0.6";
 const site = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const app = process.env.APP_REPO ?? path.join(site, "..", "..", "ollowPlan");
 const codeDir = path.join(site, "public", "code");
