@@ -49,7 +49,7 @@ for (const file of chosen) {
   filled += 1;
 }
 
-console.log(`Filled ${filled} files. All files of this step: ${chosen.length}.`);
+console.log(`Filled ${filled} ${filled === 1 ? "file" : "files"}. All files of this step: ${chosen.length}.`);
 if (kept.length > 0) {
   console.log("These already had other text and were not changed:");
   for (const path of kept) console.log(`  ${path}`);

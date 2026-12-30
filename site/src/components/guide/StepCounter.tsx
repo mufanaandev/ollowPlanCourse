@@ -42,7 +42,7 @@ export function StepCounter({ number, title, files, fill, video, videoFiles }: P
       </div>
       {command && (
         <div className="stepCounterPart stepCounterFill">
-          <b>Fill all {files.length} files at once</b>
+          <b>{files.length === 1 ? "Fill the file at once" : `Fill all ${files.length} files at once`}</b>
           <code>
             {/* A line breaks only after a folder, never inside its name. */}
             {command.split(/(?<=[\\/])/).map((piece) => (
