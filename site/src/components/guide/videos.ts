@@ -89,7 +89,7 @@ export const videos: Video[] = [
       {
         id: "setup-mongo-check",
         title: "Check MongoDB",
-        target: { id: "step-mongo" },
+        target: { id: "step-mongo-check" },
       },
       {
         id: "setup-vscode",

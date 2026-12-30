@@ -119,10 +119,6 @@ export const setupSteps: Step[] = [
         label: "Or install it from PowerShell (the installer opens)",
         command: "winget install MongoDB.Server --version 8.0.23 --interactive",
       },
-      { label: "Check: the state is RUNNING", command: "sc.exe query MongoDB", help: [
-          { label: "MongoDB shows STOPPED?", problem: "mongo-stopped" },
-          { label: "MongoDB shows 1060?", problem: "mongo-missing" },
-      ] },
     ],
     mac: {
       text: "It keeps your data. On a Mac it is installed with Homebrew, by commands. It needs macOS 15 or newer. Run them one by one and wait for each.",
@@ -138,7 +134,31 @@ export const setupSteps: Step[] = [
         { label: "6. Update Homebrew", command: "brew update" },
         { label: "7. Install MongoDB", command: "brew install mongodb-community@8.0" },
         { label: "8. Start it", command: "brew services start mongodb-community@8.0" },
-        { label: "Check: mongodb-community shows started", command: "brew services list", help: [{ label: "It does not show started?", problem: "mongo-stopped" }] },
+      ],
+    },
+  },
+  {
+    id: "step-mongo-check",
+    title: "Check MongoDB",
+    text: "When the installation ends, close PowerShell, open it again and run the check.",
+    commands: [
+      {
+        label: "Check: the state is RUNNING",
+        command: "sc.exe query MongoDB",
+        help: [
+          { label: "MongoDB shows STOPPED?", problem: "mongo-stopped" },
+          { label: "MongoDB shows 1060?", problem: "mongo-missing" },
+        ],
+      },
+    ],
+    mac: {
+      text: "When the installation ends, close Terminal, open it again and run the check.",
+      commands: [
+        {
+          label: "Check: mongodb-community shows started",
+          command: "brew services list",
+          help: [{ label: "It does not show started?", problem: "mongo-stopped" }],
+        },
       ],
     },
   },

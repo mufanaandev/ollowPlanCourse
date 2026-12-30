@@ -1,7 +1,18 @@
+import { roundCents } from "@/core/engine/money";
 import type { Unit } from "@/core/library";
 import type { Sheet, SheetActivity, SheetGroup, SheetLine, SheetPart } from "./types";
 
 export const CODE_STEP = 100;
+
+/** The most money the app works with: the total of a BOQ, one rate, and what one activity has cost. */
+export const MAX_MONEY_DOLLARS = 500_000_000;
+export const MAX_MONEY_CENTS = MAX_MONEY_DOLLARS * 100;
+export const MAX_RATE_DOLLARS = 100_000;
+export const MAX_RATE_CENTS = MAX_RATE_DOLLARS * 100;
+export const MAX_SPENT_DOLLARS = 500_000;
+/** The most of one line, in its unit. */
+export const MAX_QTY = 50_000;
+export const TOO_MUCH_MONEY = `The total of the BOQ cannot be more than $${MAX_MONEY_DOLLARS.toLocaleString("en-US")}`;
 
 /** The most of each level, so a sheet stays something a screen can show. */
 export const LIMITS = {
@@ -13,7 +24,7 @@ export const LIMITS = {
 };
 
 export const lineAmount = (line: SheetLine): number =>
-  line.unit === null ? 0 : Math.round(line.qty * line.rateCents);
+  line.unit === null ? 0 : roundCents(line.qty * line.rateCents);
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
 export const activityAmount = (a: SheetActivity): number => sum(a.lines.map(lineAmount));
 export const partAmount = (p: SheetPart): number => sum(p.activities.map(activityAmount));
@@ -354,6 +365,7 @@ export function removeGroup(sheet: Sheet, id: string): Sheet {
  * saved with an unrelated change; only a clash the change makes is refused.
  */
 export function validateSheet(sheet: Sheet, saved?: Sheet): void {
+  if (sheetAmount(sheet) > MAX_MONEY_CENTS) throw new RangeError(TOO_MUCH_MONEY);
   const unique = (ids: readonly string[], what: string) => {
     if (new Set(ids).size !== ids.length) throw new RangeError(`${what} must have different ids`);
   };

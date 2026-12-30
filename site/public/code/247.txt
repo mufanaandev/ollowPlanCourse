@@ -1,15 +1,19 @@
 import { parseDecimal, parseMoney } from "@/core/format";
+import { MAX_QTY, MAX_RATE_CENTS, MAX_RATE_DOLLARS } from "@/core/sheet";
 
-/** What a refused quantity or rate is told; the limits are those of `parseDecimal` and `parseMoney`. */
-export const QTY_RANGE = "A quantity is a number from 0 to 999,999";
-export const RATE_RANGE = "A rate is an amount from 0 to 9,999,999,999.99";
+/** What a refused quantity or rate is told: the highest of each. */
+export const QTY_RANGE = `A quantity is a number from 0 to ${MAX_QTY.toLocaleString("en-US")}`;
+export const RATE_RANGE = `A rate is an amount from 0 to ${MAX_RATE_DOLLARS.toLocaleString("en-US")}`;
 
 /** The text a quantity cell starts with: empty for zero. */
 export const qtyText = (qty: number): string => (qty === 0 ? "" : String(Number(qty.toFixed(4))));
 
 /** A typed quantity; empty means zero, text that is not a number is undefined. */
-export const parseQty = (text: string): number | undefined =>
-  text.trim() === "" ? 0 : parseDecimal(text);
+export function parseQty(text: string): number | undefined {
+  if (text.trim() === "") return 0;
+  const qty = parseDecimal(text);
+  return qty !== undefined && qty <= MAX_QTY ? qty : undefined;
+}
 
 /** The text a rate cell starts with, in dollars. */
 export const rateText = (cents: number): string =>
@@ -18,7 +22,8 @@ export const rateText = (cents: number): string =>
 /** A typed rate in whole cents; empty means zero, text that is not an amount is undefined. */
 export function parseRate(text: string): number | undefined {
   const cents = parseMoney(text);
-  return cents === null ? 0 : cents;
+  if (cents === null) return 0;
+  return cents !== undefined && cents <= MAX_RATE_CENTS ? cents : undefined;
 }
 
 /** The same, in dollars, for the field of the side panel. */

@@ -21,7 +21,7 @@ import { createCalendar, shiftWorkingDays, workingDaysBetween } from "@/core/eng
 import { nearestDay } from "@/core/manpower";
 import type { ProjectSettings } from "@/core/project";
 import { calculate, type ProjectSchedule } from "@/core/schedule";
-import { activityAmount, type Sheet } from "@/core/sheet";
+import { activityAmount, MAX_SPENT_DOLLARS, type Sheet } from "@/core/sheet";
 import { AppShell } from "@/web/ui/AppShell";
 import { Button } from "@/web/ui/Button";
 import { CURRENCY_SIGN, formatDate, formatNumber } from "@/core/format";
@@ -57,7 +57,6 @@ interface Props {
 const LEFT_SHARE = 0.35;
 const LEFT_MIN = 340;
 const LEFT_MAX = 560;
-const MAX_SPENT_DOLLARS = 1_000_000_000;
 const NARROW = 760;
 const NARROW_CHART = 280;
 

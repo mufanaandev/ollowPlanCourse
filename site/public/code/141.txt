@@ -3,7 +3,16 @@ import { MAX_UNIT_NAME, UNIT_NAME } from "@/core/library/units";
 import { MAX_HOLIDAYS } from "@/core/project/settings";
 import { PROJECT_STATUSES } from "@/core/project/status";
 import { MAX_MIDDLE_FLOORS } from "@/core/sheet/floors";
-import { LIMITS, linesInSheet } from "@/core/sheet/ops";
+import {
+  LIMITS,
+  linesInSheet,
+  MAX_MONEY_CENTS,
+  MAX_QTY,
+  MAX_RATE_CENTS,
+  MAX_SPENT_DOLLARS,
+  sheetAmount,
+  TOO_MUCH_MONEY,
+} from "@/core/sheet/ops";
 import { isWorkerId, MAX_WORKER_NAME } from "@/core/library/workers";
 import { LINK_TYPES, MAX_DURATION, MAX_LAG, MAX_WORKERS, hasLoop } from "@/core/schedule";
 import { InvalidInputError } from "./errors";
@@ -56,9 +65,9 @@ const sheetLine = z.strictObject({
   ref: z.string().regex(/^[A-Za-z0-9]{0,10}$/),
   trade: z.union([z.literal(""), z.string().trim().min(1).max(60).regex(NAME)]),
   text: z.string().trim().min(1).max(300).regex(NAME),
-  qty: z.number().min(0).max(1_000_000_000),
+  qty: z.number().min(0).max(MAX_QTY),
   unit: unit.nullable(),
-  rateCents: z.number().int().min(0).max(1_000_000_000_000),
+  rateCents: z.number().int().min(0).max(MAX_RATE_CENTS),
 });
 
 export const sheetSchema = z
@@ -91,7 +100,8 @@ export const sheetSchema = z
       .max(50),
     nextCode: code,
   })
-  .refine((s) => linesInSheet(s) <= LIMITS.linesInSheet, { message: "Too many lines" });
+  .refine((s) => linesInSheet(s) <= LIMITS.linesInSheet, { message: "Too many lines" })
+  .refine((s) => sheetAmount(s) <= MAX_MONEY_CENTS, { message: TOO_MUCH_MONEY });
 
 /** The Library BOQ the user edits: a new project starts from it. */
 export const saveLibrarySchema = z.strictObject({
@@ -209,7 +219,6 @@ export const paymentSchema = z.strictObject({
 });
 
 /** The progress typed in Earned Value: one record per status date (percent done and whole dollars spent of each activity) and the date that is open. */
-const MAX_SPENT_DOLLARS = 100_000_000_000;
 const snapshotSchema = z
   .strictObject({
     done: z.record(id, z.number().int().min(0).max(100)),
