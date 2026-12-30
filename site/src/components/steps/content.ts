@@ -264,9 +264,9 @@ export const runSteps: Step[] = [
     title: "Start the app",
     text: [
       "Open http://127.0.0.1:3000. There is no sign in yet. Keep the terminal open while you work; Ctrl+C stops the app.",
-      "Your app lists its projects. Make your first project.",
-      "Stay on this list: the other pages are not filled yet.",
-      "You should see your project in the list, numbered P-001.",
+      "Your app lists its projects. The list is empty for now.",
+      "Do not make a project yet: its pages are not filled. You make it in the next video.",
+      "You should see: No projects yet.",
       "If you do not see it: check that no file is left to fill, then press Ctrl+C in the terminal, run npm run dev again and refresh the page.",
     ],
     commands: [{ command: "npm run dev" }, appAddress],
@@ -275,7 +275,7 @@ export const runSteps: Step[] = [
     id: "step-see-boq",
     title: "See the BOQ and the Library",
     text: [
-      "Refresh the page and open your project: the BOQ. Fill some quantities and save.",
+      "Refresh the page and make your first project, numbered P-001. It opens on the BOQ. Fill some quantities and save.",
       "Library, Productivity and Settings work now too.",
       "You should see your quantities and a Total in the BOQ. They stay after a refresh.",
       "If you do not see it: check that no file is left to fill, then press Ctrl+C in the terminal, run npm run dev again and refresh the page.",
