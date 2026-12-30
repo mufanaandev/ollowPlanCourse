@@ -1,85 +1,232 @@
-@media (min-width: 900px) {
-  .register {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    min-height: 0;
+"use client";
+
+import { useRouter } from "next/navigation";
+import { type FormEvent, useState } from "react";
+import { Button } from "@/web/ui/Button";
+import { groundPlusSentence, MAX_MIDDLE_FLOORS } from "@/core/sheet";
+import { DateField, SelectField, StepperField, TextField } from "@/web/ui/fields";
+import { useToday } from "@/web/ui/useToday";
+import { useUnsavedGuard } from "@/web/ui/useUnsavedGuard";
+import styles from "./NewProjectForm.module.css";
+
+/** The Library's own number of floors above the ground (G + 3). */
+const DEFAULT_MIDDLE_FLOORS = 3;
+
+const START_OPTIONS = [
+  { value: "library", label: "Library" },
+  { value: "empty", label: "Empty project" },
+] as const;
+
+const FIELD_MESSAGES: Record<string, string> = {
+  name: "Enter a name",
+  client: "Check this",
+  location: "Check this",
+  companyName: "Check this",
+  preparedBy: "Check this",
+  middleFloors: `Use 0 to ${MAX_MIDDLE_FLOORS}`,
+  startDate: "Choose a date",
+};
+
+export interface ReportHeader {
+  companyName: string;
+  preparedBy: string;
+}
+
+interface Props {
+  /** What a new project starts with: the words of the newest project. */
+  header: ReportHeader;
+  onCancel: () => void;
+}
+
+export function NewProjectForm({ header, onCancel }: Props) {
+  const router = useRouter();
+  const [name, setName] = useState("");
+  // a copy of the Library, or no groups at all
+  const [start, setStart] = useState<"library" | "empty">("library");
+  const [client, setClient] = useState("");
+  const [location, setLocation] = useState("");
+  const [companyName, setCompanyName] = useState(header.companyName);
+  const [preparedBy, setPreparedBy] = useState(header.preparedBy);
+  const [middleFloors, setMiddleFloors] = useState(DEFAULT_MIDDLE_FLOORS);
+  // the date the user chose; until then, today
+  const [pickedDate, setStartDate] = useState<string | null>(null);
+  const today = useToday();
+  const startDate = pickedDate ?? today;
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [failed, setFailed] = useState(false);
+  const [signedOut, setSignedOut] = useState(false);
+  const [saving, setSaving] = useState(false);
+  // a closed panel keeps what was typed, so it is still unsaved then
+  useUnsavedGuard(
+    name !== "" ||
+      start !== "library" ||
+      client !== "" ||
+      location !== "" ||
+      companyName !== header.companyName ||
+      preparedBy !== header.preparedBy ||
+      middleFloors !== DEFAULT_MIDDLE_FLOORS ||
+      pickedDate !== null,
+  );
+
+  // A create form starts empty after Save and after Cancel.
+  const reset = () => {
+    setName("");
+    setStart("library");
+    setClient("");
+    setLocation("");
+    setCompanyName(header.companyName);
+    setPreparedBy(header.preparedBy);
+    setMiddleFloors(DEFAULT_MIDDLE_FLOORS);
+    setStartDate(null);
+    setErrors({});
+    setFailed(false);
+  };
+
+  // a refusal of a field goes away as soon as that field is typed in again
+  const edit =
+    <T,>(field: string, set: (value: T) => void) =>
+    (value: T) => {
+      set(value);
+      setErrors((now) => Object.fromEntries(Object.entries(now).filter(([key]) => key !== field)));
+    };
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setSaving(true);
+    setErrors({});
+    setFailed(false);
+    setSignedOut(false);
+    try {
+      const response = await fetch("/api/projects", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name,
+          start,
+          client,
+          location,
+          companyName,
+          preparedBy,
+          startDate,
+          middleFloors,
+        }),
+      });
+      if (response.ok) {
+        const made = (await response.json()) as { id: string };
+        reset();
+        router.push(`/projects/${made.id}`);
+      } else if (response.status === 400) {
+        const body = (await response.json()) as { fields?: string[]; code?: string };
+        const found: Record<string, string> = {};
+        for (const field of body.fields ?? []) found[field] = FIELD_MESSAGES[field] ?? "Check this";
+        if (body.code === "name_taken") found.name = "Name already used";
+        if (body.code === "project_limit") found.name = "Project limit reached. Delete one first.";
+        setErrors(found);
+        setFailed(Object.keys(found).length === 0);
+      } else if (response.status === 401) {
+        setSignedOut(true);
+      } else {
+        setFailed(true);
+      }
+    } catch {
+      setFailed(true);
+    } finally {
+      setSaving(false);
+    }
   }
 
-  .register .frame {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-  }
-
-  .register .table th {
-    position: sticky;
-    top: 0;
-  }
-
-  /* with nothing to list, the empty note reaches the bottom of the page */
-  .register .blank {
-    height: 100%;
-  }
-}
-
-.heading {
-  margin: 0;
-  padding: var(--space-3) var(--gutter) var(--space-2);
-  color: var(--accent);
-  font-size: var(--type-l);
-  font-weight: 400;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-}
-
-/* The table sits in a scroll frame so the page never scrolls sideways. */
-.frame {
-  overflow-x: auto;
-}
-
-/* fixed columns: the small ones have their own width, Project, Client and Location share the rest
-   equally and are cut on one line (arrow); below this width the frame scrolls sideways */
-.table {
-  min-width: 1264px;
-  table-layout: fixed;
-}
-
-.noCol {
-  width: 64px;
-}
-
-.statusCol {
-  width: 88px;
-}
-
-.floorsCol {
-  width: 92px;
-}
-
-.dateCol {
-  width: 116px;
-}
-
-.totalCol {
-  width: 140px;
-}
-
-.changedCol {
-  width: 104px;
-}
-
-/* ClipName needs a cell that may be narrower than its text */
-.table td.textCell {
-  max-width: 0;
-}
-
-/* the whole row opens the project; the name stays a real link for the keyboard, drawn as plain text */
-table.table tbody tr {
-  cursor: pointer;
-}
-
-.table td a {
-  color: var(--text-strong);
-  text-decoration: none;
+  return (
+    <form className={styles.form} onSubmit={submit} noValidate>
+      <h2 className={styles.title}>New project</h2>
+      <TextField
+        label="Project name"
+        value={name}
+        onChange={edit("name", setName)}
+        error={errors.name}
+        maxLength={120}
+      />
+      <SelectField
+        label="Start from"
+        value={start}
+        onChange={(value) => setStart(value === "empty" ? "empty" : "library")}
+        options={START_OPTIONS}
+      />
+      <TextField
+        label="Client"
+        value={client}
+        onChange={edit("client", setClient)}
+        error={errors.client}
+        maxLength={120}
+        optional
+      />
+      <TextField
+        label="Location"
+        value={location}
+        onChange={edit("location", setLocation)}
+        error={errors.location}
+        maxLength={120}
+        optional
+      />
+      <TextField
+        label="Company name"
+        value={companyName}
+        onChange={edit("companyName", setCompanyName)}
+        error={errors.companyName}
+        maxLength={120}
+        optional
+      />
+      <TextField
+        label="Prepared by"
+        value={preparedBy}
+        onChange={edit("preparedBy", setPreparedBy)}
+        error={errors.preparedBy}
+        maxLength={120}
+        optional
+      />
+      {start === "library" ? (
+        <>
+          <StepperField
+            label="Floors above ground"
+            value={middleFloors}
+            min={0}
+            max={MAX_MIDDLE_FLOORS}
+            onChange={edit("middleFloors", setMiddleFloors)}
+            error={errors.middleFloors}
+          />
+          <p className={styles.hint}>{groundPlusSentence(middleFloors)}</p>
+        </>
+      ) : null}
+      <DateField
+        label="Start date"
+        value={startDate}
+        onChange={edit("startDate", setStartDate)}
+        error={errors.startDate}
+      />
+      {signedOut ? (
+        <p className={styles.failed} role="alert">
+          Signed out. Sign in again in a new tab, then save.
+        </p>
+      ) : null}
+      {failed ? (
+        <p className={styles.failed} role="alert">
+          Could not save. Try again.
+        </p>
+      ) : null}
+      <div className={styles.actions}>
+        <Button
+          type="button"
+          disabled={saving}
+          onClick={() => {
+            reset();
+            onCancel();
+          }}
+        >
+          Cancel
+        </Button>
+        <Button type="submit" primary disabled={saving}>
+          Create project
+        </Button>
+      </div>
+    </form>
+  );
 }

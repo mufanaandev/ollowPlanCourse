@@ -1,469 +1,567 @@
-/* Fixed layout: every column has the width written here and a long name is cut inside its cell, so
-   no text runs into the next column. The block from Ref to Total stays in place; only the trades
-   scroll sideways. The widths are variables because the offsets of the fixed cells add them up. */
-.table {
-  --w-ref: 56px;
-  --w-code: 80px;
-  --w-name: 200px;
-  --w-desc: 280px;
-  --w-qty: 80px;
-  --w-unit: 56px;
-  --w-total: 92px;
-  --w-prod: 84px;
-  --w-days: 84px;
-  table-layout: fixed;
-  /* the block that stays, then two columns per worker */
-  min-width: calc(
-    var(--w-ref) + var(--w-code) + var(--w-name) + var(--w-desc) + var(--w-qty) + var(--w-unit) +
-      var(--w-total) + var(--workers) * (var(--w-prod) + var(--w-days))
+"use client";
+
+import { Fragment, memo, useCallback, useMemo, useRef, useState } from "react";
+import type { WorkerId } from "@/core/library/workers";
+import {
+  figureKey,
+  figureOf,
+  lineDays,
+  linesWithoutFigure,
+  setFigure,
+  sheetDays,
+  unitChanged,
+  type Days,
+  type LineEdit,
+  type LineFigures,
+  type ProjectProductivity,
+} from "@/core/resources";
+import {
+  activitiesOf,
+  type Sheet,
+  type SheetActivity,
+  type SheetGroup,
+  type SheetLine,
+  type SheetPart,
+} from "@/core/sheet";
+import { AppShell } from "@/web/ui/AppShell";
+import { Button } from "@/web/ui/Button";
+import { ClipName } from "@/web/ui/ClipName";
+import { formatAmount, formatNumber } from "@/core/format";
+import { lineFigures } from "@/web/ui/lineFigures";
+import { Kpis } from "@/web/ui/Kpis";
+import { unitLabel } from "@/web/ui/labels";
+import list from "@/web/ui/list.module.css";
+import { usePhone } from "@/web/ui/usePhone";
+import { useSave } from "@/web/ui/useSave";
+import { useWorkers } from "@/web/ui/WorkersContext";
+import { useRowWindow, drawRows } from "@/web/ui/useRowWindow";
+import { useUnsavedGuard } from "@/web/ui/useUnsavedGuard";
+import { PhoneHead } from "../sheet/PhoneHead";
+import { ProjectTabs } from "../sheet/ProjectTabs";
+import sheetStyles from "../sheet/sheet.module.css";
+import { FigureCell, type Step } from "./FigureCell";
+import styles from "./resources.module.css";
+import { EmptyRow } from "@/web/ui/EmptyNote";
+
+interface Props {
+  saved: {
+    id: string;
+    name: string;
+    revision: number;
+    sheet: Sheet;
+    productivity: ProjectProductivity;
+  };
+}
+
+type Edits = ProjectProductivity["edits"];
+
+/** One box: a trade on a line. */
+interface CellKey {
+  key: string;
+  trade: WorkerId;
+}
+
+/** A line the boxes can be typed on, in the order of the table. */
+interface Typable {
+  key: string;
+  unit: NonNullable<SheetLine["unit"]>;
+}
+
+/** One row of the table, in the order drawn; a long table draws only the rows in sight. */
+type Row =
+  | { kind: "group"; key: string; group: SheetGroup }
+  | { kind: "part"; key: string; part: SheetPart }
+  | { kind: "activity"; key: string; activity: SheetActivity }
+  | { kind: "line"; key: string; line: SheetLine; lineKey: string };
+
+/** The rows that share a height: a heading line has no boxes, so it is lower than a line. */
+const heightKind = (row: Row) =>
+  row.kind === "line" && row.line.unit === null ? "heading" : row.kind;
+
+/** The rows of the sheet, leaving out the lines that are not listed when a short list is switched on. */
+function rowsOf(sheet: Sheet, listed: ReadonlySet<string> | null): Row[] {
+  const rows: Row[] = [];
+  for (const group of sheet.groups) {
+    if (listed && !group.parts.some((p) => partListed(p, listed))) continue;
+    rows.push({ kind: "group", key: group.id, group });
+    for (const part of group.parts) {
+      if (listed && !partListed(part, listed)) continue;
+      if (part.name !== null) rows.push({ kind: "part", key: part.id, part });
+      for (const activity of part.activities) {
+        if (listed && !activityListed(activity, listed)) continue;
+        rows.push({ kind: "activity", key: activity.id, activity });
+        for (const line of activity.lines) {
+          const lineKey = figureKey(activity, line.id);
+          if (listed && !listed.has(lineKey)) continue;
+          rows.push({ kind: "line", key: lineKey, line, lineKey });
+        }
+      }
+    }
+  }
+  return rows;
+}
+
+/** Man Days of one place: 0 is shown faintly so the figures that count stand out. */
+const days = (value: number) =>
+  value === 0 ? <span className={styles.zero}>0</span> : formatAmount(value);
+
+/** The Man Days cells of a row that is not a line: one blank Prod./Unit and one total per worker. */
+function WorkerTotals({ of }: { of: Days }) {
+  const { workers } = useWorkers();
+  return (
+    <>
+      {workers.map((w) => (
+        <TotalCells key={w.id} value={of.trades[w.id] ?? 0} />
+      ))}
+    </>
   );
 }
 
-.refCol {
-  width: var(--w-ref);
-}
-.codeCol {
-  width: var(--w-code);
-}
-.nameCol {
-  width: var(--w-name);
-}
-.descCol {
-  width: var(--w-desc);
-}
-.qtyCol {
-  width: var(--w-qty);
-}
-.unitCol {
-  width: var(--w-unit);
-}
-.totalCol {
-  width: var(--w-total);
-}
-.prodCol {
-  width: var(--w-prod);
-}
-.daysCol {
-  width: var(--w-days);
+function TotalCells({ value }: { value: number }) {
+  return (
+    <>
+      <td className={styles.blank} />
+      <td className={`${list.num} ${styles.sum}`}>{days(value)}</td>
+    </>
+  );
 }
 
-/* the name of the project, as the BOQ shows it but not pressed */
-.projectName {
-  display: inline-flex;
-  align-items: center;
-  flex: 0 1 260px;
-  min-width: 96px;
-  min-height: var(--control-min);
-  padding: 0 var(--space-4);
-  overflow: hidden;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
-  background: var(--panel);
-  color: var(--text-strong);
-  font-size: var(--type-s);
-  letter-spacing: 0.14em;
-  text-overflow: ellipsis;
-  text-transform: uppercase;
-  white-space: nowrap;
+/** Resource loading: Man Days of every line, activity and worker, from the project's BOQ and the Prod./Unit boxes. */
+export function ResourceScreen({ saved }: Props) {
+  const { sheet, productivity: base } = saved;
+  const [edits, setEdits] = useState<Edits>(base.edits);
+  const [cell, setCell] = useState<CellKey | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  // "No productivity" switched on: the lines that had no figure at that moment. They stay listed while
+  // their boxes are filled, or a line would leave the table after its first worker
+  const [listed, setListed] = useState<ReadonlySet<string> | null>(null);
+  const save = useSave();
+  const frame = useRef<HTMLDivElement>(null);
+  const { workers } = useWorkers();
+  const unsaved = useMemo(
+    () => JSON.stringify(edits) !== JSON.stringify(base.edits),
+    [edits, base.edits],
+  );
+  useUnsavedGuard(unsaved);
+
+  const productivity = useMemo(() => ({ base: base.base, edits }), [base.base, edits]);
+  const totals = useMemo(() => sheetDays(sheet, productivity), [sheet, productivity]);
+  const without = useMemo(() => linesWithoutFigure(sheet, productivity), [sheet, productivity]);
+  const typable = useMemo<Typable[]>(
+    () =>
+      activitiesOf(sheet).flatMap((a) =>
+        a.lines.flatMap((l) => {
+          const key = figureKey(a, l.id);
+          return l.unit === null || (listed && !listed.has(key)) ? [] : [{ key, unit: l.unit }];
+        }),
+      ),
+    [sheet, listed],
+  );
+  const lineUnits = useMemo(() => new Map(typable.map((t) => [t.key, t.unit])), [typable]);
+
+  const open = useCallback((next: CellKey) => setCell(next), []);
+  const close = useCallback(() => setCell(null), []);
+  const commit = useCallback(
+    (at: CellKey, value: number | null) => {
+      const unit = lineUnits.get(at.key);
+      if (unit === undefined) return;
+      setEdits((now) => setFigure(now, base.base[at.key], at.key, unit, at.trade, value));
+      setProblem(null);
+    },
+    [lineUnits, base.base],
+  );
+  const move = useCallback(
+    (from: CellKey, step: Step) => {
+      const line = typable.findIndex((t) => t.key === from.key);
+      const count = workers.length;
+      const place = line * count + workers.findIndex((w) => w.id === from.trade);
+      const to =
+        step === "down"
+          ? place + count
+          : step === "up"
+            ? place - count
+            : step === "next"
+              ? place + 1
+              : place - 1;
+      const next = typable[Math.floor(to / count)];
+      setCell(to < 0 || !next ? null : { key: next.key, trade: workers[to % count]!.id });
+    },
+    [typable, workers],
+  );
+  const control = useMemo(
+    () => ({ open, close, commit, move, refuse: setProblem }),
+    [open, close, commit, move],
+  );
+  const rows = useMemo(() => rowsOf(sheet, listed), [sheet, listed]);
+  // the row of the open box stays drawn, wherever the table is scrolled to
+  const open_ = cell ? rows.findIndex((r) => r.kind === "line" && r.lineKey === cell.key) : -1;
+  const kinds = useMemo(() => rows.map(heightKind), [rows]);
+  const { runs, offsets } = useRowWindow(frame, kinds, [open_]);
+  const span = 7 + 2 * workers.length;
+
+  const message = problem ?? save.message;
+
+  return (
+    <AppShell
+      active="projects"
+      rail={
+        <ProjectTabs
+          projectId={saved.id}
+          active="resources"
+          locked={unsaved}
+          onLocked={() =>
+            setProblem("Save or Cancel your changes before you leave Resource loading")
+          }
+        />
+      }
+    >
+      <div
+        className={`${list.layout} ${list.closed} ${unsaved || save.saving ? sheetStyles.barred : ""}`}
+      >
+        <div className={list.main}>
+          <div className={`${list.head} ${sheetStyles.figures} ${sheetStyles.strip}`}>
+            <div className={`${list.toolbar} ${sheetStyles.lead}`}>
+              <span className={styles.projectName} title={saved.name}>
+                {saved.name}
+              </span>
+            </div>
+            <Kpis
+              items={[
+                { label: "Activities", value: formatNumber(activitiesOf(sheet).length, 0) },
+                ...lineFigures(sheet),
+                {
+                  label: "No productivity",
+                  value: formatNumber(without.length, 0),
+                  pressed: listed !== null,
+                  onPress: () => {
+                    setCell(null);
+                    setListed((now) => (now ? null : new Set(without)));
+                  },
+                },
+                { label: "Total Man Days", value: formatAmount(totals.total.total), wide: true },
+              ]}
+            />
+            {unsaved || save.saving ? (
+              <div className={`${list.toolbar} ${sheetStyles.saveBar}`}>
+                <span
+                  className={sheetStyles.unsavedDot}
+                  role="img"
+                  aria-label="Not saved"
+                  title="Not saved"
+                />
+                <Button
+                  type="button"
+                  disabled={save.saving}
+                  onClick={() => {
+                    setEdits(base.edits);
+                    setCell(null);
+                    setProblem(null);
+                    save.clear();
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  primary
+                  disabled={save.saving}
+                  onClick={() =>
+                    void save.save(`/api/projects/${saved.id}`, "PATCH", {
+                      revision: saved.revision,
+                      resourceEdits: edits,
+                    })
+                  }
+                >
+                  Save
+                </Button>
+              </div>
+            ) : null}
+          </div>
+          {message ? (
+            <p className={`${list.failed} ${sheetStyles.problem}`} role="alert">
+              {message}
+            </p>
+          ) : null}
+          <PhoneHead frame={frame} className={styles.phoneHead}>
+            <span className={sheetStyles.headQty}>Qty</span>
+            <span className={sheetStyles.headUnit}>Unit</span>
+            <span className={styles.headTotal}>Man Days</span>
+            {workers.map((w) => (
+              <span key={w.id} className={styles.headWorker}>
+                <b>{w.name}</b>
+                <small>Prod./Unit · Man Days</small>
+              </span>
+            ))}
+          </PhoneHead>
+          <div ref={frame} className={list.frame}>
+            <table
+              className={`${list.table} ${styles.table}`}
+              style={{ "--workers": workers.length } as React.CSSProperties}
+            >
+              <colgroup>
+                <col className={styles.refCol} />
+                <col className={styles.codeCol} />
+                <col className={styles.nameCol} />
+                <col className={styles.descCol} />
+                <col className={styles.qtyCol} />
+                <col className={styles.unitCol} />
+                <col className={styles.totalCol} />
+                {workers.map((w) => (
+                  <WorkerCols key={w.id} />
+                ))}
+              </colgroup>
+              <thead>
+                <tr>
+                  <th rowSpan={2} className={`${styles.s1} ${styles.stay}`}>
+                    Ref
+                  </th>
+                  <th rowSpan={2} className={`${styles.s2} ${styles.stay}`}>
+                    Activity ID
+                  </th>
+                  <th rowSpan={2} className={`${styles.s3} ${styles.stay}`}>
+                    Activity name
+                  </th>
+                  <th rowSpan={2} className={`${styles.s4} ${styles.stay}`}>
+                    Description
+                  </th>
+                  <th rowSpan={2} className={`${styles.s5} ${styles.stay} ${list.num}`}>
+                    Qty
+                  </th>
+                  <th rowSpan={2} className={`${styles.s6} ${styles.stay}`}>
+                    Unit
+                  </th>
+                  <th
+                    rowSpan={2}
+                    className={`${styles.s7} ${styles.stay} ${styles.centered} ${styles.edge}`}
+                  >
+                    <span className={styles.stack}>
+                      <span>Total</span>
+                      <span>Man Days</span>
+                    </span>
+                  </th>
+                  {workers.map((w) => (
+                    <th key={w.id} colSpan={2} className={styles.tradeHead}>
+                      {w.name}
+                    </th>
+                  ))}
+                </tr>
+                <tr>
+                  {workers.map((w) => (
+                    <SubHeads key={w.id} />
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {drawRows(rows, runs, offsets, span, (row) => {
+                  switch (row.kind) {
+                    case "group":
+                      return <GroupRow key={row.key} group={row.group} totals={totals} />;
+                    case "part":
+                      return <PartRow key={row.key} part={row.part} totals={totals} />;
+                    case "activity":
+                      return <ActivityRow key={row.key} activity={row.activity} totals={totals} />;
+                    case "line":
+                      return (
+                        <LineRow
+                          key={row.key}
+                          lineKey={row.lineKey}
+                          line={row.line}
+                          base={productivity.base[row.lineKey]}
+                          edit={productivity.edits[row.lineKey]}
+                          active={cell !== null && cell.key === row.lineKey ? cell.trade : null}
+                          control={control}
+                        />
+                      );
+                  }
+                })}
+                {listed?.size === 0 ? (
+                  <EmptyRow span={span} title="Every line has a figure" size="small" />
+                ) : null}
+                {sheet.groups.length === 0 ? (
+                  <EmptyRow
+                    span={span}
+                    title="No groups yet"
+                    hint="Add the first group in the BOQ"
+                  />
+                ) : (
+                  <tr className={styles.grand}>
+                    <LevelName>
+                      <span>Total Man Days per worker</span>
+                    </LevelName>
+                    <td className={`${styles.s7} ${styles.edge} ${list.num}`}>
+                      {formatAmount(totals.total.total)}
+                    </td>
+                    <WorkerTotals of={totals.total} />
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </AppShell>
+  );
 }
 
-@media (min-width: 900px) {
-  .projectName {
-    min-height: var(--field-height);
-  }
+/** Two columns of a worker in the colgroup. */
+function WorkerCols() {
+  return (
+    <>
+      <col className={styles.prodCol} />
+      <col className={styles.daysCol} />
+    </>
+  );
 }
 
-/* the second line of a header: what a column of the trade holds */
-table th.tradeHead {
-  text-align: center;
-  letter-spacing: 0.06em;
-  border-left: 1px solid var(--line-strong);
+function SubHeads() {
+  return (
+    <>
+      <th className={styles.subHead}>Prod./Unit</th>
+      <th className={`${styles.subHead} ${list.num}`}>Man Days</th>
+    </>
+  );
 }
 
-table th.subHead {
-  padding: 0 var(--space-1);
-  font-size: var(--type-xs);
-  letter-spacing: 0.04em;
-  text-align: center;
+interface Control {
+  open: (at: CellKey) => void;
+  close: () => void;
+  commit: (at: CellKey, value: number | null) => void;
+  move: (from: CellKey, step: Step) => void;
+  refuse: (why: string | null) => void;
 }
 
-/* "Total" over "Man Days", both in the middle of the header */
-table th.stay {
-  text-align: left;
+interface RowProps {
+  totals: ReturnType<typeof sheetDays>;
 }
 
-.stack {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  line-height: 1.2;
-}
+const activityListed = (activity: SheetActivity, listed: ReadonlySet<string>) =>
+  activity.lines.some((line) => listed.has(figureKey(activity, line.id)));
+const partListed = (part: SheetPart, listed: ReadonlySet<string>) =>
+  part.activities.some((a) => activityListed(a, listed));
 
-table th.centered {
-  text-align: center;
-}
-
-/* the levels of the work breakdown, as in the BOQ */
-table.table tbody tr.group td {
-  background: var(--wbs-1);
-  color: var(--wbs-1-text);
-  font-size: var(--type-s);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  cursor: default;
-}
-
-table.table tbody tr.part td {
-  background: var(--wbs-mid);
-  color: var(--text-strong);
-  cursor: default;
-}
-
-table.table tbody tr.activity td {
-  background: var(--wbs-2);
-  color: var(--text-strong);
-  cursor: default;
-}
-
-/* the last row: the Man Days of each trade for the whole project */
-table.table tbody tr.grand td {
-  background: var(--wbs-1);
-  color: var(--wbs-1-text);
-  font-weight: 700;
-  cursor: default;
-}
-
-table.table tbody tr {
-  cursor: default;
-}
-
-.heading {
-  color: var(--text-muted);
-}
-
-table.table tbody td.spanName {
-  max-width: 0;
-}
-
-table.table tbody td.blank {
-  background: transparent;
-}
-
-/* a place that has no Man Days: a faint 0, so the figures that count stand out */
-.zero {
-  opacity: 0.35;
-}
-
-.changed {
-  color: var(--warn);
-  font-family: var(--font-sans, inherit);
-  font-size: var(--type-xs);
-}
-
-/* the boxes are typed in the table like a spreadsheet cell */
-table.table tbody td.prod {
-  padding: 2px 6px;
-  text-align: center;
-}
-
-.box,
-.input {
-  box-sizing: border-box;
-  width: 100%;
-  min-height: var(--control-min);
-  margin: 0;
-  padding: 0 6px;
-  border: 2px solid transparent;
-  border-radius: calc(var(--radius) * 3);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-family: var(--font-mono);
-  text-align: right;
-}
-
-.box {
-  cursor: text;
-}
-
-/* never typed and no figure from the system: a faint empty box */
-.none {
-  border: 1px solid var(--line);
-}
-
-.none:hover {
-  border-color: var(--line-strong);
-  background: var(--accent-fill);
-}
-
-/* a ring says who filled the figure: orange is the system (an estimate, to be checked), green is the
-   user (a figure the user is sure of, typed, changed or emptied) */
-.system {
-  border-color: var(--warn);
-}
-
-.user,
-.emptied {
-  border-color: var(--typed);
-}
-
-.user {
-  font-weight: 700;
-}
-
-/* a figure of the system that the user deleted shows faintly while the mouse is on the box */
-.emptied:hover::before {
-  content: attr(data-system);
-  color: var(--text-muted);
-  opacity: 0.6;
-}
-
-.input {
-  border-color: var(--accent);
-  background: var(--panel);
-  color: var(--text-strong);
-  outline: none;
-  scroll-margin-top: 60px;
-}
-
-.input[aria-invalid="true"] {
-  border-color: var(--danger-text);
-}
-
-/* a computer: rows are as dense as a spreadsheet; a phone keeps the touch size */
-@media (min-width: 900px) {
-  .box,
-  .input {
-    min-height: 0;
-    height: 21px;
-    line-height: 1;
-  }
-
-  /* the second header row sits under the first, which is as high as a title row of any table */
-  table th.subHead {
-    top: 24px;
-  }
-
-  /* a box the keys move to is brought out from under the whole fixed block, not Ref alone */
-  .input {
-    scroll-margin-left: calc(
-      var(--w-ref) + var(--w-code) + var(--w-name) + var(--w-desc) + var(--w-qty) + var(--w-unit) +
-        var(--w-total) + var(--space-2)
-    );
-  }
-
-  /* the block from Ref to Total stays in place while the trades scroll under it */
-  .s1,
-  .s2,
-  .s3,
-  .s4,
-  .s5,
-  .s6,
-  .s7 {
-    position: sticky;
-    z-index: 1;
-  }
-
-  table.table tbody td.s1,
-  table.table tbody td.s2,
-  table.table tbody td.s3,
-  table.table tbody td.s4,
-  table.table tbody td.s5,
-  table.table tbody td.s6,
-  table.table tbody td.s7 {
-    background-color: var(--panel);
-  }
-
-  table th.stay {
-    z-index: 3;
-  }
-
-  table th.tradeHead,
-  table th.subHead {
-    z-index: 2;
-  }
-
-  .s1 {
-    left: 0;
-  }
-  .s2 {
-    left: var(--w-ref);
-  }
-  .s3 {
-    left: calc(var(--w-ref) + var(--w-code));
-  }
-  .s4 {
-    left: calc(var(--w-ref) + var(--w-code) + var(--w-name));
-  }
-  .s5 {
-    left: calc(var(--w-ref) + var(--w-code) + var(--w-name) + var(--w-desc));
-  }
-  .s6 {
-    left: calc(var(--w-ref) + var(--w-code) + var(--w-name) + var(--w-desc) + var(--w-qty));
-  }
-  .s7 {
-    left: calc(
-      var(--w-ref) + var(--w-code) + var(--w-name) + var(--w-desc) + var(--w-qty) + var(--w-unit)
-    );
-  }
-}
-
-/* a line under the last fixed column, so the edge of the scrolling part is clear */
-.edge {
-  box-shadow: 1px 0 0 var(--line-strong);
-}
-
-/* the row under the mouse: the tint goes over the panel colour, never see-through */
-@media (min-width: 900px) {
-  table.table tbody tr:not(.group, .part, .activity, .grand):hover td.s1,
-  table.table tbody tr:not(.group, .part, .activity, .grand):hover td.s2,
-  table.table tbody tr:not(.group, .part, .activity, .grand):hover td.s3,
-  table.table tbody tr:not(.group, .part, .activity, .grand):hover td.s4,
-  table.table tbody tr:not(.group, .part, .activity, .grand):hover td.s5,
-  table.table tbody tr:not(.group, .part, .activity, .grand):hover td.s6,
-  table.table tbody tr:not(.group, .part, .activity, .grand):hover td.s7 {
-    background: linear-gradient(var(--accent-fill), var(--accent-fill)), var(--panel);
-  }
-}
-
-/*
- * A phone (decision 133, as the BOQ does): Ref and Description stay while the other columns slide, so
- * the line is in sight beside the box being typed. Activity ID and name take no width; an activity
- * shows its ID under Ref. The titles are the strip of `PhoneHead`.
+/**
+ * The name of a level over the columns from Ref to Unit. On a phone it spans Ref and Description
+ * only and stays with them, so it is not cut when the workers are slid to.
  */
-.phoneCode {
-  display: none;
+function LevelName({ children }: { children: React.ReactNode }) {
+  const phone = usePhone();
+  return (
+    <>
+      <td colSpan={phone ? 4 : 6} className={`${styles.s1} ${styles.spanName}`}>
+        {children}
+      </td>
+      {phone ? <td colSpan={2} /> : null}
+    </>
+  );
 }
 
-@media (max-width: 599px) {
-  .table,
-  div.phoneHead {
-    --w-ref: 36px;
-    --w-code: 0px;
-    --w-name: 0px;
-    --w-desc: 150px;
-    --w-qty: 76px;
-    --w-unit: 44px;
-    --w-total: 76px;
-    --w-prod: 84px;
-    --w-days: 72px;
-  }
-
-  table.table {
-    border-collapse: separate;
-    border-spacing: 0;
-  }
-
-  table.table thead th {
-    height: 0;
-    padding: 0;
-    border: 0;
-    font-size: 0;
-    line-height: 0;
-  }
-
-  table.table tbody td.off {
-    padding: 0;
-    border: 0;
-    visibility: hidden;
-  }
-
-  table.table tbody tr.line td.s1,
-  table.table tbody tr.line td.s4 {
-    position: sticky;
-    left: 0;
-    z-index: 1;
-    padding-inline: 6px;
-    background: var(--panel);
-  }
-
-  table.table tbody tr.line td.s4 {
-    left: var(--w-ref);
-    padding-block: var(--space-2);
-    line-height: 1.25;
-  }
-
-  table.table tbody tr.line td.s4 span {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-
-  .phoneCode {
-    display: inline;
-    font-family: var(--font-mono);
-    font-size: var(--type-s);
-  }
-
-  /* the name of a level stays with Ref and Description while the workers are slid to */
-  table.table tbody tr.group td.s1,
-  table.table tbody tr.part td.s1,
-  table.table tbody tr.grand td.s1,
-  table.table tbody tr.activity td.s1,
-  table.table tbody tr.activity td.s3 {
-    position: sticky;
-    left: 0;
-    z-index: 1;
-    padding-inline: var(--space-2);
-    white-space: normal;
-  }
-
-  table.table tbody tr.activity td.s1 {
-    padding-inline: var(--space-1);
-    background: var(--wbs-2);
-  }
-
-  table.table tbody tr.activity td.s3 {
-    left: var(--w-ref);
-    background: var(--wbs-2);
-  }
-
-  table.table tbody tr.group td.s1,
-  table.table tbody tr.grand td.s1 {
-    background: var(--wbs-1);
-  }
-
-  table.table tbody tr.part td.s1 {
-    background: var(--wbs-mid);
-  }
-
-  table.table tbody td.spanName span {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-
-  .input {
-    scroll-margin: 44px 0 72px calc(var(--w-ref) + var(--w-desc));
-  }
-
-  div.phoneHead {
-    height: 42px;
-  }
-
-  div.phoneHead > span:nth-child(2) {
-    width: var(--w-desc);
-  }
-
-  div.phoneHead > div {
-    flex: 1;
-    width: auto;
-    min-width: 0;
-  }
-
-  .headTotal {
-    width: var(--w-total);
-    text-align: right;
-  }
-
-  div.phoneHead .headWorker {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    width: calc(var(--w-prod) + var(--w-days));
-    border-left: 1px solid var(--line-strong);
-  }
-
-  .headWorker small {
-    font-size: var(--type-xs);
-    font-weight: 400;
-  }
+function GroupRow({ group, totals }: RowProps & { group: SheetGroup }) {
+  const of = totals.groups.get(group.id)!;
+  return (
+    <tr data-kind="group" className={styles.group}>
+      <LevelName>
+        <ClipName name={group.name} />
+      </LevelName>
+      <td className={`${styles.s7} ${styles.edge} ${list.num}`}>{days(of.total)}</td>
+      <WorkerTotals of={of} />
+    </tr>
+  );
 }
+
+function PartRow({ part, totals }: RowProps & { part: SheetPart }) {
+  const of = totals.parts.get(part.id)!;
+  return (
+    <tr data-kind="part" className={styles.part}>
+      <LevelName>
+        <ClipName name={part.name ?? ""} />
+      </LevelName>
+      <td className={`${styles.s7} ${styles.edge} ${list.num}`}>{days(of.total)}</td>
+      <WorkerTotals of={of} />
+    </tr>
+  );
+}
+
+function ActivityRow({ activity, totals }: RowProps & { activity: SheetActivity }) {
+  const phone = usePhone();
+  const of = totals.activities.get(activity.id)!;
+  return (
+    <tr data-kind="activity" className={styles.activity}>
+      <td className={styles.s1}>
+        <span className={styles.phoneCode}>{activity.code}</span>
+      </td>
+      <td className={`${styles.s2} ${list.mono} ${styles.off}`}>{activity.code}</td>
+      <td colSpan={phone ? 2 : 4} className={`${styles.s3} ${styles.spanName}`}>
+        <ClipName name={activity.name} />
+      </td>
+      {phone ? <td colSpan={2} /> : null}
+      <td className={`${styles.s7} ${styles.edge} ${list.num}`}>{days(of.total)}</td>
+      <WorkerTotals of={of} />
+    </tr>
+  );
+}
+
+interface LineProps {
+  lineKey: string;
+  line: SheetLine;
+  base: LineFigures | undefined;
+  edit: LineEdit | undefined;
+  /** The trade whose box is open on this line. */
+  active: WorkerId | null;
+  control: Control;
+}
+
+/** One BOQ line. It draws again only when its own figures or its open box change. */
+const LineRow = memo(function LineRow({ lineKey, line, base, edit, active, control }: LineProps) {
+  const unit = line.unit;
+  const of = lineDays(line, base, edit);
+  const { workers } = useWorkers();
+  const changed = unit !== null && unitChanged(base, edit, unit);
+  return (
+    <tr data-kind={unit === null ? "heading" : "line"} className={styles.line}>
+      <td className={`${styles.s1} ${list.mono} ${list.muted}`}>{line.ref}</td>
+      <td className={`${styles.s2} ${styles.off}`} />
+      <td className={`${styles.s3} ${styles.off}`} />
+      <td className={`${styles.s4} ${line.unit === null ? styles.heading : ""}`}>
+        <ClipName name={line.text} />
+      </td>
+      <td className={`${styles.s5} ${list.num}`}>
+        {unit === null || line.qty === 0 ? null : formatAmount(line.qty)}
+      </td>
+      <td className={`${styles.s6} ${list.mono}`}>{unit === null ? "" : unitLabel(unit)}</td>
+      <td className={`${styles.s7} ${styles.edge} ${list.num}`}>
+        {unit === null ? null : changed && of.total === 0 ? (
+          <span className={styles.changed}>Unit changed</span>
+        ) : (
+          days(of.total)
+        )}
+      </td>
+      {workers.map(({ id: trade, name }) => {
+        if (unit === null)
+          return (
+            <Fragment key={trade}>
+              <td className={styles.blank} />
+              <td className={styles.blank} />
+            </Fragment>
+          );
+        const at: CellKey = { key: lineKey, trade };
+        return (
+          <Fragment key={trade}>
+            <td className={styles.prod}>
+              <FigureCell
+                figure={figureOf(base, edit, unit, trade)}
+                label={`${name} Prod./Unit`}
+                active={active === trade}
+                onOpen={() => control.open(at)}
+                onCommit={(value) => control.commit(at, value)}
+                onMove={(step) => control.move(at, step)}
+                onClose={control.close}
+                onRefuse={control.refuse}
+              />
+            </td>
+            <td className={`${list.num} ${styles.sum}`}>{days(of.trades[trade] ?? 0)}</td>
+          </Fragment>
+        );
+      })}
+    </tr>
+  );
+});

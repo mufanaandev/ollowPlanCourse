@@ -1,34 +1,11 @@
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: var(--field-height);
-  padding: 0 var(--space-4);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
-  background: var(--row-alt);
-  color: var(--text-strong);
-  font: inherit;
-  font-size: var(--type-m);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  text-decoration: none;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.primary {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--bg);
-}
-
-.button:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
-.button:focus-visible {
-  outline: 2px solid var(--text-strong);
-  outline-offset: 2px;
+/** The app's mark: three bars of a Gantt chart. */
+export function BrandMark({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 64 64" aria-hidden>
+      <rect width="64" height="64" rx="14" fill="var(--accent)" />
+      <rect x="9" y="14" width="26" height="9" rx="4.5" fill="#fff" />
+      <rect x="21" y="27.5" width="26" height="9" rx="4.5" fill="#fff" />
+      <rect x="33" y="41" width="22" height="9" rx="4.5" fill="#f2c14e" />
+    </svg>
+  );
 }

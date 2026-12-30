@@ -1,37 +1,36 @@
-import type { Activity } from "@/core/account/types";
-import { EmptyRow } from "@/web/ui/EmptyNote";
+"use client";
+
+import type { AccountView } from "@/core/account/types";
+import { AppShell } from "@/web/ui/AppShell";
+import { Kpis } from "@/web/ui/Kpis";
 import list from "@/web/ui/list.module.css";
-import { Card } from "./parts";
-import { when } from "./when";
+import { ActivityCard } from "./ActivityCard";
+import { DevicesCard } from "./DevicesCard";
+import { PasswordCard } from "./PasswordCard";
+import { TwoFactorCard } from "./TwoFactorCard";
+import { day, when } from "./when";
+import styles from "./account.module.css";
 
-const words = (type: string) => {
-  const text = type.replaceAll("_", " ");
-  return text[0]!.toUpperCase() + text.slice(1);
-};
-
-/** What happened on this account, wrong tries included. */
-export function ActivityCard({ activity }: { activity: Activity[] }) {
+/** My account: the password, the second factor, where one is signed in and what happened. */
+export function AccountScreen({ view }: { view: AccountView }) {
   return (
-    <Card title="Recent activity">
-      <div className={list.frame}>
-        <table className={list.table}>
-          <thead>
-            <tr>
-              <th>Time</th>
-              <th>What happened</th>
-            </tr>
-          </thead>
-          <tbody>
-            {activity.map((a) => (
-              <tr key={a.id}>
-                <td className={list.mono}>{when(a.at)}</td>
-                <td>{words(a.type)}</td>
-              </tr>
-            ))}
-            {activity.length === 0 ? <EmptyRow span={2} size="small" title="Nothing yet" /> : null}
-          </tbody>
-        </table>
+    <AppShell active="account">
+      <div className={list.head}>
+        <Kpis
+          items={[
+            { label: "Two factor", value: view.twoFactor ? "On" : "Off" },
+            { label: "Password changed", value: day(view.passwordChangedAt) },
+            { label: "Signed in devices", value: view.devices.length },
+            { label: "Last sign in", value: view.lastSignIn ? when(view.lastSignIn) : "—" },
+          ]}
+        />
       </div>
-    </Card>
+      <div className={styles.grid}>
+        <PasswordCard min={view.passwordMin} />
+        <TwoFactorCard on={view.twoFactor} required={view.required} />
+        <DevicesCard devices={view.devices} />
+        <ActivityCard activity={view.activity} />
+      </div>
+    </AppShell>
   );
 }

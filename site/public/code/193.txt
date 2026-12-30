@@ -1,138 +1,108 @@
-"use client";
+import { useEffect, useRef } from "react";
+import { parseTheme } from "@/web/ui/theme";
+import { drawBudget } from "./picture/budget";
+import { drawCurves } from "./picture/curves";
+import { drawHeader } from "./picture/header";
+import { COLOR, createPen, HEIGHT, useColors as paintIn, WIDTH, type Fonts } from "./picture/pen";
+import { clamp, stagesAt } from "./picture/sample";
+import { drawSchedule } from "./picture/schedule";
+import { createRenderer } from "./scene/renderer";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { BrandMark } from "@/web/ui/BrandMark";
-import { Button } from "@/web/ui/Button";
-import { Field, TextField } from "@/web/ui/fields";
-import fields from "@/web/ui/fields.module.css";
-import { EyeIcon, LockIcon, MailIcon } from "./SignInIcons";
-import styles from "./login.module.css";
+/** The panels are drawn this far in from the sides of the sheet, then spread to reach them. */
+const PANEL_INSET = 6;
+/** The thin line left between the sheet and each side of the window, in pixels. */
+const EDGE = 6;
+/** How far one side may be stretched past the other before a wider margin is better. */
+const MOST_STRETCH = 1.12;
 
-/** The sign in card as a pop-up over the landing page; Escape, the × or a click beside it shut it. */
-export function SignInDialog({ next, onClose }: { next: string; onClose: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const emailBox = useRef<HTMLInputElement>(null);
-  const [shown, setShown] = useState(false);
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [code, setCode] = useState("");
-  const [needsCode, setNeedsCode] = useState(false);
-  const [sending, setSending] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+/** Seconds for one whole project; it starts again at once. */
+const BUILD = 26;
+/** Half the screen's usual pace: enough for this motion and easier on a weak computer. */
+const FRAME_MS = 1000 / 31;
+/** The date shown to somebody who asked the computer for less motion. */
+const STILL = 0.62;
+
+/** Plays the sample project on the two canvases: the site in 3D, and the figures over and under it. */
+export function usePicture(sans: string) {
+  const stage = useRef<HTMLDivElement>(null);
+  const scene = useRef<HTMLCanvasElement>(null);
+  const sheet = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
-    if (dialog.current && !dialog.current.open) dialog.current.showModal();
-    emailBox.current?.focus();
-  }, []);
+    const box = stage.current;
+    const canvas = sheet.current;
+    const g = canvas?.getContext("2d");
+    if (!box || !scene.current || !canvas || !g) return;
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    setSending(true);
-    setMessage(null);
-    try {
-      const response = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email, password, code: needsCode ? code : undefined }),
-      });
-      if (response.ok) {
-        const answer = (await response.json()) as {
-          needsCode?: boolean;
-          setupTwoFactor?: boolean;
-        };
-        if (answer.needsCode) {
-          if (needsCode) setMessage("Enter the code");
-          setNeedsCode(true);
-        } else window.location.assign(answer.setupTwoFactor ? "/two-factor" : next);
-      } else if (response.status === 429) {
-        setMessage("Too many tries. Wait 15 minutes.");
-      } else if (response.status === 401 || response.status === 400) {
-        setMessage(needsCode ? "Wrong email, password or code" : "Wrong email or password");
-      } else {
-        setMessage("Could not sign in. Try again.");
-      }
-    } catch {
-      setMessage("Could not sign in. Try again.");
-    } finally {
-      setSending(false);
-    }
-  }
+    // the sheet reaches the walls but for a thin line: it may stretch a little one way to do so
+    const fit = () => {
+      const across = (window.innerWidth - 2 * EDGE) / WIDTH;
+      const down = window.innerHeight / HEIGHT;
+      const most = Math.min(across, down) * MOST_STRETCH;
+      box.style.transform = `translate(-50%, -50%) scale(${Math.min(across, most)}, ${Math.min(down, most)})`;
+    };
+    fit();
+    window.addEventListener("resize", fit);
 
-  return (
-    <dialog
-      ref={dialog}
-      className={styles.popup}
-      aria-label="Sign in"
-      onClose={onClose}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <form className={`${styles.card} ${styles.signIn}`} onSubmit={submit} noValidate>
-        <button type="button" className={styles.close} aria-label="Close" onClick={onClose}>
-          ×
-        </button>
-        <h2 className={`${styles.title} ${styles.brand}`}>
-          <BrandMark className={styles.mark} />
-          Ollow Plan
-        </h2>
-        <Field label="Email">
-          <span className={styles.boxed}>
-            <span className={styles.icon}>
-              <MailIcon />
-            </span>
-            <input
-              ref={emailBox}
-              className={`${fields.input} ${styles.withIcon}`}
-              type="email"
-              autoComplete="username"
-              value={email}
-              maxLength={254}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          </span>
-        </Field>
-        {/* not one <label> around the box: a click on the word would press the eye */}
-        <div className={fields.field}>
-          <label className={fields.label} htmlFor="password">
-            Password
-          </label>
-          <span className={styles.boxed}>
-            <span className={styles.icon}>
-              <LockIcon />
-            </span>
-            <input
-              id="password"
-              className={`${fields.input} ${styles.withIcon} ${styles.withEye}`}
-              type={shown ? "text" : "password"}
-              autoComplete="current-password"
-              value={password}
-              maxLength={128}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-            <button
-              type="button"
-              className={styles.eye}
-              aria-label={shown ? "Hide password" : "Show password"}
-              aria-pressed={shown}
-              onClick={() => setShown(!shown)}
-            >
-              <EyeIcon struck={shown} />
-            </button>
-          </span>
-        </div>
-        {needsCode ? (
-          <TextField label="Code" value={code} onChange={setCode} maxLength={32} autoFocus />
-        ) : null}
-        {message ? (
-          <p className={styles.error} role="alert">
-            {message}
-          </p>
-        ) : null}
-        <Button primary type="submit" disabled={sending}>
-          Sign in
-        </Button>
-      </form>
-    </dialog>
-  );
+    const mono = getComputedStyle(document.documentElement)
+      .getPropertyValue("--font-jetbrains")
+      .trim();
+    const fonts: Fonts = { sans, mono: mono || "monospace" };
+    g.setTransform(canvas.width / WIDTH, 0, 0, canvas.width / WIDTH, 0, 0);
+    const pen = createPen(g, fonts);
+    const render = createRenderer(scene.current);
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    const draw = (p: number, time: number) => {
+      const theme = parseTheme(document.documentElement.dataset.theme);
+      paintIn(theme);
+      render?.(p, time, stagesAt(p), theme === "dark");
+      g.clearRect(0, 0, WIDTH, HEIGHT);
+      // the strip behind the panels; the 3D site shows between it and the header
+      pen.box(0, 566, WIDTH, HEIGHT - 566, COLOR.bg);
+      drawHeader(pen, p);
+      // the panels end where the 3D picture above them ends
+      const spread = WIDTH / (WIDTH - 2 * PANEL_INSET);
+      g.save();
+      g.transform(spread, 0, 0, 1, -PANEL_INSET * spread, 0);
+      drawSchedule(pen, p);
+      drawBudget(pen, p);
+      drawCurves(pen, p);
+      g.restore();
+    };
+
+    let frame = 0;
+    let last = 0;
+    let stopped = false;
+    const start = performance.now();
+    const tick = (now: number) => {
+      frame = requestAnimationFrame(tick);
+      if (now - last < FRAME_MS) return;
+      last = now;
+      const time = (now - start) / 1000 + 3;
+      draw(clamp((time % BUILD) / BUILD), time);
+    };
+    const begin = () => {
+      if (stopped) return;
+      if (still) draw(STILL, 13);
+      else frame = requestAnimationFrame(tick);
+    };
+    // a still picture is drawn again when the theme is switched; a moving one follows by itself
+    const theme = new MutationObserver(() => still && !stopped && draw(STILL, 13));
+    theme.observe(document.documentElement, { attributeFilter: ["data-theme"] });
+
+    Promise.all([
+      document.fonts.load(`16px ${fonts.sans}`),
+      document.fonts.load(`16px ${fonts.mono}`),
+    ]).then(begin, begin);
+
+    return () => {
+      stopped = true;
+      cancelAnimationFrame(frame);
+      theme.disconnect();
+      window.removeEventListener("resize", fit);
+    };
+  }, [sans]);
+
+  return { stage, scene, sheet };
 }

@@ -1,55 +1,24 @@
-import type { PerWorker } from "@/core/library/workTypes";
-import type { WorkerId } from "@/core/library/workers";
+import { BUILTIN_SHEET } from "@/core/library/sheet";
+import { activitiesOf, type Sheet } from "@/core/sheet";
+import { assignWorkTypes, lineKey } from "./assign";
 
-/** What is typed in the figure fields: one text per worker, empty when the worker is not used. */
-export type FigureTexts = Partial<Record<WorkerId, string>>;
+let ofReadySheet: ReturnType<typeof assignWorkTypes> | undefined;
 
-export const MIN_FIGURE = 0.01;
-export const MAX_FIGURE = 100_000;
-
-export const textsOf = (perWorker: PerWorker): FigureTexts =>
-  Object.fromEntries(
-    Object.entries(perWorker).flatMap(([worker, value]) =>
-      value === undefined ? [] : [[worker, String(value)]],
-    ),
-  );
-
-/** One typed figure: a plain number inside the limits, or null. */
-export function parseFigure(text: string): number | null {
-  const clean = text.trim();
-  if (!/^\d+(\.\d{1,3})?$/.test(clean)) return null;
-  const value = Number(clean);
-  return value >= MIN_FIGURE && value <= MAX_FIGURE ? value : null;
+/**
+ * The work type id every line starts with, by line key: what the rules read from its names. A line
+ * of the ready sheet whose names the user changed keeps the one it had there.
+ * Called on the server only: it carries the whole ready sheet, which a browser does not need.
+ */
+export function defaultWorkTypes(sheet: Sheet): Record<string, string> {
+  ofReadySheet ??= assignWorkTypes(BUILTIN_SHEET);
+  const byNames = assignWorkTypes(sheet);
+  const found: Record<string, string> = {};
+  for (const activity of activitiesOf(sheet))
+    for (const line of activity.lines) {
+      const key = lineKey(activity, line.id);
+      const ready = ofReadySheet.get(key);
+      const type = byNames.get(key) ?? (ready?.unit === line.unit ? ready : undefined);
+      if (type) found[key] = type.id;
+    }
+  return found;
 }
-
-export interface ParsedFigures {
-  perWorker: PerWorker;
-  /** The workers whose text is not a figure. */
-  bad: WorkerId[];
-  /** At least one figure and none of them bad. */
-  ok: boolean;
-}
-
-export function parseFigures(texts: FigureTexts): ParsedFigures {
-  const perWorker: PerWorker = {};
-  const bad: WorkerId[] = [];
-  for (const [worker, typed] of Object.entries(texts)) {
-    const text = typed?.trim() ?? "";
-    if (text === "") continue;
-    const value = parseFigure(text);
-    if (value === null) bad.push(worker);
-    else perWorker[worker] = value;
-  }
-  return { perWorker, bad, ok: bad.length === 0 && Object.keys(perWorker).length > 0 };
-}
-
-const workersOf = (a: object, b: object): string[] => [
-  ...new Set([...Object.keys(a), ...Object.keys(b)]),
-];
-
-export const sameFigures = (a: PerWorker, b: PerWorker): boolean =>
-  workersOf(a, b).every((w) => a[w] === b[w]);
-
-/** Whether two sets of typed figures read the same, an empty box like a missing one. */
-export const sameTexts = (a: FigureTexts, b: FigureTexts): boolean =>
-  workersOf(a, b).every((w) => (a[w] ?? "").trim() === (b[w] ?? "").trim());

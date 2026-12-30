@@ -1,140 +1,64 @@
 "use client";
 
-import Link from "next/link";
-import { useState } from "react";
-import { formatDate } from "@/core/format";
-import type { ReportCard, ReportKind } from "@/core/reports";
+import { type ReactNode, useState } from "react";
+import type { ProjectSummary } from "@/core/project";
 import { AppShell } from "@/web/ui/AppShell";
 import list from "@/web/ui/list.module.css";
-import { ProjectTabs } from "../sheet/ProjectTabs";
-import sheetStyles from "../sheet/sheet.module.css";
-import scheduleStyles from "../schedule/schedule.module.css";
-import { Thumb } from "./Thumb";
-import styles from "./reports.module.css";
+import { SidePanel } from "@/web/ui/SidePanel";
+import { usePanelFocus } from "@/web/ui/usePanelFocus";
+import { NewProjectForm, type ReportHeader } from "./NewProjectForm";
+import { ProjectRegister } from "./ProjectRegister";
+import styles from "./ProjectsScreen.module.css";
 
 interface Props {
-  projectId: string;
-  name: string;
-  header: {
-    companyName: string;
-    preparedBy: string;
-    client: string;
-    location: string;
-    statusDate: string | null;
-  };
-  cards: ReportCard[];
+  figures: ReactNode;
+  projects: ProjectSummary[];
+  /** The report header of the newest project: a new project starts with it. */
+  header: ReportHeader;
+  /** The time the page was made on the server. */
+  now: string;
 }
 
-const download = (projectId: string, kind: ReportKind, format: "xlsx" | "pdf") =>
-  `/api/projects/${projectId}/reports/${kind}?format=${format}`;
+export function ProjectsScreen({ figures, projects, header, now }: Props) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const { panel, show } = usePanelFocus();
 
-/** The file name the server chose, from its Content-Disposition header. */
-const nameFrom = (response: Response, fallback: string): string =>
-  /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "")?.[1] ?? fallback;
+  const search = (
+    <input
+      className={list.search}
+      type="search"
+      value={query}
+      placeholder="Search projects"
+      aria-label="Search projects"
+      onChange={(e) => setQuery(e.target.value)}
+    />
+  );
 
-/** Fetches the file and saves it; an answer that is not a file (an error) shows a message and saves nothing. */
-async function saveFile(url: string, fallback: string): Promise<string | null> {
-  try {
-    const response = await fetch(url);
-    if (response.status === 401) return "Signed out. Sign in again in a new tab.";
-    if (response.status === 429) return "Too many files. Wait 15 minutes.";
-    if (!response.ok)
-      return response.status === 404
-        ? "This project was not found. Reload the page."
-        : "The file could not be made. Try again.";
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(await response.blob());
-    link.download = nameFrom(response, fallback);
-    link.click();
-    URL.revokeObjectURL(link.href);
-    return null;
-  } catch {
-    return "The file could not be made. Try again.";
-  }
-}
-
-/** Reports: one card for each page of the project, saved as Excel or PDF, and the words that head every report. */
-export function ReportsScreen({ projectId, name, header, cards }: Props) {
-  const [problem, setProblem] = useState<string | null>(null);
-  const words: Array<[string, string]> = [
-    ["Company name", header.companyName],
-    ["Prepared by", header.preparedBy],
-    ["Client", header.client],
-    ["Location", header.location],
-    ["Status date", header.statusDate ? formatDate(header.statusDate) : ""],
-  ];
   return (
-    <AppShell
-      active="projects"
-      rail={
-        <ProjectTabs projectId={projectId} active="reports" locked={false} onLocked={() => {}} />
-      }
-    >
-      <div className={styles.page}>
-        <div className={`${list.toolbar} ${sheetStyles.lead} ${styles.top}`}>
-          <span className={scheduleStyles.projectName} title={name}>
-            {name}
-          </span>
-          {problem ? (
-            <span role="alert" className={styles.problem}>
-              {problem}
-            </span>
-          ) : null}
+    <AppShell active="projects" tools={search}>
+      <div className={open ? styles.layout : `${styles.layout} ${styles.closed}`}>
+        <div className={styles.left}>
+          <ProjectRegister
+            figures={figures}
+            projects={projects}
+            query={query}
+            now={now}
+            formOpen={open}
+            onNew={() => {
+              setOpen(true);
+              show();
+            }}
+          />
         </div>
-        <div className={styles.grid}>
-          {cards.map((card) => (
-            <section key={card.kind} className={styles.card} aria-label={card.title}>
-              <h2 className={styles.title}>{card.title}</h2>
-              <dl className={styles.figures}>
-                {card.figures.map((f) => (
-                  <div key={f.label} style={{ display: "contents" }}>
-                    <dt>{f.label}</dt>
-                    <dd>{f.value === "" ? "—" : f.value}</dd>
-                  </div>
-                ))}
-              </dl>
-              <div className={styles.picture}>
-                <Thumb chart={card.chart} bars={card.bars} />
-              </div>
-              <div className={styles.foot}>
-                {(["xlsx", "pdf"] as const).map((format) => (
-                  <a
-                    key={format}
-                    className={styles.action}
-                    href={download(projectId, card.kind, format)}
-                    download
-                    onClick={(event) => {
-                      event.preventDefault();
-                      void saveFile(
-                        download(projectId, card.kind, format),
-                        `${card.title}.${format}`,
-                      ).then(setProblem);
-                    }}
-                  >
-                    {format === "xlsx" ? "Excel" : "PDF"}
-                  </a>
-                ))}
-              </div>
-            </section>
-          ))}
-          <section className={styles.card} aria-label="Report header">
-            <h2 className={styles.title}>Report header</h2>
-            <dl className={`${styles.figures} ${styles.words}`}>
-              {words.map(([label, value]) => (
-                <div key={label} style={{ display: "contents" }}>
-                  <dt>{label}</dt>
-                  <dd>{value === "" ? "—" : value}</dd>
-                </div>
-              ))}
-            </dl>
-            <div className={styles.picture} />
-            <div className={styles.foot}>
-              <Link className={styles.action} href={`/projects/${projectId}?details=1`}>
-                Edit
-              </Link>
-            </div>
-          </section>
-        </div>
+        <SidePanel open={open} onClose={() => setOpen(false)} ref={panel} className={styles.right}>
+          {/* the form starts from the header words, so new words (another project made) start it again */}
+          <NewProjectForm
+            key={`${header.companyName}|${header.preparedBy}`}
+            header={header}
+            onCancel={() => setOpen(false)}
+          />
+        </SidePanel>
       </div>
     </AppShell>
   );

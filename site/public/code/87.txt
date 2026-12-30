@@ -1,7 +1,4 @@
-/**
- * The form of a name (project, item, work) used to tell whether two are the same: letters in one case,
- * one space between words, no space at the ends. "Tower A" and " tower   a " are the same name.
- */
-export function toNameKey(name: string): string {
-  return name.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
-}
+export * from "./names";
+export * from "./settings";
+export * from "./status";
+export * from "./summary";

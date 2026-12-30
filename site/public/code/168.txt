@@ -1,231 +1,58 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { monthRuns, type CashAdvice, type PriceSplit } from "@/core/cashflow";
-import type { CashMonth, Cents } from "@/core/engine";
-import styles from "./cashflow.module.css";
-
-/** How many stretches of short months are written out before "+N more". */
-const SHOWN_RUNS = 2;
+import { useId, useRef } from "react";
+import type { Cents } from "@/core/engine";
+import { Button } from "@/web/ui/Button";
+import type { How } from "./how";
+import styles from "./how.module.css";
 
 interface Props {
-  split: PriceSplit;
-  /** The balance of the last month: what is left when everything is paid and received. */
-  finalCents: Cents;
-  advice: CashAdvice;
-  /** The most money the contractor must carry, and the month it happens (null when never short). */
-  neededCents: Cents;
-  neededMonth: string | null;
-  /** Every month with its balance: the pop-up of the short months lists them. */
-  months: readonly Pick<CashMonth, "month" | "balanceCents">[];
-  /** The terms the advice is about, so it can say what is now. */
+  /** The name of the row, the title of the pop up. */
+  title: string;
+  how: How;
   money: (cents: Cents) => string;
   month: (month: string) => string;
 }
 
-/** The price in its three parts, the final balance split into overhead and profit, and what could cover the gap. */
-export function Summary({
-  split,
-  finalCents,
-  advice,
-  months,
-  neededCents,
-  neededMonth,
-  money,
-  month,
-}: Props) {
-  const [open, setOpen] = useState(false);
-  const holder = useRef<HTMLDivElement>(null);
-  // the list of short months closes on a click elsewhere or on Escape
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) => {
-      if (!holder.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const escape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("mousedown", close);
-      document.removeEventListener("keydown", escape);
-    };
-  }, [open]);
-  const parts = [
-    { name: "Cost", cents: split.costCents, colour: "var(--trade-7)" },
-    { name: "Overhead", cents: split.overheadCents, colour: "var(--trade-4)" },
-    { name: "Profit", cents: split.profitCents, colour: "var(--trade-5)" },
-  ];
-  const share = (cents: Cents) =>
-    split.priceCents === 0 ? "0%" : `${((cents / split.priceCents) * 100).toFixed(1)}%`;
-  // months that follow each other read as one stretch ("Jan to Feb"); only a few stretches are written out
-  const runs = monthRuns(advice.shortMonths);
-  const write = (run: { from: string; to: string }) =>
-    run.from === run.to ? month(run.from) : `${month(run.from)} to ${month(run.to)}`;
-  const shown = runs.slice(0, SHOWN_RUNS).map(write).join(", ");
-  const hidden = runs.length - SHOWN_RUNS;
-  const first = advice.shortMonths[0];
-  const lowest = Math.min(0, ...months.map((m) => m.balanceCents));
-  // with no gap: the month the balance comes closest to zero, the room the contractor has
-  const lowestKept = Math.min(...months.map((m) => m.balanceCents));
-  const lowestMonth = months.find((m) => m.balanceCents === lowestKept)?.month;
+/** The few words of a row; a click shows the sentence and the figures above them. */
+export function HowWord({ title, how, money, month }: Props) {
+  const id = useId();
+  const box = useRef<HTMLDivElement>(null);
   return (
-    <div className={styles.summary}>
-      <div className={styles.pair}>
-        <section className={styles.card}>
-          <div className={styles.cardHead}>
-            <strong>Price</strong>
-            <span className={styles.cardFigure}>{money(split.priceCents)}</span>
-          </div>
-          <div
-            className={styles.split}
-            role="img"
-            aria-label="Cost, overhead and profit of the price"
-          >
-            {parts.map((p) => (
-              <span key={p.name} style={{ width: share(p.cents), background: p.colour }} />
-            ))}
-          </div>
-          {parts.map((p) => (
-            <div key={p.name} className={styles.line}>
-              <i className={styles.swatch} style={{ background: p.colour }} />
-              <span className={styles.name}>{p.name}</span>
-              <span className={styles.amount}>{money(p.cents).slice(1)}</span>
-              <span className={styles.share}>{share(p.cents)}</span>
-            </div>
-          ))}
-        </section>
-        <section className={styles.card}>
-          <div className={styles.cardHead}>
-            <strong>Final balance</strong>
-            <span className={`${styles.cardFigure} ${finalCents >= 0 ? styles.gain : ""}`}>
-              {money(finalCents)}
-            </span>
-          </div>
-          {parts.slice(1).map((p) => (
-            <div key={p.name} className={styles.line}>
-              <i className={styles.swatch} style={{ background: p.colour }} />
-              <span className={styles.name}>{p.name}</span>
-              <span className={`${styles.amount} ${styles.strong}`}>{money(p.cents)}</span>
-            </div>
-          ))}
-          <div className={styles.fact}>
-            <span>Profit of the price</span>
-            <span>{share(split.profitCents)}</span>
-          </div>
-        </section>
-        <section className={styles.card}>
-          <div className={styles.cardHead}>
-            <strong>Most to carry</strong>
-          </div>
-          {neededMonth ? (
-            <>
-              <div className={styles.carryFigure}>{money(neededCents)}</div>
-              <div className={styles.carryWhen}>Short in {month(neededMonth)}</div>
-            </>
-          ) : (
-            <>
-              <div className={`${styles.carryFigure} ${styles.gain}`}>{money(0)}</div>
-              <div className={`${styles.carryWhen} ${styles.gain}`}>No gap</div>
-            </>
-          )}
-        </section>
-      </div>
-      <section className={styles.card}>
-        <div className={styles.cardHead}>
-          <strong>To cover the gap</strong>
+    <>
+      <button
+        type="button"
+        className={styles.word}
+        onClick={(event) => {
+          const word = event.currentTarget.getBoundingClientRect();
+          const popup = box.current!;
+          popup.style.left = `${word.left}px`;
+          popup.style.bottom = `${window.innerHeight - word.top + 8}px`;
+          popup.togglePopover();
+        }}
+      >
+        {how.word}
+      </button>
+      <div ref={box} id={id} popover="auto" className={styles.popup} aria-labelledby={`${id}t`}>
+        <div className={styles.head}>
+          <strong id={`${id}t`}>{title}</strong>
+          <Button type="button" onClick={() => box.current?.hidePopover()}>
+            Close
+          </Button>
         </div>
-        {first ? (
-          <div className={styles.holder} ref={holder}>
-            {hidden > 0 ? (
-              <button
-                type="button"
-                className={`${styles.fact} ${styles.factButton}`}
-                aria-expanded={open}
-                onClick={() => setOpen((now) => !now)}
-              >
-                <span>
-                  Short for {advice.shortMonths.length}{" "}
-                  {advice.shortMonths.length === 1 ? "month" : "months"}
-                </span>
-                <span>
-                  {shown} +{hidden} more {open ? "\u2039" : "\u203a"}
-                </span>
-              </button>
-            ) : (
-              <div className={styles.fact}>
-                <span>
-                  Short for {advice.shortMonths.length}{" "}
-                  {advice.shortMonths.length === 1 ? "month" : "months"}
-                </span>
-                <span>{shown}</span>
+        <p>{how.text}</p>
+        {how.month ? (
+          <dl>
+            <div className={styles.when}>{month(how.month)}</div>
+            {how.lines.map((line) => (
+              <div key={line.label} className={line.total ? styles.total : styles.line}>
+                <dt>{line.label}</dt>
+                <dd>{money(line.cents)}</dd>
               </div>
-            )}
-            {open ? (
-              <ul className={styles.popup} aria-label="Months short of money">
-                {months
-                  .filter((m) => m.balanceCents < 0)
-                  .map((m) => (
-                    <li
-                      key={m.month}
-                      className={m.balanceCents === lowest ? styles.lowest : undefined}
-                    >
-                      <span>{month(m.month)}</span>
-                      <span>-{money(-m.balanceCents)}</span>
-                    </li>
-                  ))}
-              </ul>
-            ) : null}
-          </div>
-        ) : (
-          <>
-            <div className={styles.fact}>
-              <span>Never short</span>
-              <span className={styles.gain}>every month above zero</span>
-            </div>
-            {lowestMonth ? (
-              <div className={styles.fact}>
-                <span>Lowest balance</span>
-                <span>
-                  {money(lowestKept)} in {month(lowestMonth)}
-                </span>
-              </div>
-            ) : null}
-          </>
-        )}
-        {advice.perTenAdvance !== null ? (
-          <div className={styles.fact}>
-            <span>Each +10% advance</span>
-            <span>saves {money(advice.perTenAdvance)}</span>
-          </div>
+            ))}
+          </dl>
         ) : null}
-        {advice.advanceToClear !== null ? (
-          <div className={styles.fact}>
-            <span>Advance that removes it</span>
-            <span>{advice.advanceToClear}%</span>
-          </div>
-        ) : null}
-        {advice.carryIfLater !== null ? (
-          <div className={styles.fact}>
-            <span>Paid one month later</span>
-            {advice.carryIfLater > 0 ? (
-              <span className={styles.risk}>gap {money(advice.carryIfLater)}</span>
-            ) : (
-              <span className={styles.gain}>still no gap</span>
-            )}
-          </div>
-        ) : null}
-        {advice.retention ? (
-          <div className={styles.fact}>
-            <span>Retention held at most</span>
-            <span>
-              {money(advice.retention.cents)}
-              {advice.retention.backIn ? ` until ${month(advice.retention.backIn)}` : ""}
-            </span>
-          </div>
-        ) : null}
-      </section>
-    </div>
+      </div>
+    </>
   );
 }

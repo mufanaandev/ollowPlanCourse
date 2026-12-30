@@ -1,45 +1,32 @@
-"use client";
-
-import { useSyncExternalStore } from "react";
-import { parseTheme, themeCookie, type Theme } from "./theme";
-import styles from "./ThemeSwitch.module.css";
-
-const CHOICES: readonly { id: Theme; label: string }[] = [
-  { id: "light", label: "Light" },
-  { id: "dark", label: "Dark" },
-];
-
-// The attribute on <html> is the one truth: the server sets it from the cookie, a click changes it.
-function subscribe(onChange: () => void) {
-  const observer = new MutationObserver(onChange);
-  observer.observe(document.documentElement, { attributeFilter: ["data-theme"] });
-  return () => observer.disconnect();
+.switch {
+  display: flex;
 }
 
-const current = () => parseTheme(document.documentElement.dataset.theme);
-const onServer = (): Theme => "light";
-
-function choose(next: Theme) {
-  document.documentElement.dataset.theme = next;
-  document.cookie = themeCookie(next);
+.choice {
+  min-height: var(--control-min);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: var(--type-s);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
 }
 
-export function ThemeSwitch() {
-  const theme = useSyncExternalStore(subscribe, current, onServer);
+.choice[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-fill);
+}
 
-  return (
-    <div className={styles.switch} role="group" aria-label="Theme">
-      {CHOICES.map((choice) => (
-        <button
-          key={choice.id}
-          type="button"
-          className={styles.choice}
-          aria-pressed={theme === choice.id}
-          onClick={() => choose(choice.id)}
-        >
-          {choice.label}
-        </button>
-      ))}
-    </div>
-  );
+.choice:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (min-width: 900px) {
+  .choice {
+    min-height: 28px;
+  }
 }

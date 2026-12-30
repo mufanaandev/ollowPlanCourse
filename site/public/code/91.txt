@@ -1,81 +1,20 @@
-import {
-  activitiesOf,
-  activityAmount,
-  groupAmount,
-  lineAmount,
-  linesInSheet,
-  partAmount,
-  pricedLines,
-  sheetAmount,
-} from "@/core/sheet";
-import { formatNumber } from "@/core/format";
-import { dollars } from "./format";
-import { REPORT_INFO, type ReportData, type ReportInput, type ReportRow } from "./types";
+import type { ProjectStatus } from "./status";
 
-/** The bill of quantities as the BOQ page holds it: group, part, activity, then the lines. */
-export function boqReport(input: ReportInput): ReportData {
-  const { sheet } = input;
-  const rows: ReportRow[] = [];
-  for (const group of sheet.groups) {
-    rows.push({ style: "group", cells: ["", group.name, null, "", null, groupAmount(group)] });
-    for (const part of group.parts) {
-      if (part.name !== null)
-        rows.push({ style: "part", cells: ["", part.name, null, "", null, partAmount(part)] });
-      for (const activity of part.activities) {
-        rows.push({
-          style: "activity",
-          cells: [String(activity.code), activity.name, null, "", null, activityAmount(activity)],
-        });
-        for (const line of activity.lines)
-          rows.push({
-            style: "line",
-            cells: [
-              line.ref,
-              line.trade === "" ? line.text : `${line.trade}: ${line.text}`,
-              line.unit === null ? null : line.qty,
-              line.unit ?? "",
-              line.unit === null ? null : line.rateCents,
-              line.unit === null ? null : lineAmount(line),
-            ],
-          });
-      }
-    }
-  }
-  const total = sheetAmount(sheet);
-  rows.push({ style: "total", cells: ["", "Total", null, "", null, total] });
-
-  const parts = sheet.groups.reduce((n, g) => n + g.parts.filter((p) => p.name !== null).length, 0);
-  return {
-    kind: "boq",
-    title: REPORT_INFO.boq.title,
-    landscape: REPORT_INFO.boq.landscape,
-    statusDate: null,
-    figures: [
-      { label: "Total", value: dollars(total) },
-      { label: "Groups", value: String(sheet.groups.length) },
-      { label: "Activities", value: String(activitiesOf(sheet).length) },
-      { label: "Lines", value: formatNumber(linesInSheet(sheet), 0) },
-      { label: "Priced lines", value: formatNumber(pricedLines(sheet), 0) },
-      { label: "Parts", value: String(parts) },
-    ],
-    chart: {
-      kind: "groups",
-      labels: sheet.groups.map((g) => g.name),
-      values: sheet.groups.map((g) => groupAmount(g) / 100),
-    },
-    notes: [],
-    chartFirst: true,
-    table: {
-      fixed: 2,
-      columns: [
-        { label: "Ref", kind: "text", weight: 6 },
-        { label: "Description", kind: "text", weight: 52 },
-        { label: "Qty", kind: "number", weight: 10 },
-        { label: "Unit", kind: "text", weight: 7 },
-        { label: "Rate", kind: "money", weight: 11 },
-        { label: "Amount", kind: "money", weight: 14 },
-      ],
-      rows,
-    },
-  };
+/** One row of the register. */
+export interface ProjectSummary {
+  id: string;
+  /** Order of creation, for example "P-001". */
+  number: string;
+  name: string;
+  client: string;
+  location: string;
+  status: ProjectStatus;
+  /** Floors above the ground ("G + n"), or null when the sheet has no floors. */
+  middleFloors: number | null;
+  startDate: string;
+  /** The last day of the Schedule; null while no activity has a duration. */
+  finishDate: string | null;
+  totalCents: number;
+  createdAt: string;
+  updatedAt: string;
 }

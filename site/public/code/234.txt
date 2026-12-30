@@ -1,278 +1,94 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { allUnits, isBuiltinUnit, MAX_UNIT_NAME, usageOf } from "@/core/library/units";
-import { allWorkers, MAX_WORKER_NAME, type Worker } from "@/core/library/workers";
-import type { UnitUses } from "@/core/library/units";
-import type { WorkerUse } from "@/core/library/workers";
-import type { SettingsState } from "@/core/library/workers";
-import { AppShell } from "@/web/ui/AppShell";
+import { type FormEvent, useEffect, useState } from "react";
 import { Button } from "@/web/ui/Button";
+import { ConfirmButton } from "@/web/ui/ConfirmButton";
+import { TextField } from "@/web/ui/fields";
 import list from "@/web/ui/list.module.css";
-import { SidePanel } from "@/web/ui/SidePanel";
-import { useSave } from "@/web/ui/useSave";
-import { askLeave } from "@/web/ui/Ask";
-import { useUnsavedGuard } from "@/web/ui/useUnsavedGuard";
-import bar from "../productivity/productivity.module.css";
-import styles from "./settings.module.css";
-import { NamePanel } from "./NamePanel";
-import { UnitsTable } from "./UnitsTable";
-import { EmptyRow } from "@/web/ui/EmptyNote";
-
-/** The list on the screen. */
-type Tab = "workers" | "units";
-
-/** What the side panel shows: one of the user's own (a worker's id, a unit's name), or the form for a new one. */
-type Mode = { kind: "one"; id: string } | { kind: "new" };
+import type { Save } from "@/web/ui/useSave";
 
 interface Props {
-  settings: SettingsState;
-  /** Where each worker is used; one that is not listed is used nowhere. */
-  use: Record<string, WorkerUse>;
-  /** The same for the units. */
-  unitUse: UnitUses;
+  /** What the list holds, as its headings and buttons name it. */
+  thing: "worker" | "unit";
+  /** The name of the one that is open; none for a new one. */
+  current?: string;
+  maxLength: number;
+  /** Something holds it, so it cannot be removed. */
+  used: boolean;
+  /** Something holds its name itself, so it cannot be renamed either. */
+  fixed?: boolean;
+  save: Save;
+  /** Told while something is typed and not saved, so the screen can ask before it is left. */
+  onDirty: (dirty: boolean) => void;
+  onAdd: (name: string) => Promise<void>;
+  onRename: (name: string) => Promise<void>;
+  onRemove: () => Promise<void>;
+  /** A new one was cancelled: the panel has nothing to show. */
+  onGone: () => void;
 }
 
-/** Settings: the workers and the units, each the built-in ones and the user's own. */
-export function SettingsScreen({ settings, use, unitUse }: Props) {
-  const [tab, setTab] = useState<Tab>("workers");
-  const [search, setSearch] = useState("");
-  const [mode, setMode] = useState<Mode | null>(null);
-  const save = useSave();
-  const [dirty, setDirty] = useState(false);
-  useUnsavedGuard(dirty);
-  // the row just added: the table moves to it once the page has it
-  const reveal = useRef<string | null>(null);
+/** One name of a list of Settings: add it, rename it or remove it. */
+export function NamePanel(props: Props) {
+  const { thing, current, maxLength, used, fixed, save, onDirty, onGone } = props;
+  const isNew = current === undefined;
+  const was = current ?? "";
+  const [name, setName] = useState(was);
+  const changed = name !== was;
+  const valid = name.trim() !== "";
   useEffect(() => {
-    if (!reveal.current) return;
-    const row = document.querySelector(`[data-row="${CSS.escape(reveal.current)}"]`);
-    if (!row) return;
-    reveal.current = null;
-    row.scrollIntoView({ block: "nearest" });
-  });
+    onDirty(changed);
+    return () => onDirty(false);
+  }, [changed, onDirty]);
 
-  const workers = allWorkers(settings.workers);
-  const units = allUnits(settings.units);
-  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-  const matches = (name: string) => words.every((w) => name.toLowerCase().includes(w));
-  const shownWorkers = workers
-    .map((worker, index) => ({ worker, number: index + 1 }))
-    .filter(({ worker }) => matches(worker.name));
-  const shownUnits = units
-    .map((unit, index) => ({ unit, own: !isBuiltinUnit(unit), number: index + 1 }))
-    .filter(({ unit }) => matches(unit));
-  const openId = mode?.kind === "one" ? mode.id : "";
-  const worker = tab === "workers" ? workers.find((w) => w.id === openId) : undefined;
-  const unit = tab === "units" ? settings.units.find((u) => u === openId) : undefined;
-  const open = mode?.kind === "new" || worker !== undefined || unit !== undefined;
-
-  const mayLeave = async () => !dirty || (await askLeave());
-  const show = async (next: Mode) => {
-    const same =
-      mode?.kind === next.kind &&
-      (next.kind === "new" || (mode.kind === "one" && mode.id === next.id));
-    if (same) return;
-    if (!(await mayLeave())) return;
-    setMode(next);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!valid || !changed || fixed) return;
+    await (isNew ? props.onAdd(name) : props.onRename(name));
+  };
+  const cancel = () => {
     save.clear();
+    if (isNew) onGone();
+    else setName(was);
   };
-  const drop = () => {
-    setMode(null);
-    save.clear();
-  };
-  const close = async () => {
-    if (await mayLeave()) drop();
-  };
-  const switchTo = async (next: Tab) => {
-    if (next === tab || !(await mayLeave())) return;
-    setTab(next);
-    setSearch("");
-    drop();
-  };
-  // after an add the panel shows the new one, and the table moves to it
-  const added = (id: string) => {
-    setSearch("");
-    reveal.current = id;
-    setMode({ kind: "one", id });
-  };
-
-  const { revision } = settings;
-  const workersUrl = "/api/settings/workers";
-  const unitsUrl = "/api/settings/units";
+  const title = thing === "worker" ? "Worker" : "Unit";
 
   return (
-    <AppShell
-      active="settings"
-      tools={
-        <input
-          className={list.search}
-          type="search"
-          placeholder="Search"
-          aria-label="Search"
-          value={search}
-          maxLength={80}
-          onChange={(e) => setSearch(e.target.value)}
+    <div className={list.panel}>
+      <h2 className={list.heading}>{isNew ? `Add ${thing}` : title}</h2>
+      <form className={list.form} onSubmit={(e) => void submit(e)} noValidate>
+        <TextField
+          label="Name"
+          value={name}
+          onChange={(next) => (fixed ? undefined : setName(next))}
+          error={save.errors.name}
+          maxLength={maxLength}
+          autoFocus={isNew}
         />
-      }
-    >
-      <div className={`${list.layout} ${open ? list.roomForPanel : list.closed}`}>
-        <div className={list.main}>
-          <div className={bar.bar}>
-            <div className={bar.actions}>
-              <button
-                type="button"
-                className={list.chip}
-                aria-pressed={tab === "workers"}
-                onClick={() => switchTo("workers")}
-              >
-                Workers
-              </button>
-              <button
-                type="button"
-                className={list.chip}
-                aria-pressed={tab === "units"}
-                onClick={() => switchTo("units")}
-              >
-                Units
-              </button>
-            </div>
-            <div className={bar.actions}>
-              <Button primary type="button" onClick={() => show({ kind: "new" })}>
-                {tab === "workers" ? "+ Add worker" : "+ Add unit"}
-              </Button>
-            </div>
-          </div>
-          {tab === "workers" ? (
-            <WorkersTable
-              rows={shownWorkers}
-              use={use}
-              selectedId={worker?.id ?? ""}
-              onSelect={(id) => show({ kind: "one", id })}
-            />
-          ) : (
-            <UnitsTable
-              rows={shownUnits}
-              use={unitUse}
-              selected={unit ?? ""}
-              onSelect={(id) => show({ kind: "one", id })}
-            />
-          )}
+        {fixed ? <p className={list.muted}>In use, so it cannot be changed or removed.</p> : null}
+        {save.message ? (
+          <p className={list.failed} role="alert">
+            {save.message}
+          </p>
+        ) : null}
+        <div className={list.actions}>
+          <Button type="button" onClick={cancel} disabled={save.saving || (!isNew && !changed)}>
+            Cancel
+          </Button>
+          <Button type="submit" primary disabled={save.saving || !valid || !changed || fixed}>
+            {isNew ? "Add" : "Save"}
+          </Button>
         </div>
-        <SidePanel open={open} onClose={close} className={`${list.side} ${list.overList}`}>
-          {open && tab === "workers" ? (
-            <NamePanel
-              key={`worker:${worker?.id ?? "new"}:${revision}`}
-              thing="worker"
-              current={worker?.name}
-              maxLength={MAX_WORKER_NAME}
-              used={worker !== undefined && use[worker.id] !== undefined}
-              save={save}
-              onDirty={setDirty}
-              onAdd={async (name) => {
-                const saved = await save.save<SettingsState>(workersUrl, "POST", {
-                  revision,
-                  name,
-                });
-                // the new worker is the last of the list
-                if (saved) added(saved.workers.at(-1)!.id);
-              }}
-              onRename={async (name) => {
-                await save.save(`${workersUrl}/${worker!.id}`, "PATCH", { revision, name });
-              }}
-              onRemove={async () => {
-                if (await save.save(`${workersUrl}/${worker!.id}`, "DELETE", { revision })) drop();
-              }}
-              onGone={drop}
-            />
-          ) : null}
-          {open && tab === "units" ? (
-            <NamePanel
-              key={`unit:${unit ?? "new"}:${revision}`}
-              thing="unit"
-              current={unit}
-              maxLength={MAX_UNIT_NAME}
-              used={unit !== undefined && usageOf(unitUse, unit) !== undefined}
-              fixed={unit !== undefined && usageOf(unitUse, unit) !== undefined}
-              save={save}
-              onDirty={setDirty}
-              onAdd={async (name) => {
-                const saved = await save.save<SettingsState>(unitsUrl, "POST", { revision, name });
-                if (saved) added(saved.units.at(-1)!);
-              }}
-              onRename={async (name) => {
-                const saved = await save.save<SettingsState>(unitsUrl, "PATCH", {
-                  revision,
-                  unit: unit!,
-                  name,
-                });
-                if (saved) added(name.trim());
-              }}
-              onRemove={async () => {
-                if (await save.save(unitsUrl, "DELETE", { revision, unit: unit! })) drop();
-              }}
-              onGone={drop}
-            />
-          ) : null}
-        </SidePanel>
-      </div>
-    </AppShell>
-  );
-}
-
-interface TableProps {
-  rows: readonly { worker: Worker; number: number }[];
-  use: Record<string, WorkerUse>;
-  selectedId: string;
-  onSelect: (id: string) => void;
-}
-
-function WorkersTable({ rows, use, selectedId, onSelect }: TableProps) {
-  return (
-    <div className={list.frame}>
-      <table className={`${list.table} ${styles.table}`}>
-        <colgroup>
-          <col className={styles.noCol} />
-          <col />
-          <col className={styles.sourceCol} />
-          <col className={styles.countCol} />
-          <col className={styles.countCol} />
-        </colgroup>
-        <thead>
-          <tr>
-            <th>No.</th>
-            <th>Name</th>
-            <th>Source</th>
-            <th className={list.num}>Work types</th>
-            <th className={list.num}>Projects</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map(({ worker, number }) => (
-            <tr
-              key={worker.id}
-              data-row={worker.id}
-              className={worker.id === selectedId ? list.selected : worker.own ? "" : styles.fixed}
-              onClick={worker.own ? () => onSelect(worker.id) : undefined}
-            >
-              <td className={`${list.mono} ${list.muted}`}>{String(number).padStart(2, "0")}</td>
-              <td className={styles.name}>
-                {worker.own ? (
-                  // a button, so the row can be opened from the keyboard too
-                  <button type="button" className={styles.open}>
-                    {worker.name}
-                  </button>
-                ) : (
-                  worker.name
-                )}
-              </td>
-              <td className={list.muted}>{worker.own ? "Your own" : "Built in"}</td>
-              <td className={list.num}>{use[worker.id]?.workTypes ?? 0}</td>
-              <td className={list.num}>{use[worker.id]?.projects ?? 0}</td>
-            </tr>
-          ))}
-          {rows.length === 0 ? <EmptyRow span={5} title="No worker matches" size="small" /> : null}
-        </tbody>
-      </table>
+      </form>
+      {isNew ? null : (
+        <div className={list.actions}>
+          <ConfirmButton
+            label={`Remove ${thing}`}
+            question={`Remove this ${thing}?`}
+            disabled={save.saving || used}
+            onConfirm={() => void props.onRemove()}
+          />
+        </div>
+      )}
     </div>
   );
 }

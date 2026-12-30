@@ -1,27 +1,13 @@
-/**
- * A short name of the browser and system from a user agent. Only words from these lists are ever
- * kept: the text the caller sent is not stored.
- */
-const BROWSERS = [
-  [/Edg/, "Edge"],
-  [/OPR|Opera/, "Opera"],
-  [/Firefox|FxiOS/, "Firefox"],
-  [/Chrome|CriOS/, "Chrome"],
-  [/Safari/, "Safari"],
-] as const;
+import { cookies } from "next/headers";
+import { connection } from "next/server";
+import { accountView } from "@/server/account-view";
+import { requirePageUser } from "@/server/page-auth";
+import { cookieName } from "@/server/sessions";
+import { AccountScreen } from "@/web/screens/account/AccountScreen";
 
-const SYSTEMS = [
-  [/iPhone/, "iPhone"],
-  [/iPad/, "iPad"],
-  [/Android/, "Android"],
-  [/Windows/, "Windows"],
-  [/Mac OS/, "Mac"],
-  [/Linux/, "Linux"],
-] as const;
-
-export function deviceName(userAgent: string | null): string {
-  const agent = (userAgent ?? "").slice(0, 400);
-  const browser = BROWSERS.find(([mark]) => mark.test(agent))?.[1];
-  const system = SYSTEMS.find(([mark]) => mark.test(agent))?.[1];
-  return [browser, system].filter(Boolean).join(", ") || "Unknown device";
+export default async function AccountPage() {
+  await connection(); // depends on who is signed in: never prerender it
+  const user = await requirePageUser("/two-factor", { duringSetUp: true });
+  const view = await accountView(user, (await cookies()).get(cookieName())?.value);
+  return <AccountScreen view={view} />;
 }

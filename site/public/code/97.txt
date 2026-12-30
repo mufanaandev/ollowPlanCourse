@@ -1,119 +1,32 @@
-import { workingDaysBetween } from "@/core/engine/calendar";
-import { formatDate, formatNumber, shortDates } from "@/core/format";
-import { colourAt, type WorkerId } from "@/core/library/workers";
-import { byPeriod, figures, manpowerByDay, type ManpowerActivity } from "@/core/manpower";
-import { sheetDays, tradeLines } from "@/core/resources";
-import { crewPlan, usableEdits } from "@/core/schedule";
-import { activitiesOf } from "@/core/sheet";
-import { monthName } from "./format";
-import { periodOf, planOf, leftOutNotes } from "./plan";
-import { REPORT_INFO, type ReportData, type ReportInput } from "./types";
+import type { IsoDate } from "@/core/engine/calendar";
+import { boqReport } from "./boq";
+import { budgetReport } from "./budget";
+import { cashflowReport } from "./cashflow";
+import { earnedReport } from "./earned";
+import { manpowerReport } from "./manpower";
+import { resourcesReport } from "./resources";
+import { scheduleReport } from "./schedule";
+import type { ReportData, ReportInput, ReportKind } from "./types";
 
-/** Manpower: the workers of each trade, added up by week (by month when the project is long). */
-export function manpowerReport(input: ReportInput): ReportData {
-  const { sheet, schedule, productivity } = input;
-  const plan = planOf(input);
-  const nameOf = new Map(input.workers.map((w) => [w.id, w.name]));
-  const name = (id: WorkerId) => nameOf.get(id) ?? id;
-  const places = new Map(input.workers.map((w, i) => [w.id, i]));
-  const colourOf = (id: WorkerId) => colourAt(id, places.get(id) ?? 0);
+export * from "./types";
+export { cellText, dayMonth, dollars, monthName } from "./format";
 
-  const totals = sheetDays(sheet, productivity);
-  const activities: ManpowerActivity[] = [];
-  let skipped = 0;
-  for (const activity of activitiesOf(sheet)) {
-    const trades = totals.activities.get(activity.id)?.trades ?? {};
-    if (!Object.values(trades as Record<string, number>).some((d) => d > 0)) continue;
-    const placed = plan.calculated.placed.get(activity.id);
-    if (!placed) {
-      skipped += 1;
-      continue;
-    }
-    activities.push({
-      dates: workingDaysBetween(plan.calendar, placed.start, placed.finish),
-      plan: crewPlan(
-        trades,
-        tradeLines(activity, productivity),
-        activity.lines.length,
-        placed.duration,
-        undefined,
-        usableEdits(schedule.crew[activity.id], placed.duration, trades),
-      ),
-    });
+/** One report of a project, worked out the way its page works it out; `today` is the status date when none was chosen. */
+export function buildReport(kind: ReportKind, input: ReportInput, today: IsoDate): ReportData {
+  switch (kind) {
+    case "boq":
+      return boqReport(input);
+    case "schedule":
+      return scheduleReport(input);
+    case "resources":
+      return resourcesReport(input);
+    case "manpower":
+      return manpowerReport(input);
+    case "budget":
+      return budgetReport(input);
+    case "cashflow":
+      return cashflowReport(input);
+    case "earned":
+      return earnedReport(input, today);
   }
-  const days = manpowerByDay(plan.axis, activities);
-  const total = figures(days, activities);
-  const period = periodOf(plan.axis);
-  const periods = byPeriod(days, period);
-  const day = shortDates(plan.axis[0], plan.axis.at(-1));
-  const label = (from: string) => (period === "week" ? day(from) : monthName(from));
-  const perTrade = (trade: WorkerId) => periods.map((p) => p.perTrade[trade] ?? 0);
-
-  return {
-    kind: "manpower",
-    title: `${REPORT_INFO.manpower.title} (worker days per ${period})`,
-    landscape: REPORT_INFO.manpower.landscape,
-    statusDate: null,
-    figures: [
-      { label: "Peak workers", value: formatNumber(total.peak, 0) },
-      { label: "Peak day", value: total.peakDate ? formatDate(total.peakDate) : "" },
-      { label: "Worker days", value: formatNumber(total.workerDays, 0) },
-      { label: "Average per day", value: formatNumber(total.averagePerDay, 1) },
-      { label: "Duration", value: `${formatNumber(plan.axis.length, 0)} days` },
-      { label: "Trades", value: String(total.trades.length) },
-    ],
-    chart:
-      periods.length === 0
-        ? null
-        : {
-            kind: "bars",
-            labels: periods.map((p) => label(p.from)),
-            series: total.trades.map((t) => ({
-              name: name(t.trade),
-              values: perTrade(t.trade),
-              colour: colourOf(t.trade),
-            })),
-            stacked: true,
-            unit: "workers",
-          },
-    notes: leftOutNotes(skipped),
-    table: {
-      fixed: 1,
-      columns: [
-        { label: "Worker", kind: "text", weight: 11 },
-        { label: "Man Days", kind: "number", weight: 10 },
-        { label: "Peak", kind: "int", weight: 6 },
-        { label: "Average", kind: "number", weight: 9 },
-        { label: "From", kind: "date", weight: 12 },
-        { label: "To", kind: "date", weight: 12 },
-        ...periods.map((p) => ({ label: label(p.from), kind: "int" as const, weight: 7 })),
-      ],
-      rows: [
-        ...total.trades.map((t) => ({
-          style: "plain" as const,
-          cells: [
-            name(t.trade),
-            t.manDays,
-            t.peak,
-            Math.round(t.average * 10) / 10,
-            t.from,
-            t.to,
-            ...perTrade(t.trade).map((n) => (n === 0 ? null : n)),
-          ],
-        })),
-        {
-          style: "total" as const,
-          cells: [
-            "Total",
-            total.trades.reduce((s, t) => s + t.manDays, 0),
-            total.peak,
-            Math.round(total.averagePerDay * 10) / 10,
-            days[0]?.date ?? null,
-            days[days.length - 1]?.date ?? null,
-            ...periods.map((p) => p.total),
-          ],
-        },
-      ],
-    },
-  };
 }

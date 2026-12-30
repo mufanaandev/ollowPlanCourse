@@ -1,51 +1,7 @@
-import type { Metadata, Viewport } from "next";
-import { Barlow_Semi_Condensed, JetBrains_Mono } from "next/font/google";
-import { cookies } from "next/headers";
-import { Suspense } from "react";
-import { AskHost } from "@/web/ui/Ask";
-import { ComputerOnly } from "@/web/ui/ComputerOnly";
-import { LoadingLine } from "@/web/ui/LoadingLine";
-import { parseTheme, THEME_COOKIE } from "@/web/ui/theme";
-import { Toast } from "@/web/ui/Toast";
-import "./globals.css";
-
-const sans = Barlow_Semi_Condensed({
-  subsets: ["latin"],
-  weight: ["400"],
-  variable: "--font-barlow",
-  display: "swap",
-});
-
-const mono = JetBrains_Mono({
-  subsets: ["latin"],
-  variable: "--font-jetbrains",
-  display: "swap",
-});
-
-export const metadata: Metadata = {
-  title: "Ollow Plan",
-  description: "Construction planning and estimating",
-  // a private app: nothing of it belongs in a search engine
-  robots: { index: false, follow: false },
-};
-
-export const viewport: Viewport = {
-  width: "device-width",
-  initialScale: 1,
-};
-
-export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const theme = parseTheme((await cookies()).get(THEME_COOKIE)?.value);
-  return (
-    <html lang="en" data-theme={theme} className={`${sans.variable} ${mono.variable}`}>
-      <body>
-        <ComputerOnly>{children}</ComputerOnly>
-        <AskHost />
-        <Toast />
-        <Suspense>
-          <LoadingLine />
-        </Suspense>
-      </body>
-    </html>
-  );
-}
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect width="64" height="64" rx="14" fill="#0b6e8a"/>
+  <rect x="9" y="14" width="26" height="9" rx="4.5" fill="#fff"/>
+  <rect x="21" y="27.5" width="26" height="9" rx="4.5" fill="#fff"/>
+  <rect x="33" y="41" width="22" height="9" rx="4.5" fill="#f2c14e"/>
+  <path d="M35 23V27.5M47 36.5V41" stroke="#fff" stroke-width="2" stroke-linecap="round" fill="none" opacity="0.75"/>
+</svg>

@@ -1,104 +1,105 @@
-"use client";
+import { roundCents, type CashMonth, type Cents, type PaymentTerms } from "@/core/engine";
 
-import { type KeyboardEvent, useContext, useRef, useState } from "react";
-import { afterClick } from "@/web/ui/afterClick";
-import { Refusals } from "../schedule/IntBox";
-import scheduleStyles from "../schedule/schedule.module.css";
+export type CashRow = "cost" | "certified" | "retention" | "recovery" | "received" | "balance";
 
-interface Props {
-  /** Whole dollars. */
-  value: number;
-  max: number;
+export interface HowLine {
   label: string;
-  /** A class that rings the box: who filled the number. */
-  ring?: string;
-  onCommit: (dollars: number) => void;
-  /** Enter, Tab and the arrows ask for the box under or over this one; true when the focus moved. */
-  onStep?: (step: "down" | "up") => boolean;
-  /** The place of the box in its column, so the next box can be found. */
-  slot?: string;
+  cents: Cents;
+  total?: boolean;
 }
 
-/** The whole dollars in a text (a $ sign and commas are allowed), or undefined when it is not a number in range. */
-export function parseDollars(text: string, max: number): number | undefined {
-  const t = text.replace(/[$,\s]/g, "");
-  if (t === "") return 0;
-  if (!/^\d{1,12}$/.test(t)) return undefined;
-  const n = Number(t);
-  return n <= max ? n : undefined;
+export interface How {
+  /** The few words shown in the row. */
+  word: string;
+  text: string;
+  /** The month the figures are of, the one with the most cost; null when nothing is scheduled. */
+  month: string | null;
+  lines: HowLine[];
 }
 
-/** A small box for whole dollars: it keeps what is typed while it is open and gives it on Enter or when it is left. */
-export function DollarBox({ value, max, label, ring, onCommit, onStep, slot }: Props) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const [bad, setBad] = useState(false);
-  const text = draft ?? value.toLocaleString("en-US");
-  const refuse = useContext(Refusals);
-  const why = `${label}: a whole number of dollars, up to ${max.toLocaleString("en-US")}`;
-  // Escape leaves the box, and leaving must not keep what was typed
-  const escaped = useRef(false);
-  const settle = () => {
-    setDraft(null);
-    setBad(false);
-  };
+const later = (months: number) =>
+  months === 0 ? "Same month" : `${months} ${months === 1 ? "month" : "months"} later`;
 
-  const commit = (): boolean => {
-    const parsed = parseDollars(text, max);
-    if (parsed === undefined) {
-      setBad(true);
-      return false;
-    }
-    settle();
-    if (parsed !== value) onCommit(parsed);
-    return true;
-  };
-
-  /** A key that keeps the number: a refused one is said at once. */
-  const keep = (): boolean => {
-    const kept = commit();
-    if (!kept) refuse(why);
-    return kept;
-  };
-
-  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Escape") {
-      escaped.current = true;
-      settle();
-      refuse(null);
-      e.currentTarget.blur();
-    } else if (e.key === "Tab" && onStep) {
-      if (!keep()) e.preventDefault();
-      else if (onStep(e.shiftKey ? "up" : "down")) e.preventDefault();
-    } else if (e.key === "Enter" || e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      if (keep()) onStep?.(e.key === "ArrowUp" ? "up" : "down");
-    }
-  };
-
-  return (
-    <input
-      className={ring ? `${scheduleStyles.box} ${ring}` : scheduleStyles.box}
-      inputMode="numeric"
-      aria-label={label}
-      aria-invalid={bad || undefined}
-      data-slot={slot}
-      value={text}
-      onFocus={(e) => e.currentTarget.select()}
-      onChange={(e) => {
-        setDraft(e.target.value);
-        refuse(null);
-      }}
-      onBlur={() => {
-        if (escaped.current) {
-          escaped.current = false;
-          return;
-        }
-        if (!commit()) {
-          settle();
-          afterClick(() => refuse(why));
-        }
-      }}
-      onKeyDown={onKeyDown}
-    />
+/** How one row of the cash flow table is worked out, with the figures of one month. */
+export function explainRow(row: CashRow, months: readonly CashMonth[], terms: PaymentTerms): How {
+  const peak = months.reduce<CashMonth | undefined>(
+    (most, m) => (most === undefined || m.costCents > most.costCents ? m : most),
+    undefined,
   );
+  const how = (word: string, text: string, lines: (m: CashMonth) => HowLine[]): How => ({
+    word,
+    text,
+    month: peak?.month ?? null,
+    lines: peak ? lines(peak) : [],
+  });
+  const { overheadPercent, profitPercent, advancePercent, retentionPercent } = terms;
+
+  switch (row) {
+    case "cost":
+      return how(
+        "BOQ by date",
+        "The BOQ money of the work done in a month. The amount of each activity is spread over its days in the Schedule.",
+        (m) => [{ label: "Cost out", cents: m.costCents, total: true }],
+      );
+    case "certified":
+      return how(
+        "Cost + markup",
+        "The price of the work done in a month: its cost with overhead and profit added. The client approves this amount.",
+        (m) => {
+          const overhead = roundCents((m.costCents * overheadPercent) / 100);
+          return [
+            { label: "Cost out", cents: m.costCents },
+            { label: `+ ${overheadPercent}% overhead`, cents: overhead },
+            {
+              label: `+ ${profitPercent}% profit`,
+              cents: m.certifiedCents - m.costCents - overhead,
+            },
+            { label: "Certified", cents: m.certifiedCents, total: true },
+          ];
+        },
+      );
+    case "retention":
+      return how(
+        `${retentionPercent}% held`,
+        `The part of each certified amount the client keeps back. All of it is paid ${terms.retentionMonths} months after the last payment of the work.`,
+        (m) => [
+          { label: "Certified", cents: m.certifiedCents },
+          { label: `${retentionPercent}% held`, cents: m.retentionCents, total: true },
+        ],
+      );
+    case "recovery":
+      return how(
+        `${advancePercent}% back`,
+        `The client pays ${advancePercent}% of the price before the work starts, then takes it back from each certified amount.`,
+        (m) => [
+          { label: "Certified", cents: m.certifiedCents },
+          { label: `${advancePercent}% taken back`, cents: m.recoveryCents, total: true },
+        ],
+      );
+    case "received":
+      return how(
+        later(terms.payDelayMonths),
+        "The money that comes in: the certified amount less what is held and taken back. The advance comes in at the start and the retention at the end.",
+        (m) => [
+          { label: "Certified", cents: m.certifiedCents },
+          { label: "− Retention held", cents: m.retentionCents },
+          { label: "− Advance recovered", cents: m.recoveryCents },
+          {
+            label: `Paid for this work, ${later(terms.payDelayMonths).toLowerCase()}`,
+            cents: m.certifiedCents - m.retentionCents - m.recoveryCents,
+            total: true,
+          },
+        ],
+      );
+    case "balance":
+      return how(
+        "In minus out",
+        "All the money received so far less all the money spent so far. Below zero is money you must find yourself.",
+        (m) => [
+          { label: "Received so far", cents: m.receivedToDateCents },
+          { label: "− Cost so far", cents: m.costToDateCents },
+          { label: "Balance", cents: m.balanceCents, total: true },
+        ],
+      );
+  }
 }

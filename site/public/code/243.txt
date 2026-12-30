@@ -1,70 +1,71 @@
-"use client";
-
-import Link from "next/link";
-import { useEffect, useRef } from "react";
-import list from "@/web/ui/list.module.css";
-import styles from "./ProjectTabs.module.css";
-
-export type ProjectTab =
-  "boq" | "resources" | "schedule" | "manpower" | "budget" | "cashflow" | "earned" | "reports";
-
-const TABS: ReadonlyArray<{ tab: ProjectTab; label: string; path: string }> = [
-  { tab: "boq", label: "BOQ", path: "" },
-  { tab: "resources", label: "Resource loading", path: "/resources" },
-  { tab: "schedule", label: "Schedule", path: "/schedule" },
-  { tab: "manpower", label: "Manpower", path: "/manpower" },
-  { tab: "budget", label: "Budget", path: "/budget" },
-  { tab: "cashflow", label: "Cash flow", path: "/cashflow" },
-  { tab: "earned", label: "EVM", path: "/earned" },
-  { tab: "reports", label: "Reports", path: "/reports" },
-];
-
-interface Props {
-  projectId: string;
-  active: ProjectTab;
-  /** True while the screen holds changes that are not saved: the other tabs ask for Save or Cancel first. */
-  locked: boolean;
-  onLocked: () => void;
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--gutter) 0;
 }
 
-/** The pages of one project: the BOQ, then the pages that are worked out from it. */
-export function ProjectTabs({ projectId, active, locked, onLocked }: Props) {
-  const nav = useRef<HTMLElement>(null);
-  // on a phone the row slides: the open page's tab starts in sight (the window is left where it is)
-  useEffect(() => {
-    const row = nav.current;
-    const here = row?.querySelector<HTMLElement>('[aria-pressed="true"]');
-    if (!row || !here) return;
-    const hidden = here.offsetLeft + here.offsetWidth - row.clientWidth;
-    if (hidden > 0) row.scrollLeft = hidden + here.offsetWidth / 2;
-  }, [active]);
+/* a phone: one row that slides sideways, so the page starts higher (decision 128) */
+@media (max-width: 599px) {
+  .tabs {
+    position: relative;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    /* room for the focus ring, which the sliding row would cut */
+    padding-block: var(--space-2) 4px;
+  }
 
-  return (
-    <nav ref={nav} className={styles.tabs} aria-label="Project pages">
-      {TABS.map(({ tab, label, path }) => {
-        const here = tab === active;
-        if (here || locked)
-          return (
-            <button
-              key={tab}
-              type="button"
-              className={list.chip}
-              aria-pressed={here}
-              onClick={here ? undefined : onLocked}
-            >
-              {label}
-            </button>
-          );
-        return (
-          <Link
-            key={tab}
-            className={`${list.chip} ${styles.link}`}
-            href={`/projects/${projectId}${path}`}
-          >
-            {label}
-          </Link>
-        );
-      })}
-    </nav>
-  );
+  .tabs > * {
+    flex: none;
+  }
+}
+
+/* a computer: a narrow strip, the words standing and read from the bottom up (decision 142) */
+@media (min-width: 600px) {
+  .tabs {
+    position: sticky;
+    top: 0;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: center;
+    width: 44px;
+    max-height: 100dvh;
+    overflow-y: auto;
+    padding: var(--space-2) 0;
+  }
+
+  .tabs > button,
+  .tabs > a {
+    display: inline-flex;
+    flex: none;
+    justify-content: center;
+    align-items: center;
+    width: 30px;
+    min-height: 0;
+    padding: var(--space-3) 0;
+    white-space: nowrap;
+    writing-mode: vertical-rl;
+    rotate: 180deg;
+  }
+}
+
+/* a window too low for the seven words: less room around each */
+@media (min-width: 600px) and (max-height: 699px) {
+  .tabs {
+    gap: var(--space-1);
+  }
+
+  /* not padding-block: in an upright box that is the left and the right */
+  .tabs > button,
+  .tabs > a {
+    padding: var(--space-2) 0;
+  }
+}
+
+/* a link looks like the button of the page it is next to */
+.link {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
 }

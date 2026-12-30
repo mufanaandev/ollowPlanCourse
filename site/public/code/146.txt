@@ -1,78 +1,22 @@
-import "server-only";
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { activitiesOf, validateSheet, type Sheet } from "@/core/sheet";
+import { InvalidInputError } from "./errors";
 
-// Time-based one-time codes (RFC 6238): 6 digits, 30 seconds, HMAC-SHA1, as authenticator apps use.
-const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-const STEP_MS = 30_000;
-
-export function base32Encode(bytes: Uint8Array): string {
-  let bits = 0;
-  let value = 0;
-  let out = "";
-  for (const byte of bytes) {
-    value = ((value << 8) | byte) & 0xfff;
-    bits += 8;
-    while (bits >= 5) {
-      bits -= 5;
-      out += ALPHABET[(value >>> bits) & 31];
-    }
+/**
+ * The rules for replacing a saved sheet (the Library's or a project's): it must be usable, an
+ * activity code that exists never changes, and the next code never goes back. The codes are given
+ * by the server's rules, never by the browser. Throws InvalidInputError with a plain message.
+ */
+export function checkSheetChange(saved: Sheet, next: Sheet): void {
+  const was = new Map(activitiesOf(saved).map((a) => [a.id, a.code]));
+  for (const a of activitiesOf(next))
+    if (was.has(a.id) && was.get(a.id) !== a.code)
+      throw new InvalidInputError("An activity code cannot be changed");
+  try {
+    validateSheet(next, saved);
+  } catch (error) {
+    if (error instanceof RangeError) throw new InvalidInputError(error.message);
+    throw error;
   }
-  if (bits > 0) out += ALPHABET[(value << (5 - bits)) & 31];
-  return out;
+  if (next.nextCode < saved.nextCode)
+    throw new InvalidInputError("The next activity code cannot go back");
 }
-
-export function base32Decode(text: string): Buffer {
-  let bits = 0;
-  let value = 0;
-  const out: number[] = [];
-  for (const char of text) {
-    const index = ALPHABET.indexOf(char);
-    if (index < 0) throw new Error("Not base32");
-    value = ((value << 5) | index) & 0xfff;
-    bits += 5;
-    if (bits >= 8) {
-      bits -= 8;
-      out.push((value >>> bits) & 255);
-    }
-  }
-  return Buffer.from(out);
-}
-
-export const newSecret = (): string => base32Encode(randomBytes(20));
-
-export const stepAt = (time: number): number => Math.floor(time / STEP_MS);
-
-export function codeAt(secret: string, step: number): string {
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(step));
-  const hmac = createHmac("sha1", base32Decode(secret)).update(counter).digest();
-  const offset = hmac[hmac.length - 1] & 15;
-  const number = (hmac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000;
-  return String(number).padStart(6, "0");
-}
-
-/** The time step the code belongs to (one step either side for clock drift), or null. */
-export function matchStep(secret: string, code: string, time = Date.now()): number | null {
-  if (!/^\d{6}$/.test(code)) return null;
-  const now = stepAt(time);
-  for (const step of [now, now - 1, now + 1])
-    if (timingSafeEqual(Buffer.from(codeAt(secret, step)), Buffer.from(code))) return step;
-  return null;
-}
-
-export function otpauthUri(secret: string, email: string): string {
-  const label = encodeURIComponent(`Ollow Plan:${email}`);
-  return `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent("Ollow Plan")}`;
-}
-
-/** Recovery codes are shown once; only their hashes are kept. */
-export function newRecoveryCodes(count = 10): string[] {
-  return Array.from({ length: count }, () =>
-    base32Encode(randomBytes(10)).match(/.{4}/g)!.join("-"),
-  );
-}
-
-export const recoveryHash = (code: string): string =>
-  createHash("sha256")
-    .update(code.toUpperCase().replace(/[^A-Z2-7]/g, ""))
-    .digest("hex");

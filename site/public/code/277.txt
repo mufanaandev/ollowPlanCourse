@@ -1,24 +1,34 @@
-.box {
-  width: min(360px, calc(100vw - 2 * var(--gutter)));
-  margin: auto;
-  padding: var(--space-6);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
-  background: var(--panel);
-  color: var(--text-strong);
+// A press that is under way, so a blur caused by the keyboard can be told from one caused by a click.
+let pressed = false;
+if (typeof window !== "undefined") {
+  window.addEventListener("pointerdown", () => (pressed = true), true);
+  const release = () => setTimeout(() => (pressed = false));
+  window.addEventListener("pointerup", release, true);
+  window.addEventListener("pointercancel", release, true);
 }
 
-.box::backdrop {
-  background: var(--backdrop);
-}
-
-.text {
-  margin: 0 0 var(--space-6);
-  font-size: var(--type-l);
-}
-
-.actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
+/**
+ * Runs when the click that is under way arrives. A message shown while the button is still down
+ * would move the rows under the pointer; heard on the way down, as a cell stops the click on its
+ * way up. With no press under way (the box was left with Tab or Enter) there is nothing to wait
+ * for and it runs at once, or it would show at some later click. A press that ends without a click
+ * (dragged away) runs it too, when the pointer is released.
+ */
+export function afterClick(run: () => void): void {
+  if (!pressed) {
+    run();
+    return;
+  }
+  let done = false;
+  const once = () => {
+    if (done) return;
+    done = true;
+    window.removeEventListener("click", once, true);
+    window.removeEventListener("pointerup", later, true);
+    run();
+  };
+  // the click follows the release at once; a release without a click comes here after it
+  const later = () => setTimeout(once);
+  window.addEventListener("click", once, true);
+  window.addEventListener("pointerup", later, true);
 }

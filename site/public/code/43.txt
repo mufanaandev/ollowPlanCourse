@@ -1,45 +1,14 @@
-import { connection } from "next/server";
-import { requirePageUser } from "@/server/page-auth";
-import { lastReportHeader, listProjects } from "@/server/projects";
-import { changedAgo, formatMoney } from "@/core/format";
-import { Kpis } from "@/web/ui/Kpis";
-import { ProjectsScreen } from "@/web/screens/projects/ProjectsScreen";
+import Link from "next/link";
+import styles from "@/web/ui/Fallback.module.css";
 
-export default async function ProjectsPage() {
-  await connection(); // the list changes per request: never prerender it
-  const user = await requirePageUser("/");
-  const projects = await listProjects(user.id);
-  const header = await lastReportHeader(user.id);
-  const now = new Date();
-
-  const total = projects.reduce((sum, p) => sum + p.totalCents, 0);
-  const lastChange = projects.reduce<string | null>(
-    (latest, p) => (latest === null || p.updatedAt > latest ? p.updatedAt : latest),
-    null,
-  );
-
+/** A wrong address. It says nothing about who is signed in or what the app is made of. */
+export default function NotFound() {
   return (
-    <ProjectsScreen
-      projects={projects}
-      header={header}
-      now={now.toISOString()}
-      figures={
-        <Kpis
-          items={[
-            { label: "Projects", value: projects.length },
-            {
-              label: "Total value",
-              wide: true,
-              value: total === 0 ? "—" : formatMoney(total),
-            },
-            {
-              label: "Last change",
-              value: lastChange ? changedAgo(lastChange, now) : "—",
-              wide: true,
-            },
-          ]}
-        />
-      }
-    />
+    <main className={styles.page}>
+      <h1 className={styles.title}>Page not found</h1>
+      <Link className={styles.home} href="/">
+        Home
+      </Link>
+    </main>
   );
 }

@@ -1,78 +1,18 @@
-import { defineConfig, globalIgnores } from "eslint/config";
-import nextVitals from "eslint-config-next/core-web-vitals";
-import nextTs from "eslint-config-next/typescript";
+Copyright (c) 2026 Mukhtar. All rights reserved.
 
-// Where each folder may look (see "Folders" in README.md). A wrong import fails the lint.
-const forbid = (message, ...group) => ({
-  "no-restricted-imports": ["error", { patterns: [{ group, message }] }],
-});
+For your security, download this project only from
+https://github.com/mufanaandev/ollow-plan-course. A copy from anywhere else may
+have been changed and can harm your computer or your data.
+You may use it, including for your own work, and change your own copy. You may
+share the link.
 
-const eslintConfig = defineConfig([
-  ...nextVitals,
-  ...nextTs,
-  // Override default ignores of eslint-config-next.
-  globalIgnores([
-    // Default ignores of eslint-config-next:
-    ".next/**",
-    "out/**",
-    "build/**",
-    "next-env.d.ts",
-  ]),
-  {
-    // core is plain logic: no screens, no database, no framework
-    files: ["src/core/**/*.{ts,tsx}"],
-    rules: forbid(
-      "core is plain logic: it does not import web, server, app, React, Next.js, MongoDB or Zod",
-      "@/web",
-      "@/web/*",
-      "@/server",
-      "@/server/*",
-      "@/app",
-      "@/app/*",
-      "**/web/**",
-      "**/server/**",
-      "**/app/**",
-      "react",
-      "react-dom",
-      "next",
-      "next/*",
-      "mongodb",
-      "server-only",
-      "zod",
-    ),
-  },
-  {
-    // web is what the browser runs: it never reaches the server code or the database, and it never
-    // takes the ready BOQ (the whole sheet), which stays on the server
-    files: ["src/web/**/*.{ts,tsx}"],
-    rules: forbid(
-      "web runs in the browser: it does not import server, app, the database or the ready BOQ (share a type through core)",
-      "@/server",
-      "@/server/*",
-      "@/app",
-      "@/app/*",
-      "**/server/**",
-      "**/app/**",
-      "mongodb",
-      "server-only",
-      "@/core/library/sheet",
-      "@/core/productivity/defaults",
-    ),
-  },
-  {
-    // server never draws anything (its tests may call the API routes)
-    files: ["src/server/**/*.{ts,tsx}"],
-    ignores: ["**/*.test.ts"],
-    rules: forbid(
-      "server does not import web or app",
-      "@/web",
-      "@/web/*",
-      "@/app",
-      "@/app/*",
-      "**/web/**",
-      "**/app/**",
-    ),
-  },
-]);
+You may not copy, publish, share, sell or redistribute the project or any part
+of it, changed or unchanged, or use the name Ollow Plan for another product,
+without written permission from the author.
 
-export default eslintConfig;
+The project is provided as is, without warranty of any kind. Check all
+quantities, costs and schedules before relying on them. The author is not liable
+for any loss, damage or harm caused by its use, changes or misuse, or by copies
+obtained from anywhere else.
+
+Third party software and pictures keep their own licences.

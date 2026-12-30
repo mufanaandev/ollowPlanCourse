@@ -1,126 +1,79 @@
-import { formatDate } from "@/core/format";
-import { nearestDay } from "@/core/manpower";
-import {
-  earnedRows,
-  earnedTotals,
-  inWorkOrder,
-  plannedCurve,
-  progressPoints,
-  snapshotFor,
-  type EarnedActivity,
-} from "@/core/earned";
-import type { IsoDate } from "@/core/engine/calendar";
-import { dollars } from "./format";
+import { monthlyCosts, budgetByDay, budgetByPeriod } from "@/core/budget";
+import { cashFlow } from "@/core/engine";
+import { formatNumber } from "@/core/format";
+import { dollars, monthName } from "./format";
 import { leftOutNotes, planOf, scheduledCosts } from "./plan";
-import { REPORT_INFO, type ReportData, type ReportInput } from "./types";
+import { REPORT_INFO, type Cell, type ReportData, type ReportInput } from "./types";
 
-const index = (value: number | null): number | null =>
-  value === null ? null : Math.round(value * 100) / 100;
-
-/** Earned value at the status date: what was planned, earned and spent, activity by activity, and the indexes. */
-export function earnedReport(input: ReportInput, today: IsoDate): ReportData {
-  const { progress } = input;
+/** Cash flow: what the work costs each month, what the client pays and when, and the money the contractor carries. */
+export function cashflowReport(input: ReportInput): ReportData {
   const plan = planOf(input);
   const { items, skipped } = scheduledCosts(input.sheet, plan);
-  const found = inWorkOrder(items);
-  const axis = plan.axis;
-  const chosen =
-    nearestDay(
-      axis.map((date) => ({ date, total: 0 })),
-      progress.statusDate ?? today,
-    ) ??
-    axis[0] ??
-    "";
-  const { snapshot } = snapshotFor(progress, chosen);
-  const activities: EarnedActivity[] = found.map((a) => ({
-    id: a.id,
-    name: a.name,
-    cents: a.cents,
-    dates: a.dates,
-    donePercent: snapshot.done[a.id] ?? 0,
-    actualCents: (snapshot.actual[a.id] ?? 0) * 100,
-  }));
-  const rows = earnedRows(activities, chosen);
-  const totals = earnedTotals(rows);
-  const planned = plannedCurve(axis, activities);
-  const points = progressPoints(
-    progress,
-    axis,
-    Object.fromEntries(found.map((a) => [a.id, a.cents])),
-  );
+  const costs = monthlyCosts(budgetByPeriod(budgetByDay(plan.axis, items), "month"));
+  const terms = input.payment;
+  const flow = cashFlow(costs, terms);
+  const months = flow.months;
+  const costTotal = costs.reduce((s, c) => s + c.costCents, 0);
+  const lastPaid = [...months].reverse().find((m) => m.receivedCents > 0);
 
-  const measures = (r: (typeof rows)[number] | typeof totals) => [
-    r.budgetCents,
-    r.plannedCents,
-    r.earnedCents,
-    r.actualCents,
-    r.scheduleVarianceCents,
-    r.costVarianceCents,
-  ];
-  const indexes = (r: (typeof rows)[number]) => [index(r.spi), index(r.cpi)];
-  // the total says an index only when enough is planned or earned for it, as the page does
-  const totalIndexes = [
-    totals.spiReliable ? index(totals.spi) : null,
-    totals.cpiReliable ? index(totals.cpi) : null,
-  ];
+  const line = (
+    label: string,
+    pick: (m: (typeof months)[number]) => number,
+    style: "plain" | "total" = "plain",
+  ) => {
+    const values = months.map(pick);
+    const sum = values.reduce((a, b) => a + b, 0);
+    const cells: Cell[] = [
+      label,
+      style === "total" ? null : sum,
+      ...values.map((v) => (v === 0 && style === "plain" ? null : v)),
+    ];
+    return { style, cells };
+  };
+  const plural = (n: number, word: string) => `${formatNumber(n, 0)} ${word}${n === 1 ? "" : "s"}`;
+
   return {
-    kind: "earned",
-    title: REPORT_INFO.earned.title,
-    landscape: REPORT_INFO.earned.landscape,
-    statusDate: chosen === "" ? null : chosen,
+    kind: "cashflow",
+    title: REPORT_INFO.cashflow.title,
+    landscape: REPORT_INFO.cashflow.landscape,
+    statusDate: null,
     figures: [
-      { label: "Budget", value: dollars(totals.budgetCents) },
-      { label: "Status date", value: chosen ? formatDate(chosen) : "" },
-      { label: "Planned", value: dollars(totals.plannedCents) },
-      { label: "Earned", value: dollars(totals.earnedCents) },
-      { label: "Actual cost", value: dollars(totals.actualCents) },
-      {
-        label: "Forecast at finish",
-        value: totals.forecastCents === null ? "Needs 10% earned" : dollars(totals.forecastCents),
-      },
+      { label: "Price", value: dollars(flow.priceCents) },
+      { label: "Cost", value: dollars(costTotal) },
+      { label: "Most to carry", value: dollars(flow.neededCents) },
+      { label: "Short in", value: flow.neededMonth ? monthName(flow.neededMonth) : "Never" },
+      { label: "Last payment", value: lastPaid ? monthName(lastPaid.month) : "" },
+      { label: "Paid after", value: plural(terms.payDelayMonths, "month") },
     ],
     chart:
-      axis.length === 0
+      months.length === 0
         ? null
         : {
-            kind: "curves",
-            dates: axis,
-            planned: planned.map((c) => c / 100),
-            points: points.map((p) => ({
-              date: p.date,
-              earned: p.earnedCents / 100,
-              actual: p.actualCents / 100,
-            })),
+            kind: "cash",
+            labels: months.map((m) => monthName(m.month)),
+            cost: months.map((m) => m.costCents / 100),
+            received: months.map((m) => m.receivedCents / 100),
+            balance: months.map((m) => m.balanceCents / 100),
           },
-    notes: leftOutNotes(skipped),
+    notes: [
+      ...leftOutNotes(skipped),
+      `Overhead ${terms.overheadPercent}%   Profit ${terms.profitPercent}%   Advance ${terms.advancePercent}%`,
+      `Retention ${terms.retentionPercent}%   Paid after ${plural(terms.payDelayMonths, "month")}   Retention back after ${plural(terms.retentionMonths, "month")}`,
+    ],
     table: {
       fixed: 1,
       columns: [
-        { label: "Activity", kind: "text", weight: 26 },
-        { label: "Budget", kind: "dollars", weight: 10 },
-        { label: "Planned", kind: "dollars", weight: 10 },
-        { label: "Earned", kind: "dollars", weight: 10 },
-        { label: "Actual cost", kind: "dollars", weight: 10 },
-        { label: "Schedule variance", kind: "dollars", weight: 11 },
-        { label: "Cost variance", kind: "dollars", weight: 11 },
-        { label: "SPI", kind: "number", weight: 6 },
-        { label: "CPI", kind: "number", weight: 6 },
-        { label: "Done", kind: "percent", weight: 7 },
+        { label: "Item", kind: "text", weight: 20 },
+        { label: "Total", kind: "dollars", weight: 9 },
+        ...months.map((m) => ({ label: monthName(m.month), kind: "dollars" as const, weight: 8 })),
       ],
       rows: [
-        {
-          style: "total" as const,
-          cells: [
-            "Total",
-            ...measures(totals),
-            ...totalIndexes,
-            totals.budgetCents === 0 ? 0 : totals.earnedCents / totals.budgetCents,
-          ],
-        },
-        ...rows.map((r) => ({
-          style: "plain" as const,
-          cells: [r.name, ...measures(r), ...indexes(r), r.donePercent / 100],
-        })),
+        line("Cost out", (m) => m.costCents),
+        line("Certified (price of the work)", (m) => m.certifiedCents),
+        line("Retention held", (m) => m.retentionCents),
+        line("Advance recovered", (m) => m.recoveryCents),
+        line("Received", (m) => m.receivedCents),
+        line("Balance to date", (m) => m.balanceCents, "total"),
       ],
     },
   };

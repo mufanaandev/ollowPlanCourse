@@ -1,28 +1,45 @@
 import { connection } from "next/server";
-import { defaultWorkTypes } from "@/core/productivity/defaults";
 import { requirePageUser } from "@/server/page-auth";
-import { getLibrary } from "@/server/library";
-import { getProductivity } from "@/server/productivity";
-import { getSettings, listWorkers } from "@/server/workers";
-import { allUnits } from "@/core/library/units";
-import { UnitsProvider } from "@/web/ui/UnitsContext";
-import { WorkersProvider } from "@/web/ui/WorkersContext";
-import { ProductivityScreen } from "@/web/screens/productivity/ProductivityScreen";
+import { lastReportHeader, listProjects } from "@/server/projects";
+import { changedAgo, formatMoney } from "@/core/format";
+import { Kpis } from "@/web/ui/Kpis";
+import { ProjectsScreen } from "@/web/screens/projects/ProjectsScreen";
 
-export default async function ProductivityPage() {
-  await connection(); // the Library and the user's changes differ per request: never prerender
-  const user = await requirePageUser("/productivity");
-  const [library, state] = await Promise.all([getLibrary(user.id), getProductivity(user.id)]);
-  const units = allUnits((await getSettings(user.id)).units);
+export default async function ProjectsPage() {
+  await connection(); // the list changes per request: never prerender it
+  const user = await requirePageUser("/");
+  const projects = await listProjects(user.id);
+  const header = await lastReportHeader(user.id);
+  const now = new Date();
+
+  const total = projects.reduce((sum, p) => sum + p.totalCents, 0);
+  const lastChange = projects.reduce<string | null>(
+    (latest, p) => (latest === null || p.updatedAt > latest ? p.updatedAt : latest),
+    null,
+  );
+
   return (
-    <WorkersProvider workers={await listWorkers(user.id)}>
-      <UnitsProvider units={units}>
-        <ProductivityScreen
-          sheet={library.sheet}
-          state={state}
-          defaults={defaultWorkTypes(library.sheet)}
+    <ProjectsScreen
+      projects={projects}
+      header={header}
+      now={now.toISOString()}
+      figures={
+        <Kpis
+          items={[
+            { label: "Projects", value: projects.length },
+            {
+              label: "Total value",
+              wide: true,
+              value: total === 0 ? "—" : formatMoney(total),
+            },
+            {
+              label: "Last change",
+              value: lastChange ? changedAgo(lastChange, now) : "—",
+              wide: true,
+            },
+          ]}
         />
-      </UnitsProvider>
-    </WorkersProvider>
+      }
+    />
   );
 }

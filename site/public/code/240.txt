@@ -1,44 +1,151 @@
 "use client";
 
-import { type ReactNode, type RefObject, useEffect, useRef } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { afterClick } from "@/web/ui/afterClick";
 import styles from "./sheet.module.css";
 
+/** The columns of a line that are typed in the table. */
+export type CellColumn = "qty" | "rate";
+
+/** Which cell is being typed: one column of one line. */
+export interface CellKey {
+  activityId: string;
+  lineId: string;
+  column: CellColumn;
+}
+
+/** What the rows need to type a number in the table, like a spreadsheet cell. */
+export interface CellControl {
+  active: CellKey | null;
+  open: (key: CellKey) => void;
+  /** Gives the new value; false when the sheet refused it. */
+  commit: (key: CellKey, value: number) => boolean;
+  /** To the same column of the next line (1) or the one before (-1); the cell closes at the ends. */
+  move: (key: CellKey, step: 1 | -1) => void;
+  close: () => void;
+  /** Says on the screen why a typed number was not kept; null takes the words away. */
+  refuse: (why: string | null) => void;
+}
+
 interface Props {
-  frame: RefObject<HTMLDivElement | null>;
-  /** The titles of the columns that slide, after Ref and Description. */
-  children: ReactNode;
-  /** The widths of a page's own columns, when they are not the BOQ's. */
-  className?: string;
+  /** The stored value, to see whether typing changed it. */
+  value: number;
+  /** How the value reads when the cell is closed. */
+  shown: ReactNode;
+  /** The text the open cell starts with. */
+  text: string;
+  /** The typed text as a value; undefined when it is not a valid number for this column. */
+  parse: (text: string) => number | undefined;
+  /** What the user is told when `parse` gives nothing. */
+  refusal: string;
+  onRefuse: (why: string | null) => void;
+  label: string;
+  active: boolean;
+  onOpen: () => void;
+  onCommit: (value: number) => boolean;
+  onMove: (step: 1 | -1) => void;
+  onClose: () => void;
 }
 
 /**
- * The column titles of a wide table on a phone. The table scrolls sideways in its frame while the
- * page scrolls down, so its own titles cannot stick to the window: this strip does, and follows the
- * frame sideways. The table keeps its titles for a screen reader.
+ * A number of a line, typed where it is shown. A click opens the cell with its text selected;
+ * Enter, Tab and the arrows keep the number and go to the next or the previous line, Escape leaves it
+ * as it was. Text that is not a number does not leave the cell by a key; a click away drops it.
  */
-export function PhoneHead({ frame, children, className }: Props) {
-  const track = useRef<HTMLDivElement>(null);
+export function NumberCell(props: Props) {
+  if (!props.active)
+    return (
+      <button
+        type="button"
+        className={styles.qtyShow}
+        tabIndex={-1}
+        aria-label={`${props.label}: type here`}
+        onClick={(e) => {
+          e.stopPropagation();
+          props.onOpen();
+        }}
+      >
+        {props.shown}
+      </button>
+    );
+  return <NumberInput {...props} />;
+}
+
+function NumberInput(props: Props) {
+  const { value, text: start, parse, refusal, onRefuse, label, onCommit, onMove, onClose } = props;
+  const field = useRef<HTMLInputElement>(null);
+  const [text, setText] = useState(start);
+  const [bad, setBad] = useState(false);
+  // a key that leaves the cell also makes it lose focus: only the first of the two counts
+  const left = useRef(false);
 
   useEffect(() => {
-    const from = frame.current;
-    if (!from) return;
-    const follow = () => {
-      if (track.current) track.current.style.transform = `translateX(-${from.scrollLeft}px)`;
-    };
-    follow();
-    from.addEventListener("scroll", follow, { passive: true });
-    return () => from.removeEventListener("scroll", follow);
-  }, [frame]);
+    field.current?.focus({ preventScroll: true });
+    field.current?.select();
+    field.current?.scrollIntoView({ block: "nearest" });
+  }, []);
+
+  /** True when the cell may be left: the number was kept, or it did not change. */
+  const keep = (): boolean => {
+    const typed = parse(text);
+    if (typed === undefined) {
+      setBad(true);
+      return false;
+    }
+    return typed === value || onCommit(typed);
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      left.current = true;
+      onRefuse(null);
+      onClose();
+      return;
+    }
+    const step =
+      e.key === "Enter" || e.key === "Tab"
+        ? e.shiftKey
+          ? -1
+          : 1
+        : e.key === "ArrowDown"
+          ? 1
+          : e.key === "ArrowUp"
+            ? -1
+            : 0;
+    if (step === 0) return;
+    e.preventDefault();
+    if (!keep()) {
+      onRefuse(refusal);
+      return;
+    }
+    left.current = true;
+    onMove(step);
+  };
 
   return (
-    <div className={`${styles.phoneHead} ${className ?? ""}`} aria-hidden>
-      <span className={styles.headRef}>Ref</span>
-      <span className={styles.headText}>Description</span>
-      <div className={styles.headMoving}>
-        <div ref={track} className={styles.headTrack}>
-          {children}
-        </div>
-      </div>
-    </div>
+    <input
+      ref={field}
+      className={styles.qtyInput}
+      type="text"
+      inputMode="decimal"
+      aria-label={label}
+      aria-invalid={bad ? true : undefined}
+      value={text}
+      onChange={(e) => {
+        setText(e.target.value);
+        setBad(false);
+        onRefuse(null);
+      }}
+      onKeyDown={onKeyDown}
+      onClick={(e) => e.stopPropagation()}
+      onBlur={() => {
+        if (left.current) return;
+        left.current = true;
+        // a number is kept when the user clicks away; text that is not a number is dropped, and said
+        if (!keep()) afterClick(() => onRefuse(refusal));
+        onClose();
+      }}
+    />
   );
 }

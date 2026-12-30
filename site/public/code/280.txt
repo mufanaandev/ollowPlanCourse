@@ -1,173 +1,112 @@
-import type { ChangeEventHandler, ReactNode } from "react";
-import { CURRENCY_SIGN } from "@/core/format";
-import styles from "./fields.module.css";
-
-interface FieldProps {
-  label: string;
-  /** Shown under the field when the server refused it. */
-  error?: string;
-  children: ReactNode;
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
 }
 
-/** A label above a control. One word for one thing: the label is the only text. */
-export function Field({ label, error, children }: FieldProps) {
-  return (
-    <label className={styles.field}>
-      <span className={styles.label}>{label}</span>
-      {children}
-      {error ? (
-        <span className={styles.error} role="alert">
-          {error}
-        </span>
-      ) : null}
-    </label>
-  );
+.label {
+  color: var(--accent);
+  font-size: var(--type-s);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
 }
 
-interface TextFieldProps {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  error?: string;
-  maxLength?: number;
-  autoFocus?: boolean;
-  /** Says "Optional" inside the empty field. */
-  optional?: boolean;
-  /** Said inside the empty field instead of "Optional": where the value then comes from. */
-  placeholder?: string;
-  /** A number: decimal keyboard, monospace, aligned right. */
-  numeric?: boolean;
-  /** An amount of money: a number with the currency sign in the field. */
-  money?: boolean;
+.input,
+.stepValue {
+  height: var(--field-height);
+  width: 100%;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: var(--type-field);
 }
 
-export function TextField(props: TextFieldProps) {
-  const { label, value, onChange, error, maxLength, autoFocus, optional, placeholder, money } =
-    props;
-  const numeric = props.numeric || money;
-  const input = (
-    <input
-      className={numeric ? `${styles.input} ${styles.numeric}` : styles.input}
-      type="text"
-      inputMode={numeric ? "decimal" : undefined}
-      value={value}
-      placeholder={placeholder ?? (optional ? "Optional" : undefined)}
-      maxLength={maxLength}
-      autoFocus={autoFocus}
-      aria-invalid={error ? true : undefined}
-      onChange={(e) => onChange(e.target.value)}
-    />
-  );
-  return (
-    <Field label={label} error={error}>
-      {money ? (
-        <span className={styles.money}>
-          <span className={styles.sign} aria-hidden="true">
-            {CURRENCY_SIGN}
-          </span>
-          {input}
-        </span>
-      ) : (
-        input
-      )}
-    </Field>
-  );
+.mono {
+  font-family: var(--font-mono);
 }
 
-interface SelectFieldProps {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  options: readonly { value: string; label: string }[];
-  error?: string;
+.input:focus-visible,
+.stepValue:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
 }
 
-export function SelectField({ label, value, onChange, options, error }: SelectFieldProps) {
-  return (
-    <Field label={label} error={error}>
-      <select
-        className={styles.input}
-        value={value}
-        aria-invalid={error ? true : undefined}
-        onChange={(e) => onChange(e.target.value)}
-      >
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-    </Field>
-  );
+.input[aria-invalid="true"],
+.stepValue[aria-invalid="true"] {
+  border-color: var(--danger);
 }
 
-interface DateFieldProps {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  error?: string;
+.error {
+  color: var(--danger-text);
+  font-size: var(--type-s);
 }
 
-export function DateField({ label, value, onChange, error }: DateFieldProps) {
-  return (
-    <Field label={label} error={error}>
-      <input
-        className={`${styles.input} ${styles.mono}`}
-        type="date"
-        value={value}
-        aria-invalid={error ? true : undefined}
-        onChange={(e) => onChange(e.target.value)}
-      />
-    </Field>
-  );
+.stepper {
+  display: grid;
+  grid-template-columns: var(--field-height) 1fr var(--field-height);
 }
 
-interface StepperFieldProps {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  onChange: (value: number) => void;
-  error?: string;
+.stepValue {
+  text-align: center;
+  border-radius: 0;
+  border-left: 0;
+  border-right: 0;
 }
 
-/** A whole number with minus and plus buttons; typing works too. */
-export function StepperField({ label, value, min, max, onChange, error }: StepperFieldProps) {
-  const clamp = (n: number) => Math.min(max, Math.max(min, Math.round(n)));
-  const onType: ChangeEventHandler<HTMLInputElement> = (e) => {
-    const n = Number(e.target.value);
-    if (e.target.value !== "" && Number.isFinite(n)) onChange(clamp(n));
-  };
-  return (
-    <Field label={label} error={error}>
-      <span className={styles.stepper}>
-        <button
-          type="button"
-          className={styles.stepButton}
-          aria-label={`${label}: less`}
-          disabled={value <= min}
-          onClick={() => onChange(clamp(value - 1))}
-        >
-          −
-        </button>
-        <input
-          className={`${styles.stepValue} ${styles.mono}`}
-          type="text"
-          inputMode="numeric"
-          value={value}
-          aria-invalid={error ? true : undefined}
-          onChange={onType}
-        />
-        <button
-          type="button"
-          className={styles.stepButton}
-          aria-label={`${label}: more`}
-          disabled={value >= max}
-          onClick={() => onChange(clamp(value + 1))}
-        >
-          +
-        </button>
-      </span>
-    </Field>
-  );
+.stepButton {
+  height: var(--field-height);
+  border: 1px solid var(--line-strong);
+  background: var(--row-alt);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: var(--type-xl);
+  cursor: pointer;
+}
+
+.stepButton:first-child {
+  border-radius: var(--radius) 0 0 var(--radius);
+}
+
+.stepButton:last-child {
+  border-radius: 0 var(--radius) var(--radius) 0;
+}
+
+.stepButton:disabled {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.stepButton:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.numeric {
+  font-family: var(--font-mono);
+  text-align: right;
+}
+
+.money {
+  display: block;
+  position: relative;
+}
+
+.sign {
+  position: absolute;
+  top: 50%;
+  left: var(--space-3);
+  transform: translateY(-50%);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--type-m);
+  pointer-events: none;
+}
+
+.money > .input {
+  padding-left: var(--space-6);
 }

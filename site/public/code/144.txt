@@ -1,108 +1,21 @@
 import "server-only";
-import { createHash, randomBytes } from "node:crypto";
-import { getDb, sessionsOf } from "./db";
+import { ObjectId } from "mongodb";
+import { getDb, securityEventsOf, type SecurityEventType } from "./db";
 
-const DAY = 24 * 60 * 60 * 1000;
-export const IDLE_MS = 7 * DAY;
-export const MAX_AGE_MS = 30 * DAY;
-/** "Last seen" is written at most once in this time, not on every request. */
-const TOUCH_MS = 60 * 60 * 1000;
-
-const secure = () => process.env.NODE_ENV === "production";
-export const cookieName = (): string => (secure() ? "__Host-session" : "session");
-
-// only the hash is stored: a copy of the database holds no usable session
-const hashOf = (token: string) => createHash("sha256").update(token).digest("hex");
-
-export async function createSession(
-  userId: string,
-  device?: string,
-  now = new Date(),
-): Promise<string> {
-  const token = randomBytes(32).toString("base64url");
-  await sessionsOf(await getDb()).insertOne({
-    _id: hashOf(token),
-    userId,
-    ...(device ? { device } : {}),
-    lastSeenAt: now,
-    expiresAt: new Date(now.getTime() + MAX_AGE_MS),
+/**
+ * One line about a sign in or a change to an account, so that an attack can be seen
+ * (npm run security-log). Never a password, a code or an e-mail; MongoDB removes it after 180 days.
+ */
+export async function recordEvent(
+  type: SecurityEventType,
+  who: { userId?: string; emailHash?: string; ip?: string | null },
+): Promise<void> {
+  const { ip, ...rest } = who;
+  await securityEventsOf(await getDb()).insertOne({
+    _id: new ObjectId(),
+    at: new Date(),
+    type,
+    ...rest,
+    ...(ip ? { ip } : {}),
   });
-  return token;
-}
-
-/** The user of a live session, or null. */
-export async function sessionUserId(token: string, now = new Date()): Promise<string | null> {
-  const sessions = sessionsOf(await getDb());
-  const session = await sessions.findOne({ _id: hashOf(token) });
-  if (!session || session.expiresAt <= now) return null;
-  const idle = now.getTime() - session.lastSeenAt.getTime();
-  if (idle > IDLE_MS) return null;
-  if (idle > TOUCH_MS)
-    await sessions.updateOne({ _id: session._id }, { $set: { lastSeenAt: now } });
-  return session.userId;
-}
-
-export async function endSession(token: string): Promise<void> {
-  await sessionsOf(await getDb()).deleteOne({ _id: hashOf(token) });
-}
-
-export async function endAllSessions(userId: string): Promise<void> {
-  await sessionsOf(await getDb()).deleteMany({ userId });
-}
-
-/** Ends every session of the user but the caller's own; gives how many ended. */
-export async function endOthers(userId: string, token: string): Promise<number> {
-  const filter = { userId, _id: { $ne: hashOf(token) } };
-  return (await sessionsOf(await getDb()).deleteMany(filter)).deletedCount;
-}
-
-function cookie(value: string, maxAgeSeconds: number): string {
-  const parts = [
-    `${cookieName()}=${value}`,
-    "Path=/",
-    "HttpOnly",
-    "SameSite=Lax",
-    `Max-Age=${maxAgeSeconds}`,
-  ];
-  if (secure()) parts.push("Secure");
-  return parts.join("; ");
-}
-
-export const sessionCookie = (token: string): string => cookie(token, MAX_AGE_MS / 1000);
-export const clearedCookie = (): string => cookie("", 0);
-
-export function tokenFrom(request: Request): string | undefined {
-  const name = `${cookieName()}=`;
-  const found = request.headers
-    .get("cookie")
-    ?.split(";")
-    .map((part) => part.trim())
-    .find((part) => part.startsWith(name));
-  return found?.slice(name.length) || undefined;
-}
-
-/** The user's live sign ins, the latest used first. */
-export async function listSessions(userId: string, token: string | undefined, now = new Date()) {
-  const found = await sessionsOf(await getDb())
-    .find({
-      userId,
-      expiresAt: { $gt: now },
-      lastSeenAt: { $gt: new Date(now.getTime() - IDLE_MS) },
-    })
-    .sort({ lastSeenAt: -1 })
-    .limit(50)
-    .toArray();
-  const own = token ? hashOf(token) : "";
-  return found.map((s) => ({
-    id: s._id,
-    name: s.device ?? "Unknown device",
-    lastSeenAt: s.lastSeenAt.toISOString(),
-    current: s._id === own,
-  }));
-}
-
-/** Ends one sign in of this user, never the caller's own; true when there was one. */
-export async function endOne(userId: string, id: string, token: string): Promise<boolean> {
-  if (id === hashOf(token)) return false;
-  return (await sessionsOf(await getDb()).deleteOne({ _id: id, userId })).deletedCount === 1;
 }

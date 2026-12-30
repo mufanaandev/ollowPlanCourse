@@ -1,142 +1,716 @@
 "use client";
 
-import { createContext, type KeyboardEvent, useContext, useEffect, useRef, useState } from "react";
-import { afterClick } from "@/web/ui/afterClick";
+import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { addCalendarDays, type IsoDate } from "@/core/engine/calendar";
+import {
+  durationKind,
+  linkTypeOf,
+  type DurationKind,
+  type End,
+  type Link,
+  type LinkType,
+} from "@/core/schedule";
+import { ClipName } from "@/web/ui/ClipName";
+import { usePhone } from "@/web/ui/usePhone";
+import { formatAmount, formatDate } from "@/core/format";
+import { IntBox } from "./IntBox";
+import {
+  chartDays,
+  dayMonth,
+  diffDays,
+  edgeScroll,
+  yearBands,
+  ROW,
+  weekBands,
+  weekdayLetter,
+  type Row,
+} from "./model";
+import { routeLink, type Box } from "./arrows";
 import styles from "./schedule.module.css";
 
-/** Says on the screen why a typed number was not kept; null takes the words away. */
-export const Refusals = createContext<(why: string | null) => void>(() => {});
+export const MIN_DAY_PX = 6;
+export const MAX_DAY_PX = 48;
+/** Days a press of Left or Right moves the chart. */
+const KEY_SCROLL_DAYS = 7;
+/** Days of empty chart before the day the project starts; the chart may begin in the middle of a week. */
+const LEAD_DAYS = 2;
+/** The colour columns at the left, one for the project, one for the group, one for the part. */
+const STRIP_COLORS = ["var(--wbs-project)", "var(--wbs-1)", "var(--wbs-mid)"];
 
-interface Props {
-  value: number | null;
-  min: number;
-  max: number;
-  /** An empty box gives null (a duration cleared); without it an empty box is refused. */
-  allowEmpty?: boolean;
-  label: string;
-  onCommit: (value: number | null) => void;
-  /** Enter, Tab and the arrows ask for the box under or over this one; true when the focus moved. */
-  onStep?: (step: "down" | "up") => boolean;
-  /** The place of the box in its column, so the next box can be found. */
-  slot?: string;
-  /** A class that rings the box: who filled the number. */
-  ring?: string;
-  /** A faint number shown while the box is empty. */
-  hint?: number;
-  /** Called when the box is left with a text that is not accepted (it goes back to the old number). */
-  onReject?: () => void;
+/** The colour columns of the levels above a row, side by side with no gap; nothing after them. */
+function strips(depth: number, width: number): string | undefined {
+  if (depth <= 0) return undefined;
+  const parts: string[] = [];
+  for (let k = 0; k < depth; k += 1)
+    parts.push(`${STRIP_COLORS[k]} ${k * width}px ${(k + 1) * width}px`);
+  parts.push(`transparent ${depth * width}px`);
+  return `linear-gradient(to right, ${parts.join(", ")})`;
 }
 
-/** The whole number in a text, or null for an empty text, or undefined when it is not a number in range. */
-export function parseWhole(text: string, min: number, max: number): number | null | undefined {
-  const t = text.trim();
-  if (t === "") return null;
-  if (!/^-?\d{1,5}$/.test(t)) return undefined;
-  const n = Number(t);
-  return n >= min && n <= max ? n : undefined;
+/** The widths of the table columns, in the order of the header. */
+/**
+ * The widths of the table of one layout. A computer: a colour column as wide as a row is high. A
+ * phone (decision 133): narrow colour columns, and no Activity ID or Man Days, so the name and the
+ * Duration are in sight at once.
+ */
+function layoutOf(phone: boolean) {
+  const strip = phone ? 8 : ROW;
+  const columns = [
+    strip * STRIP_COLORS.length,
+    ...(phone ? [0, 116, 0, 58] : [76, 204, 74, 70]),
+    96,
+    96,
+    100,
+  ];
+  return { strip, columns, width: columns.reduce((sum, w) => sum + w, 0) };
+}
+
+interface Props {
+  rows: Row[];
+  projectStart: IsoDate;
+  /** The last day of the plan, or null when nothing is scheduled. */
+  planFinish: IsoDate | null;
+  workingWeekdays: readonly number[];
+  /** The days off outside the weekly rest, with their names. */
+  holidays: ReadonlyMap<string, string>;
+  selected: string | null;
+  onSelect: (id: string) => void;
+  onToggle: (id: string) => void;
+  onDuration: (id: string, value: number | null) => void;
+  /** A link drawn with the mouse: from an activity to another, with the kind the two ends make. */
+  onConnect: (from: string, to: string, type: LinkType) => void;
+  durations: Readonly<Record<string, number>>;
+  /** What the system recommended, so a box can show who filled it. */
+  recommended: Readonly<Record<string, number>>;
+  links: readonly Link[];
+  /** The link chosen by a click on its arrow (`from>to`), or null. */
+  pickedLink: string | null;
+  onPickLink: (link: string | null) => void;
+  onRemoveLink: (link: string) => void;
+  dayPx: number;
+  onZoom: (dayPx: number) => void;
+}
+
+/** A link being drawn with the mouse: from an end of one bar to wherever the pointer is. */
+interface Drag {
+  from: string;
+  end: End;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  over: { id: string; end: End } | null;
 }
 
 /**
- * A small box for a whole number. It keeps what is typed while the box is open and gives it to the
- * screen when it is left; Enter and the arrows keep it and move on, Escape puts the old number back.
+ * The table on the left and the chart on the right: one vertical scroll holds both, so a row is at
+ * the same height in each; sideways, each side scrolls on its own, with its own bar under it.
  */
-export function IntBox({
-  value,
-  min,
-  max,
-  allowEmpty,
-  label,
-  onCommit,
-  onStep,
-  slot,
-  ring,
-  hint,
-  onReject,
-}: Props) {
-  const shown = value === null ? "" : String(value);
-  // what is being typed; null while the box shows the number of the screen
-  const [draft, setDraft] = useState<string | null>(null);
-  const [bad, setBad] = useState(false);
-  // a refused number: the box goes back to the old number and stays red for a moment, with the range as its hint
-  const [refused, setRefused] = useState(false);
+export function Grid(props: Props) {
+  const { rows, projectStart, planFinish, workingWeekdays, holidays, selected, dayPx } = props;
+  const leftHead = useRef<HTMLDivElement>(null);
+  const rightHead = useRef<HTMLDivElement>(null);
+  const leftBody = useRef<HTMLDivElement>(null);
+  const rightBody = useRef<HTMLDivElement>(null);
+  const leftBar = useRef<HTMLDivElement>(null);
+  const rightBar = useRef<HTMLDivElement>(null);
+  const vertical = useRef<HTMLDivElement>(null);
+  const chart = useRef<HTMLDivElement>(null);
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const [gutter, setGutter] = useState(0);
+  const [viewWidth, setViewWidth] = useState(800);
+  const zoomAnchor = useRef<{ days: number; at: number } | null>(null);
+
+  // the width the vertical scroll bar takes, so the header ends where the rows end
   useEffect(() => {
-    if (!refused) return;
-    const timer = setTimeout(() => setRefused(false), 3000);
-    return () => clearTimeout(timer);
-  }, [refused]);
-  const text = draft ?? shown;
-  const refuse = useContext(Refusals);
-  const why = `${label}: a whole number from ${min} to ${max}`;
-  // Escape leaves the box, and leaving must not keep what was typed
-  const escaped = useRef(false);
-  const setText = (next: string) => {
-    setDraft(next);
-    refuse(null);
-  };
-  const settle = () => {
-    setDraft(null);
-    setBad(false);
+    const el = vertical.current!;
+    const measure = () => {
+      setGutter(el.offsetWidth - el.clientWidth);
+      setViewWidth(rightBody.current?.clientWidth ?? 800);
+    };
+    measure();
+    const size = new ResizeObserver(measure);
+    size.observe(el);
+    return () => size.disconnect();
+  }, [rows.length]);
+
+  // the wheel over the dates (with or without Ctrl) squeezes or stretches the days (a listener the browser may not make passive)
+  const onZoom = props.onZoom;
+  useEffect(() => {
+    const head = rightHead.current!;
+    const wheel = (e: WheelEvent) => {
+      // a sideways turn or Shift moves the chart; the wheel itself (with or without Ctrl) zooms
+      if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      e.preventDefault();
+      const bar = rightBar.current!;
+      const at = e.clientX - head.getBoundingClientRect().left;
+      zoomAnchor.current = { days: (bar.scrollLeft + at) / dayPx, at };
+      onZoom(Math.min(MAX_DAY_PX, Math.max(MIN_DAY_PX, dayPx * Math.exp(-e.deltaY / 400))));
+    };
+    // press on the dates and move the mouse: to the right squeezes the days, to the left stretches them
+    const press = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      const bar = rightBar.current!;
+      const startX = e.clientX;
+      const at = startX - head.getBoundingClientRect().left;
+      const days = (bar.scrollLeft + at) / dayPx;
+      const startPx = dayPx;
+      head.classList.add(styles.stretching!);
+      const move = (m: PointerEvent) => {
+        zoomAnchor.current = { days, at };
+        onZoom(
+          Math.min(
+            MAX_DAY_PX,
+            Math.max(MIN_DAY_PX, startPx * Math.exp((m.clientX - startX) / 150)),
+          ),
+        );
+      };
+      const release = () => {
+        head.classList.remove(styles.stretching!);
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", release);
+        window.removeEventListener("pointercancel", release);
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", release);
+      window.addEventListener("pointercancel", release);
+    };
+    head.addEventListener("wheel", wheel, { passive: false });
+    head.addEventListener("pointerdown", press);
+    return () => {
+      head.removeEventListener("wheel", wheel);
+      head.removeEventListener("pointerdown", press);
+    };
+  }, [onZoom, dayPx]);
+
+  // keep the day under the mouse where it was after a zoom
+  useLayoutEffect(() => {
+    const anchor = zoomAnchor.current;
+    if (!anchor) return;
+    zoomAnchor.current = null;
+    const bar = rightBar.current!;
+    bar.scrollLeft = Math.max(0, anchor.days * dayPx - anchor.at);
+    if (rightHead.current) rightHead.current.scrollLeft = bar.scrollLeft;
+    if (rightBody.current) rightBody.current.scrollLeft = bar.scrollLeft;
+  }, [dayPx]);
+
+  // a few days of free space before the project starts, so the first bars are not against the wall and their ends can be reached for a link
+  const firstDay = addCalendarDays(projectStart, -LEAD_DAYS);
+  const lastDay = planFinish ?? projectStart;
+  const dayCount = useMemo(() => {
+    const wanted = Math.max(diffDays(firstDay, lastDay) + 21, Math.ceil(viewWidth / dayPx) + 7, 60);
+    return Math.min(4000, Math.ceil(wanted / 7) * 7);
+  }, [firstDay, lastDay, viewWidth, dayPx]);
+  const cells = useMemo(() => chartDays(firstDay, dayCount), [firstDay, dayCount]);
+  const years = useMemo(() => yearBands(cells), [cells]);
+  const weeks = useMemo(() => weekBands(cells), [cells]);
+  const chartWidth = dayCount * dayPx;
+  const off = useMemo(
+    () =>
+      cells.flatMap((c, i) =>
+        workingWeekdays.includes(c.weekday) && !holidays.has(c.iso) ? [] : [i],
+      ),
+    [cells, workingWeekdays, holidays],
+  );
+
+  // where every visible activity sits in the chart
+  const place = useMemo(() => {
+    const map = new Map<string, Box>();
+    rows.forEach((row, index) => {
+      if (!row.placed) return;
+      map.set(row.id, {
+        x1: diffDays(firstDay, row.placed.start) * dayPx,
+        x2: (diffDays(firstDay, row.placed.finish) + 1) * dayPx,
+        y: index * ROW + ROW / 2,
+      });
+    });
+    return map;
+  }, [rows, firstDay, dayPx]);
+
+  // when another activity is chosen (a click, or moving down the table), bring its bar into view sideways
+  const placeNow = useRef(place);
+  useEffect(() => {
+    placeNow.current = place;
+  });
+  useEffect(() => {
+    const box = selected ? placeNow.current.get(selected) : undefined;
+    const bar = rightBar.current;
+    if (!box || !bar) return;
+    const width = bar.clientWidth;
+    if (box.x1 >= bar.scrollLeft && box.x2 <= bar.scrollLeft + width) return;
+    bar.scrollLeft = Math.max(0, box.x1 - width * 0.2);
+  }, [selected]);
+
+  // press on a dot at the end of a bar and pull to a dot of another bar: the ends say the kind of link
+  const onConnect = props.onConnect;
+  const startDrag = (id: string, end: End, e: React.PointerEvent) => {
+    const box = place.get(id);
+    const area = chart.current;
+    if (!box || !area) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const x1 = end === "start" ? box.x1 : box.x2;
+    const inChart = (clientX: number, clientY: number) => {
+      const rect = area.getBoundingClientRect();
+      return { x: clientX - rect.left, y: clientY - rect.top };
+    };
+    let over: Drag["over"] = null;
+    const at = (clientX: number, clientY: number) => {
+      const bar = document.elementFromPoint(clientX, clientY)?.closest<HTMLElement>("[data-act]");
+      if (!bar || bar.dataset.act === id) return null;
+      const rect = bar.getBoundingClientRect();
+      const target = bar.dataset.end as End | undefined;
+      return {
+        id: bar.dataset.act!,
+        end: target ?? (clientX < rect.left + rect.width / 2 ? "start" : "finish"),
+      } satisfies NonNullable<Drag["over"]>;
+    };
+    let pointer = { x: e.clientX, y: e.clientY };
+    const follow = () => {
+      over = at(pointer.x, pointer.y);
+      const point = inChart(pointer.x, pointer.y);
+      setDrag({ from: id, end, x1, y1: box.y, x2: point.x, y2: point.y, over });
+    };
+    const move = (m: PointerEvent) => {
+      pointer = { x: m.clientX, y: m.clientY };
+      follow();
+    };
+    // near an edge of the chart the chart moves by itself, so the other end of the link can be reached
+    let frame = 0;
+    const scrollNearEdge = () => {
+      const view = rightBody.current?.getBoundingClientRect();
+      const rowsBox = vertical.current;
+      const bar = rightBar.current;
+      if (view && rowsBox && bar) {
+        const down = rowsBox.getBoundingClientRect();
+        const dx = edgeScroll(pointer.x, view.left, view.right);
+        const dy = edgeScroll(pointer.y, down.top, down.bottom);
+        if (dx !== 0 || dy !== 0) {
+          bar.scrollLeft += dx;
+          scrollLeft("right", bar.scrollLeft);
+          rowsBox.scrollTop += dy;
+          follow();
+        }
+      }
+      frame = requestAnimationFrame(scrollNearEdge);
+    };
+    frame = requestAnimationFrame(scrollNearEdge);
+    const finish = () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", cancel);
+      setDrag(null);
+      if (over) onConnect(id, over.id, linkTypeOf(end, over.end));
+    };
+    const cancel = () => {
+      over = null;
+      finish();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", cancel);
+    setDrag({ from: id, end, x1, y1: box.y, x2: x1, y2: box.y, over: null });
   };
 
-  const commit = (): boolean => {
-    const parsed = parseWhole(text, min, max);
-    if (parsed === undefined || (parsed === null && !allowEmpty)) {
-      setBad(true);
-      return false;
-    }
-    settle();
-    if (parsed !== value) onCommit(parsed);
+  const layout = layoutOf(usePhone());
+  const style = {
+    "--row": `${ROW}px`,
+    "--left": `${layout.width}px`,
+    "--gutter-w": `${gutter}px`,
+  } as CSSProperties;
+
+  const scrollLeft = (side: "left" | "right", value: number) => {
+    const [head, body] = side === "left" ? [leftHead, leftBody] : [rightHead, rightBody];
+    if (head.current) head.current.scrollLeft = value;
+    if (body.current) body.current.scrollLeft = value;
+  };
+  // a sideways turn of the wheel or a trackpad over a side moves that side
+  const sideways = (e: React.WheelEvent, bar: HTMLDivElement | null) => {
+    const dx = e.shiftKey ? e.deltaY : e.deltaX;
+    if (dx !== 0 && bar) bar.scrollLeft += dx;
+  };
+
+  const focusDuration = (index: number, step: "down" | "up"): boolean => {
+    const at = rows.map((r, i) => (r.kind === "activity" ? i : -1)).filter((i) => i >= 0);
+    const next = at[at.indexOf(index) + (step === "down" ? 1 : -1)];
+    if (next === undefined) return false;
+    const box = leftBody.current?.querySelector<HTMLInputElement>(`[data-slot="duration-${next}"]`);
+    if (!box) return false;
+    box.focus();
+    box.select();
     return true;
   };
 
-  /** A key that keeps the number: a refused one is said at once. */
-  const keep = (): boolean => {
-    const kept = commit();
-    if (!kept) refuse(why);
-    return kept;
-  };
-
-  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Escape") {
-      escaped.current = true;
-      settle();
-      refuse(null);
-      e.currentTarget.blur();
-    } else if (e.key === "Tab" && onStep) {
-      // Tab goes to the box of the next activity, Shift+Tab to the one before; at the end it leaves as usual
-      if (!keep()) e.preventDefault();
-      else if (onStep(e.shiftKey ? "up" : "down")) e.preventDefault();
-    } else if (e.key === "Enter" || e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      if (keep()) onStep?.(e.key === "ArrowUp" ? "up" : "down");
-    }
-  };
+  const picked = selected
+    ? props.links.filter((l) => l.from === selected || l.to === selected)
+    : [];
 
   return (
-    <input
-      className={ring ? `${styles.box} ${ring}` : styles.box}
-      placeholder={hint === undefined ? undefined : String(hint)}
-      inputMode="numeric"
-      aria-label={label}
-      aria-invalid={bad || refused || undefined}
-      title={refused ? `A whole number from ${min} to ${max}` : undefined}
-      data-slot={slot}
-      value={text}
-      onFocus={(e) => e.currentTarget.select()}
-      onChange={(e) => setText(e.target.value)}
-      onBlur={() => {
-        if (escaped.current) {
-          escaped.current = false;
-          return;
-        }
-        if (!commit()) {
-          settle();
-          setRefused(true);
-          onReject?.();
-          afterClick(() => refuse(why));
-        }
-      }}
-      onKeyDown={onKeyDown}
-    />
+    <div className={styles.grid} style={style}>
+      <div className={styles.headRow} style={{ paddingRight: gutter }}>
+        <div className={styles.leftHead} ref={leftHead}>
+          <table className={styles.table} aria-hidden>
+            <colgroup>
+              {layout.columns.map((w, i) => (
+                <col key={i} style={{ width: w }} />
+              ))}
+            </colgroup>
+            <thead>
+              <tr>
+                <th aria-label="Level" />
+                <th className={styles.offPhone}>Activity ID</th>
+                <th>Activity name</th>
+                <th className={`${styles.num} ${styles.offPhone}`}>Man Days</th>
+                <th className={styles.num}>Duration</th>
+                <th>Start</th>
+                <th>Finish</th>
+                <th className={styles.num}>Total Float</th>
+              </tr>
+            </thead>
+          </table>
+        </div>
+        <div className={styles.rightHead} ref={rightHead}>
+          <div className={styles.dates} style={{ width: chartWidth }}>
+            <div className={styles.band}>
+              {years.map((y) => (
+                <span
+                  key={y.from}
+                  className={styles.bandCell}
+                  style={{ left: y.from * dayPx, width: y.count * dayPx }}
+                >
+                  <span className={styles.yearName}>{y.count * dayPx > 40 ? y.cell.year : ""}</span>
+                </span>
+              ))}
+            </div>
+            <div className={styles.band}>
+              {weeks.map((w) => (
+                <span
+                  key={w.from}
+                  className={styles.bandCell}
+                  style={{ left: w.from * dayPx, width: w.count * dayPx }}
+                >
+                  {/* a whole week at the narrowest day (7 × 6 px) still holds its date */}
+                  {w.count * dayPx >= 40 ? dayMonth(w.cell) : ""}
+                </span>
+              ))}
+            </div>
+            <div className={styles.band}>
+              {dayPx >= 13
+                ? cells.map((c, i) => (
+                    <span
+                      key={c.iso}
+                      className={`${styles.dayCell} ${workingWeekdays.includes(c.weekday) && !holidays.has(c.iso) ? "" : styles.dayOff}`}
+                      title={holidays.get(c.iso) || undefined}
+                      style={{ left: i * dayPx, width: dayPx }}
+                    >
+                      {weekdayLetter(c)}
+                    </span>
+                  ))
+                : null}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className={styles.vertical} ref={vertical}>
+        <div className={styles.leftBody} ref={leftBody}>
+          <table className={styles.table}>
+            <colgroup>
+              {layout.columns.map((w, i) => (
+                <col key={i} style={{ width: w }} />
+              ))}
+            </colgroup>
+            <tbody>
+              {rows.map((row, index) => (
+                <TableRow
+                  strip={layout.strip}
+                  key={row.id}
+                  row={row}
+                  selected={row.id === selected}
+                  duration={row.kind === "activity" ? (props.durations[row.id] ?? null) : null}
+                  kind={
+                    row.kind === "activity"
+                      ? durationKind(
+                          { durations: props.durations, recommended: props.recommended },
+                          row.id,
+                        )
+                      : "none"
+                  }
+                  advice={props.recommended[row.id]}
+                  slot={`duration-${index}`}
+                  onSelect={props.onSelect}
+                  onToggle={props.onToggle}
+                  onDuration={props.onDuration}
+                  onStep={(step) => focusDuration(index, step)}
+                />
+              ))}
+            </tbody>
+          </table>
+          {/* the room under the last row, with the colour columns running on to the end */}
+          <div
+            className={styles.leftFoot}
+            style={{ backgroundImage: strips(rows[rows.length - 1]?.depth ?? 0, layout.strip) }}
+          />
+        </div>
+
+        <div
+          className={styles.rightBody}
+          ref={rightBody}
+          tabIndex={0}
+          onWheel={(e) => sideways(e, rightBar.current)}
+          onKeyDown={(e) => {
+            if (props.pickedLink !== null && (e.key === "Delete" || e.key === "Backspace")) {
+              e.preventDefault();
+              props.onRemoveLink(props.pickedLink);
+              return;
+            }
+            if (props.pickedLink !== null && e.key === "Escape") {
+              props.onPickLink(null);
+              return;
+            }
+            // Left and Right in the chart move it sideways, like the bar under it
+            if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+            e.preventDefault();
+            rightBar.current!.scrollLeft +=
+              (e.key === "ArrowRight" ? 1 : -1) * KEY_SCROLL_DAYS * dayPx;
+          }}
+        >
+          <div
+            className={`${styles.chart} ${drag ? styles.dragging : ""}`}
+            ref={chart}
+            style={{ width: chartWidth, height: rows.length * ROW }}
+          >
+            {off.map((i) => (
+              <span key={i} className={styles.shade} style={{ left: i * dayPx, width: dayPx }} />
+            ))}
+            {rows.map((row) => (
+              <ChartRow
+                key={row.id}
+                row={row}
+                selected={row.id === selected}
+                dayPx={dayPx}
+                firstDay={firstDay}
+                onSelect={props.onSelect}
+                onDrag={startDrag}
+                drag={drag}
+              />
+            ))}
+            <svg className={styles.links} width={chartWidth} height={rows.length * ROW} aria-hidden>
+              {props.links.map((link) => {
+                const from = place.get(link.from);
+                const to = place.get(link.to);
+                if (!from || !to) return null;
+                const way = routeLink(link.type, from, to);
+                const id = `${link.from}>${link.to}`;
+                const thick = picked.includes(link);
+                return (
+                  <g
+                    key={id}
+                    className={
+                      id === props.pickedLink
+                        ? styles.linkPicked
+                        : thick
+                          ? styles.linkOn
+                          : styles.link
+                    }
+                  >
+                    <path d={way.d} fill="none" />
+                    <path
+                      className={styles.hit}
+                      d={way.d}
+                      fill="none"
+                      onClick={() => props.onPickLink(id)}
+                    />
+                    <circle cx={way.from.x} cy={way.from.y} r={thick ? 2.5 : 2} stroke="none" />
+                    <polygon points={way.arrow} stroke="none" />
+                  </g>
+                );
+              })}
+              {drag ? (
+                <line
+                  className={styles.rubber}
+                  x1={drag.x1}
+                  y1={drag.y1}
+                  x2={drag.x2}
+                  y2={drag.y2}
+                />
+              ) : null}
+            </svg>
+          </div>
+        </div>
+      </div>
+
+      <div className={styles.bars} style={{ paddingRight: gutter }}>
+        <div
+          className={styles.bar}
+          ref={leftBar}
+          onScroll={(e) => scrollLeft("left", e.currentTarget.scrollLeft)}
+        >
+          <div style={{ width: layout.width, height: 1 }} />
+        </div>
+        <div
+          className={styles.bar}
+          ref={rightBar}
+          onScroll={(e) => scrollLeft("right", e.currentTarget.scrollLeft)}
+        >
+          <div style={{ width: chartWidth, height: 1 }} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface TableRowProps {
+  row: Row;
+  selected: boolean;
+  duration: number | null;
+  /** Who filled the duration, and what the system recommended. */
+  kind: DurationKind;
+  advice: number | undefined;
+  slot: string;
+  /** The width of one colour column. */
+  strip: number;
+  onSelect: (id: string) => void;
+  onToggle: (id: string) => void;
+  onDuration: (id: string, value: number | null) => void;
+  onStep: (step: "down" | "up") => boolean;
+}
+
+const RING: Record<DurationKind, string | undefined> = {
+  system: styles.ringSystem,
+  user: styles.ringUser,
+  emptied: styles.ringUser,
+  none: undefined,
+};
+
+function TableRow({ row, selected, duration, kind, advice, slot, strip, ...on }: TableRowProps) {
+  const sum = row.kind === "activity" ? row.placed : row.span;
+  const days = row.kind === "activity" ? null : (row.span?.duration ?? null);
+  const level = styles[row.kind];
+  const float = sum ? sum.floatDays : null;
+  return (
+    <tr
+      className={`${level} ${selected ? styles.selected : ""}`}
+      onClick={row.kind === "activity" ? () => on.onSelect(row.id) : undefined}
+      onFocus={row.kind === "activity" ? () => on.onSelect(row.id) : undefined}
+    >
+      {row.kind === "activity" ? (
+        <>
+          <td
+            className={styles.strips}
+            style={
+              {
+                backgroundImage: strips(row.depth, strip),
+                "--indent": `${row.depth * strip}px`,
+              } as CSSProperties
+            }
+          />
+          <td className={`${styles.code} ${styles.offPhone}`}>{row.code}</td>
+          <td>
+            <ClipName name={row.name} />
+          </td>
+        </>
+      ) : (
+        <td
+          colSpan={3}
+          className={styles.summaryName}
+          style={{ backgroundImage: strips(row.depth, strip), paddingLeft: row.depth * strip + 8 }}
+        >
+          <span className={styles.nameLine}>
+            {row.expandable ? (
+              <button
+                type="button"
+                className={styles.fold}
+                aria-label={`${row.open ? "Fold" : "Open"} ${row.name}`}
+                aria-expanded={row.open}
+                onClick={() => on.onToggle(row.id)}
+              >
+                {row.open ? "▾" : "▸"}
+              </button>
+            ) : null}
+            <ClipName name={row.name} />
+          </span>
+        </td>
+      )}
+      <td className={`${styles.num} ${styles.offPhone}`}>{formatAmount(row.manDays)}</td>
+      <td className={styles.num}>
+        {row.kind === "activity" ? (
+          <IntBox
+            value={duration}
+            min={1}
+            max={3650}
+            allowEmpty
+            slot={slot}
+            ring={RING[kind]}
+            hint={kind === "emptied" ? advice : undefined}
+            label={`Duration of ${row.name}`}
+            onCommit={(value) => on.onDuration(row.id, value)}
+            onStep={on.onStep}
+          />
+        ) : (
+          days
+        )}
+      </td>
+      <td>{sum ? formatDate(sum.start) : ""}</td>
+      <td>{sum ? formatDate(sum.finish) : ""}</td>
+      <td className={`${styles.num} ${float === 0 ? styles.critical : ""}`}>{float}</td>
+    </tr>
+  );
+}
+
+interface ChartRowProps {
+  row: Row;
+  selected: boolean;
+  dayPx: number;
+  firstDay: IsoDate;
+  onSelect: (id: string) => void;
+  onDrag: (id: string, end: End, e: React.PointerEvent) => void;
+  drag: Drag | null;
+}
+
+function ChartRow({ row, selected, dayPx, firstDay, onSelect, onDrag, drag }: ChartRowProps) {
+  const item = row.kind === "activity" ? row.placed : row.span;
+  const left = item ? diffDays(firstDay, item.start) * dayPx : 0;
+  const width = item
+    ? (diffDays(firstDay, item.finish) + 1 - diffDays(firstDay, item.start)) * dayPx
+    : 0;
+  return (
+    <div
+      className={`${styles.chartRow} ${selected ? styles.chartSelected : ""}`}
+      onClick={row.kind === "activity" ? () => onSelect(row.id) : undefined}
+    >
+      {item ? (
+        <>
+          <span
+            className={`${styles.barItem} ${styles[`bar_${row.kind}`]} ${
+              row.kind === "activity" && item.floatDays === 0 ? styles.barCritical : ""
+            }`}
+            style={{ left, width }}
+            data-act={row.kind === "activity" ? row.id : undefined}
+          />
+          {row.kind === "activity" ? (
+            <>
+              {(["start", "finish"] as const).map((end) => (
+                <span
+                  key={end}
+                  className={`${styles.handle} ${
+                    drag?.over?.id === row.id && drag.over.end === end ? styles.handleOver : ""
+                  } ${drag?.from === row.id && drag.end === end ? styles.handleFrom : ""}`}
+                  style={{ left: end === "start" ? left - 11 : left + width + 3 }}
+                  data-act={row.id}
+                  data-end={end}
+                  aria-hidden
+                  onPointerDown={(e) => onDrag(row.id, end, e)}
+                />
+              ))}
+              <span className={styles.barNote} style={{ left: left + width + 18 }}>
+                {row.placed!.duration}d
+              </span>
+            </>
+          ) : null}
+        </>
+      ) : null}
+    </div>
   );
 }

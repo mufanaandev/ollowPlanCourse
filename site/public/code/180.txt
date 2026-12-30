@@ -1,69 +1,59 @@
-// The right panel: planned, earned and actual cost as they move to the status date.
-import { actual, BAC, date, earned, planned } from "./sample";
+// The middle panel: what is spent and left, and the two indexes as dials.
+import { actual, BAC, clamp, earned, money, planned } from "./sample";
 import { COLOR, type Pen } from "./pen";
 
-const X0 = 937;
-const X1 = 1434;
-const Y0 = 798;
-const Y1 = 632;
-const px = (t: number) => X0 + t * (X1 - X0);
-const py = (v: number) => Y0 - (v / (BAC * 1.08)) * (Y0 - Y1);
+const label = { color: COLOR.muted, size: 11, space: 1.5 } as const;
 
-function path(g: CanvasRenderingContext2D, of: (t: number) => number, to: number) {
-  g.beginPath();
-  g.moveTo(px(0), py(of(0)));
-  for (let t = 0.005; t < to; t += 0.005) g.lineTo(px(t), py(of(t)));
-  g.lineTo(px(to), py(of(to)));
-}
-
-function axes({ line, text }: Pen) {
-  const tick = { color: COLOR.muted, size: 10, mono: true } as const;
-  for (let k = 0; k <= 5; k++) {
-    const v = (BAC / 5) * k;
-    line(X0, py(v), X1, py(v), COLOR.line);
-    text(`$${v / 1000}k`, X0 - 7, py(v) + 4, { ...tick, align: "right" });
-  }
-  for (let m = 0; m < 12; m += 2)
-    text(date(m / 12, false), px(m / 12), 815, { ...tick, align: m ? "center" : "left" });
-}
-
-export function drawCurves(pen: Pen, p: number) {
-  const { g, box, line, dot, text, panel } = pen;
-  panel(886, 564, "EVM");
-  const keys: [string, string][] = [
-    ["Planned", COLOR.plan],
-    ["Earned", COLOR.accent],
-    ["Actual", COLOR.actual],
-  ];
-  keys.forEach(([name, color], i) => {
-    const x = 1200 + i * 78;
-    box(x, 602, 10, 10, color);
-    text(name, x + 15, 611, { color: COLOR.ink, size: 12 });
+function dial(pen: Pen, name: "SPI" | "CPI", raw: number, x: number) {
+  const { g, line, box, text } = pen;
+  const value = Math.round(raw * 100) / 100;
+  const cx = x + 72;
+  const cy = 770;
+  const ok = value >= 1;
+  const color = ok ? COLOR.good : COLOR.bad;
+  text(name, x + 12, 718, label);
+  text(ok ? "GOOD" : name === "SPI" ? "BEHIND" : "OVER", x + 137, 718, {
+    ...label,
+    color,
+    align: "right",
   });
-  axes(pen);
-
-  path(g, earned, p);
-  g.lineTo(px(p), Y0);
-  g.lineTo(X0, Y0);
-  g.fillStyle = `${COLOR.accentFill}b3`;
-  g.fill();
-  g.setLineDash([4, 4]);
-  line(X0, py(BAC), X1, py(BAC), COLOR.muted);
-  g.setLineDash([]);
-  text("Budget $250k", X0 + 6, py(BAC) - 5, { color: COLOR.muted, size: 11, mono: true });
-
-  // the whole plan stands from the start, as in the app
-  const curves: [(t: number) => number, string, number, number][] = [
-    [planned, COLOR.plan, 1, 2],
-    [actual, COLOR.actual, p, 2.5],
-    [earned, COLOR.accent, p, 2.5],
-  ];
-  for (const [of, color, to, width] of curves) {
-    path(g, of, to);
-    g.strokeStyle = color;
-    g.lineWidth = width;
+  const arc = (from: number, to: number, arcColor: string) => {
+    g.strokeStyle = arcColor;
+    g.lineWidth = 7;
+    g.beginPath();
+    g.arc(cx, cy, 38, Math.PI * (1 + from), Math.PI * (1 + to));
     g.stroke();
-  }
-  line(px(p), Y1 - 8, px(p), Y0, COLOR.gold, 2);
-  for (const [of, color] of curves) dot(px(p), py(of(p)), 3.5, color);
+  };
+  arc(0, 0.49, COLOR.badArc);
+  arc(0.51, 1, COLOR.goodArc);
+  const angle = Math.PI * (1 + clamp(value - 0.5));
+  line(cx, cy, cx + Math.cos(angle) * 34, cy + Math.sin(angle) * 34, COLOR.plan, 2);
+  box(cx - 3.5, cy - 3.5, 7, 7, COLOR.plan);
+  text(value.toFixed(2), cx, 802, { color, size: 18, align: "center", mono: true, weight: 700 });
+}
+
+export function drawBudget(pen: Pen, p: number) {
+  const { ring, text, panel } = pen;
+  panel(573, 310, "BUDGET");
+  const spent = actual(p) / BAC;
+  ring(823, 650, 40, Math.min(1, spent), COLOR.actual, 10);
+  ring(823, 650, 28, earned(p) / BAC, COLOR.accent, 6);
+  text(`${Math.round(spent * 100)}%`, 823, 655, {
+    color: COLOR.ink,
+    size: 14,
+    align: "center",
+    mono: true,
+    weight: 700,
+  });
+  const rows: [string, string, string][] = [
+    ["SPENT", money(actual(p)), COLOR.actual],
+    ["LEFT", money(Math.max(0, BAC - actual(p))), COLOR.ink],
+  ];
+  rows.forEach(([name, value, color], i) => {
+    const y = 629 + i * 48;
+    text(name, 589, y, { ...label, middle: true });
+    text(value, 755, y, { color, size: 17, align: "right", mono: true, middle: true });
+  });
+  dial(pen, "SPI", earned(p) / Math.max(1, planned(p)), 581);
+  dial(pen, "CPI", earned(p) / Math.max(1, actual(p)), 730);
 }

@@ -1,58 +1,500 @@
 "use client";
 
-import { useId, useRef } from "react";
-import type { Cents } from "@/core/engine";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { budgetByDay, budgetByPeriod, monthlyCosts, type BudgetActivity } from "@/core/budget";
+import { cashAdvice, priceSplit } from "@/core/cashflow";
+import {
+  cashFlow,
+  DEFAULT_TERMS,
+  type CashMonth,
+  type Cents,
+  type PaymentTerms,
+} from "@/core/engine";
+import { createCalendar, workingDaysBetween } from "@/core/engine/calendar";
+import { TOO_MUCH_HELD } from "@/core/engine/cashflow";
+import type { ProjectSettings } from "@/core/project";
+import { calculate, type ProjectSchedule } from "@/core/schedule";
+import { activityAmount, type Sheet } from "@/core/sheet";
+import { AppShell } from "@/web/ui/AppShell";
 import { Button } from "@/web/ui/Button";
-import type { How } from "./how";
-import styles from "./how.module.css";
+import { CURRENCY_SIGN, formatNumber } from "@/core/format";
+import { Kpis } from "@/web/ui/Kpis";
+import list from "@/web/ui/list.module.css";
+import { usePhone } from "@/web/ui/usePhone";
+import { useSave } from "@/web/ui/useSave";
+import { useUnsavedGuard } from "@/web/ui/useUnsavedGuard";
+import { ProjectTabs } from "../sheet/ProjectTabs";
+import sheetStyles from "../sheet/sheet.module.css";
+import { IntBox, Refusals } from "../schedule/IntBox";
+import { ChartFrame } from "../manpower/ChartFrame";
+import { MONTH_NAMES } from "../schedule/model";
+import scheduleStyles from "../schedule/schedule.module.css";
+import styles from "../manpower/manpower.module.css";
+import cashStyles from "./cashflow.module.css";
+import { CashChart, MONTHS_SHOWN, cashScale } from "./CashChart";
+import { Calculator } from "./Calculator";
+import { Summary } from "./Summary";
+import { explainRow, type CashRow } from "./how";
+import { HowWord } from "./HowWord";
+import { EmptyNote } from "@/web/ui/EmptyNote";
 
 interface Props {
-  /** The name of the row, the title of the pop up. */
-  title: string;
-  how: How;
-  money: (cents: Cents) => string;
-  month: (month: string) => string;
+  saved: {
+    id: string;
+    name: string;
+    revision: number;
+    sheet: Sheet;
+    schedule: ProjectSchedule;
+    payment: PaymentTerms;
+    settings: ProjectSettings;
+  };
 }
 
-/** The few words of a row; a click shows the sentence and the figures above them. */
-export function HowWord({ title, how, money, month }: Props) {
-  const id = useId();
-  const box = useRef<HTMLDivElement>(null);
+// the Payment terms and the Item, How it works and Total columns share one width: 35% of the frame
+const LEFT_SHARE = 0.35;
+const LEFT_MIN = 460;
+const LEFT_MAX = 560;
+const TOTAL_WIDTH = 120;
+const HOW_WIDTH = 142;
+// the months share the rest of the frame (as for ten months); a month column stays between these
+const COLUMN_MIN = 64;
+const COLUMN_MAX = 320;
+
+/** The boxes of the payment terms: the label, the field of the terms, and the largest number. */
+const TERMS: ReadonlyArray<{ label: string; key: keyof PaymentTerms; max: number }> = [
+  { label: "Overhead %", key: "overheadPercent", max: 100 },
+  { label: "Profit %", key: "profitPercent", max: 100 },
+  { label: "Advance %", key: "advancePercent", max: 100 },
+  { label: "Retention %", key: "retentionPercent", max: 100 },
+  { label: "Paid after (months)", key: "payDelayMonths", max: 24 },
+  { label: "Retention back after (months)", key: "retentionMonths", max: 24 },
+];
+
+/** "2027-01" as "Jan 2027". */
+/** The month that follows `month` (YYYY-MM) by `step` months. */
+const monthAfter = (month: string, step: number) => {
+  const index = Number(month.slice(0, 4)) * 12 + Number(month.slice(5)) - 1 + step;
+  return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, "0")}`;
+};
+
+const monthName = (month: string) =>
+  `${MONTH_NAMES[Number(month.slice(5, 7)) - 1]!.slice(0, 3)} ${month.slice(0, 4)}`;
+/** Whole dollars for a cell of the chart or the table. */
+const whole = (cents: Cents) => formatNumber(Math.round(cents / 100), 0);
+const dollars = (cents: Cents) => `${CURRENCY_SIGN}${whole(cents)}`;
+/** A figure of the table: a minus sign in front of a negative number. */
+const signed = (cents: Cents) => (cents < 0 ? `-${whole(-cents)}` : whole(cents));
+
+const ROWS: ReadonlyArray<{
+  key: CashRow;
+  name: string;
+  value: (m: CashMonth) => Cents;
+  tone?: "in" | "balance";
+}> = [
+  { key: "cost", name: "Cost out", value: (m) => m.costCents },
+  { key: "certified", name: "Certified (price of the work)", value: (m) => m.certifiedCents },
+  { key: "retention", name: "Retention held", value: (m) => m.retentionCents },
+  { key: "recovery", name: "Advance recovered", value: (m) => m.recoveryCents },
+  { key: "received", name: "Received", value: (m) => m.receivedCents, tone: "in" },
+  { key: "balance", name: "Balance to date", value: (m) => m.balanceCents, tone: "balance" },
+];
+
+/** Cash flow: the cost of each month goes out, the price of the work comes in as the terms say. */
+export function CashFlowScreen({ saved }: Props) {
+  const { sheet, settings } = saved;
+  const [terms, setTerms] = useState<PaymentTerms>(saved.payment);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [calculating, setCalculating] = useState(false);
+  // told by the frame: the chart takes 55% of the height, the table 45%
+  const [chartHeight, setChartHeight] = useState(240);
+  // the width of the scrolling frame: the terms and the month columns are sized from it
+  const scroller = useRef<HTMLDivElement>(null);
+  const [frameWidth, setFrameWidth] = useState(1100);
+  const phone = usePhone();
+  const measured = useCallback((room: number, height: number) => {
+    setFrameWidth(room);
+    setChartHeight(height);
+  }, []);
+  const save = useSave();
+
+  const unsaved = JSON.stringify(terms) !== JSON.stringify(saved.payment);
+  useUnsavedGuard(unsaved);
+
+  const calendar = useMemo(
+    () =>
+      createCalendar({
+        workingWeekdays: settings.workingWeekdays,
+        holidays: (settings.holidays ?? []).map((h) => h.date),
+      }),
+    [settings],
+  );
+  const calculated = useMemo(
+    () => calculate(calendar, settings.startDate, saved.schedule.durations, saved.schedule.links),
+    [calendar, settings.startDate, saved.schedule.durations, saved.schedule.links],
+  );
+  const { costs, skipped, leftOut } = useMemo(() => {
+    const found: BudgetActivity[] = [];
+    let none = 0;
+    let missing = 0;
+    for (const group of sheet.groups)
+      for (const part of group.parts)
+        for (const activity of part.activities) {
+          const cents = activityAmount(activity);
+          if (cents <= 0) continue;
+          const placed = calculated.placed.get(activity.id);
+          if (!placed) {
+            none += 1;
+            missing += cents;
+            continue;
+          }
+          found.push({
+            cents,
+            group: group.id,
+            dates: workingDaysBetween(calendar, placed.start, placed.finish),
+          });
+        }
+    const axis =
+      calculated.start && calculated.finish
+        ? workingDaysBetween(calendar, calculated.start, calculated.finish)
+        : [];
+    const months = budgetByPeriod(budgetByDay(axis, found), "month");
+    return { costs: monthlyCosts(months), skipped: none, leftOut: missing };
+  }, [sheet, calculated, calendar]);
+  const flow = useMemo(() => cashFlow(costs, terms), [costs, terms]);
+  const months = flow.months;
+  const costTotal = costs.reduce((s, c) => s + c.costCents, 0);
+  const split = useMemo(() => priceSplit(costs, terms), [costs, terms]);
+  const advice = useMemo(() => cashAdvice(costs, terms), [costs, terms]);
+  const lastPaid = [...months].reverse().find((m) => m.receivedCents > 0);
+
+  const scale = cashScale(months, chartHeight);
+  const leftWidth = Math.min(LEFT_MAX, Math.max(LEFT_MIN, Math.round(frameWidth * LEFT_SHARE)));
+  const itemWidth = leftWidth - HOW_WIDTH - TOTAL_WIDTH;
+  const totalLeft = itemWidth + HOW_WIDTH;
+  const column = Math.min(
+    COLUMN_MAX,
+    Math.max(
+      COLUMN_MIN,
+      Math.floor((frameWidth - leftWidth) / Math.max(MONTHS_SHOWN, months.length)),
+    ),
+  );
+  const width = leftWidth + Math.max(MONTHS_SHOWN, months.length) * column;
+  const tableWidth = leftWidth + Math.max(MONTHS_SHOWN, months.length) * column;
+  // empty months after the last one, so the table fills the frame like the chart does
+  const last = months[months.length - 1]?.month;
+  const empty = last
+    ? Array.from({ length: Math.max(0, MONTHS_SHOWN - months.length) }, (_, k) =>
+        monthAfter(last, k + 1),
+      )
+    : [];
+
+  const openCalculator = () => setCalculating(true);
+  const work = useRef<HTMLDivElement>(null);
+  const message = problem ?? save.message;
+  useEffect(() => {
+    const fit = () => {
+      const el = work.current;
+      if (!el) return;
+      const height = Math.max(420, window.innerHeight - el.getBoundingClientRect().top - 12);
+      el.style.height = `${height}px`;
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [message, unsaved, skipped]);
+
   return (
-    <>
-      <button
-        type="button"
-        className={styles.word}
-        onClick={(event) => {
-          const word = event.currentTarget.getBoundingClientRect();
-          const popup = box.current!;
-          popup.style.left = `${word.left}px`;
-          popup.style.bottom = `${window.innerHeight - word.top + 8}px`;
-          popup.togglePopover();
-        }}
-      >
-        {how.word}
-      </button>
-      <div ref={box} id={id} popover="auto" className={styles.popup} aria-labelledby={`${id}t`}>
-        <div className={styles.head}>
-          <strong id={`${id}t`}>{title}</strong>
-          <Button type="button" onClick={() => box.current?.hidePopover()}>
-            Close
-          </Button>
-        </div>
-        <p>{how.text}</p>
-        {how.month ? (
-          <dl>
-            <div className={styles.when}>{month(how.month)}</div>
-            {how.lines.map((line) => (
-              <div key={line.label} className={line.total ? styles.total : styles.line}>
-                <dt>{line.label}</dt>
-                <dd>{money(line.cents)}</dd>
+    <AppShell
+      active="projects"
+      rail={
+        <ProjectTabs
+          projectId={saved.id}
+          active="cashflow"
+          locked={unsaved}
+          onLocked={() => setProblem("Save or Cancel your changes before you leave Cash flow")}
+        />
+      }
+    >
+      <Refusals.Provider value={setProblem}>
+        <div className={`${list.layout} ${list.closed}`}>
+          <div className={list.main}>
+            <div className={`${list.head} ${sheetStyles.figures}`}>
+              <div className={`${list.toolbar} ${sheetStyles.lead}`}>
+                <span className={scheduleStyles.projectName} title={saved.name}>
+                  {saved.name}
+                </span>
+                <Button type="button" onClick={openCalculator}>
+                  Calculator
+                </Button>
               </div>
-            ))}
-          </dl>
-        ) : null}
-      </div>
-    </>
+              <Kpis
+                items={[
+                  { label: "Price", value: dollars(flow.priceCents) },
+                  { label: "Cost", value: dollars(costTotal) },
+                  {
+                    label: "Most to carry",
+                    value: dollars(flow.neededCents),
+                  },
+                  {
+                    label: "Short in",
+                    value: flow.neededMonth ? monthName(flow.neededMonth) : "Never",
+                  },
+                  {
+                    label: "Last payment",
+                    value: lastPaid ? monthName(lastPaid.month) : "",
+                  },
+                ]}
+              />
+              {unsaved || save.saving ? (
+                <div className={list.toolbar}>
+                  <span
+                    className={sheetStyles.unsavedDot}
+                    role="img"
+                    aria-label="Not saved"
+                    title="Not saved"
+                  />
+                  <Button
+                    type="button"
+                    disabled={save.saving}
+                    onClick={() => {
+                      setTerms(saved.payment);
+                      setProblem(null);
+                      save.clear();
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    primary
+                    disabled={save.saving}
+                    onClick={() =>
+                      void save.save(`/api/projects/${saved.id}`, "PATCH", {
+                        revision: saved.revision,
+                        payment: terms,
+                      })
+                    }
+                  >
+                    Save
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+            {skipped > 0 ? (
+              <p className={`${list.note} ${sheetStyles.problem}`} role="status">
+                {skipped} {skipped === 1 ? "activity has" : "activities have"} no Duration and
+                {skipped === 1 ? " is" : " are"} not counted:{" "}
+                {`${CURRENCY_SIGN}${formatNumber(Math.round(leftOut / 100), 0)}`}.
+              </p>
+            ) : null}
+            {message ? (
+              <p className={`${list.failed} ${sheetStyles.problem}`} role="alert">
+                {message}
+              </p>
+            ) : null}
+            <div className={styles.work} ref={work}>
+              <ChartFrame
+                phone={phone}
+                phoneLowest={260}
+                width={Math.max(width, leftWidth)}
+                leftWidth={leftWidth}
+                scroller={scroller}
+                onMeasure={measured}
+              >
+                <div className={styles.chartRow} style={{ height: chartHeight }}>
+                  <div
+                    className={`${styles.toDate} ${cashStyles.leftColumn}`}
+                    style={{ width: leftWidth, height: chartHeight, overflowY: "auto" }}
+                  >
+                    <div className={styles.wdHead}>
+                      <strong>Payment terms</strong>
+                    </div>
+                    <div className={styles.terms}>
+                      {TERMS.map(({ label, key, max }) => (
+                        <label key={key} className={styles.term}>
+                          {label}
+                          <IntBox
+                            value={terms[key]}
+                            min={0}
+                            max={max}
+                            label={label}
+                            allowEmpty
+                            ring={
+                              terms[key] === DEFAULT_TERMS[key]
+                                ? scheduleStyles.ringSystem
+                                : scheduleStyles.ringUser
+                            }
+                            onCommit={(v) => {
+                              const next = { ...terms, [key]: v ?? 0 };
+                              if (next.advancePercent + next.retentionPercent > 100) {
+                                setProblem(TOO_MUCH_HELD);
+                                return;
+                              }
+                              setProblem(null);
+                              setTerms(next);
+                            }}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                    {months.length > 0 ? (
+                      <Summary
+                        split={split}
+                        finalCents={months[months.length - 1]!.balanceCents}
+                        advice={advice}
+                        months={months}
+                        neededCents={flow.neededCents}
+                        neededMonth={flow.neededMonth}
+                        money={dollars}
+                        month={monthName}
+                      />
+                    ) : null}
+                  </div>
+                  {months.length > 0 ? (
+                    <CashChart months={months} column={column} scale={scale} label={whole} />
+                  ) : (
+                    <EmptyNote
+                      title="Nothing is scheduled yet"
+                      hint="Give the activities a Duration in Schedule and the cash flow appears here"
+                    />
+                  )}
+                </div>
+                <table
+                  className={`${scheduleStyles.paneTable} ${styles.table}`}
+                  style={{ width: tableWidth }}
+                >
+                  <thead>
+                    <tr>
+                      <th
+                        rowSpan={2}
+                        className={styles.stick}
+                        style={{ left: 0, width: itemWidth, minWidth: itemWidth }}
+                      >
+                        Item
+                      </th>
+                      <th
+                        rowSpan={2}
+                        className={styles.stick}
+                        style={{ left: itemWidth, width: HOW_WIDTH, minWidth: HOW_WIDTH }}
+                      >
+                        How it works
+                      </th>
+                      <th
+                        rowSpan={2}
+                        className={`${styles.stick} ${scheduleStyles.num}`}
+                        style={{ left: totalLeft, width: TOTAL_WIDTH, minWidth: TOTAL_WIDTH }}
+                      >
+                        Total
+                      </th>
+                      {[...months.map((m) => m.month), ...empty].map((month) => (
+                        <th key={month} className={styles.periodHead} style={{ width: column }}>
+                          {monthName(month).slice(0, 3)}
+                        </th>
+                      ))}
+                    </tr>
+                    <tr className={styles.bandRow}>
+                      {[...months.map((m) => m.month), ...empty].map((month) => (
+                        <th key={month} className={styles.band}>
+                          {month.slice(0, 4)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {ROWS.map((row) => {
+                      const values = months.map((m) => row.value(m));
+                      const total =
+                        row.tone === "balance"
+                          ? (values[values.length - 1] ?? 0)
+                          : values.reduce((s, v) => s + v, 0);
+                      const balance = row.tone === "balance";
+                      return (
+                        <Fragment key={row.name}>
+                          {balance && !phone ? (
+                            <tr className={styles.filler}>
+                              <td className={styles.stick} style={{ left: 0, width: itemWidth }} />
+                              <td
+                                className={styles.stick}
+                                style={{ left: itemWidth, width: HOW_WIDTH }}
+                              />
+                              <td
+                                className={styles.stick}
+                                style={{ left: totalLeft, width: TOTAL_WIDTH }}
+                              />
+                              {[...months.map((m) => m.month), ...empty].map((month, i) => (
+                                <td
+                                  key={month}
+                                  className={`${styles.cell} ${i % 2 === 1 ? styles.cellTint : ""}`}
+                                />
+                              ))}
+                            </tr>
+                          ) : null}
+                          <tr
+                            data-total={balance || undefined}
+                            className={balance ? `${scheduleStyles.paneTotal} ${styles.total}` : ""}
+                          >
+                            <td className={styles.stick} style={{ left: 0, width: itemWidth }}>
+                              {row.name}
+                            </td>
+                            <td
+                              className={styles.stick}
+                              style={{ left: itemWidth, width: HOW_WIDTH }}
+                            >
+                              <HowWord
+                                title={row.name}
+                                how={explainRow(row.key, months, terms)}
+                                money={(cents) => signed(cents)}
+                                month={monthName}
+                              />
+                            </td>
+                            <td
+                              className={`${styles.stick} ${scheduleStyles.num}`}
+                              style={{ left: totalLeft, width: TOTAL_WIDTH }}
+                            >
+                              {signed(total)}
+                            </td>
+                            {values.map((v, i) => (
+                              <td
+                                key={months[i]!.month}
+                                className={`${styles.cell} ${
+                                  !balance && v > 0 && row.tone === "in"
+                                    ? styles.cellOn
+                                    : !balance && i % 2 === 1
+                                      ? styles.cellTint
+                                      : ""
+                                } ${balance && v < 0 ? styles.peakCell : ""}`}
+                              >
+                                {v === 0 && !balance ? "" : signed(v)}
+                              </td>
+                            ))}
+                            {empty.map((month, k) => (
+                              <td
+                                key={month}
+                                className={`${styles.cell} ${
+                                  !balance && (months.length + k) % 2 === 1 ? styles.cellTint : ""
+                                }`}
+                              />
+                            ))}
+                          </tr>
+                        </Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </ChartFrame>
+            </div>
+          </div>
+        </div>
+      </Refusals.Provider>
+      {calculating ? (
+        <Calculator
+          costs={costs}
+          terms={terms}
+          onClose={() => setCalculating(false)}
+          money={dollars}
+          month={monthName}
+        />
+      ) : null}
+    </AppShell>
   );
 }

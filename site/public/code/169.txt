@@ -1,226 +1,231 @@
-.column {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  min-height: 0;
-  padding: var(--space-4) 18px;
-  border-right: 1px solid var(--line);
-  overflow-y: auto;
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { monthRuns, type CashAdvice, type PriceSplit } from "@/core/cashflow";
+import type { CashMonth, Cents } from "@/core/engine";
+import styles from "./cashflow.module.css";
+
+/** How many stretches of short months are written out before "+N more". */
+const SHOWN_RUNS = 2;
+
+interface Props {
+  split: PriceSplit;
+  /** The balance of the last month: what is left when everything is paid and received. */
+  finalCents: Cents;
+  advice: CashAdvice;
+  /** The most money the contractor must carry, and the month it happens (null when never short). */
+  neededCents: Cents;
+  neededMonth: string | null;
+  /** Every month with its balance: the pop-up of the short months lists them. */
+  months: readonly Pick<CashMonth, "month" | "balanceCents">[];
+  /** The terms the advice is about, so it can say what is now. */
+  money: (cents: Cents) => string;
+  month: (month: string) => string;
 }
 
-.column:last-child {
-  border-right: 0;
-}
-
-.column h4 {
-  margin: 0 0 10px;
-  color: var(--text-muted);
-  font-size: var(--type-xs);
-  font-weight: 600;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-}
-
-.column h4:not(:first-child) {
-  margin-top: 18px;
-}
-
-.term {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  margin-bottom: var(--space-2);
-  color: var(--text-muted);
-  font-size: var(--type-s);
-}
-
-.term input {
-  width: 100%;
-  height: 30px;
-  padding: 0 10px;
-  font-size: var(--type-l);
-  text-align: right;
-}
-
-.wasTerm {
-  min-height: 14px;
-  color: var(--text-muted);
-  font-size: var(--type-xs);
-  text-align: right;
-}
-
-.problem {
-  margin: 0 0 var(--space-2);
-  color: var(--danger-text);
-  font-size: var(--type-s);
-}
-
-.tape {
-  margin-bottom: 14px;
-  border: 1px solid var(--line);
-}
-
-.tape > header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 6px 12px;
-  background: var(--wbs-2);
-  color: var(--text-strong);
-  font-size: var(--type-s);
-  font-weight: 600;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-
-.pick label {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.pick {
-  letter-spacing: 0;
-  text-transform: none;
-  font-weight: 400;
-}
-
-.row {
-  display: grid;
-  grid-template-columns: 26px 1fr 130px 130px;
-  align-items: center;
-  height: 30px;
-  padding: 0 12px;
-  border-top: 1px solid var(--line);
-  font-size: var(--type-m);
-}
-
-.sign {
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-}
-
-.value,
-.was {
-  font-family: var(--font-mono);
-  text-align: right;
-}
-
-.value {
-  color: var(--text-strong);
-}
-
-.was {
-  color: var(--text-muted);
-  font-size: var(--type-s);
-  text-decoration: line-through;
-}
-
-.sum {
-  background: var(--row-alt);
-  font-weight: 600;
-}
-
-.moved {
-  background: var(--marker-soft);
-  padding: 2px 6px;
-}
-
-.compare {
-  display: grid;
-  grid-template-columns: 1fr auto auto;
-  column-gap: 10px;
-}
-
-.compare > b {
-  color: var(--text-muted);
-  font-size: var(--type-xs);
-  font-weight: 400;
-  letter-spacing: 0.14em;
-  text-align: right;
-  text-transform: uppercase;
-}
-
-.compareRow {
-  display: contents;
-}
-
-.compareRow > span {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  height: 30px;
-  border-bottom: 1px solid var(--line);
-  font-family: var(--font-mono);
-  font-size: var(--type-m);
-}
-
-.compareRow > span:first-child {
-  justify-content: flex-start;
-  font-family: var(--font-sans);
-}
-
-.compareRow > .moved {
-  background: none;
-  padding: 0;
-  color: var(--danger-text);
-  font-weight: 700;
-}
-
-.chart {
-  border: 1px solid var(--line);
-  background: var(--panel);
-}
-
-.zero {
-  stroke: var(--line-strong);
-}
-
-.lineNow,
-.lineTrial {
-  fill: none;
-  stroke-width: 2;
-}
-
-.lineNow {
-  stroke: var(--text-muted);
-  stroke-dasharray: 5 4;
-}
-
-.lineTrial {
-  stroke: var(--typed);
-}
-
-.low {
-  fill: var(--danger);
-}
-
-.lowText {
-  fill: var(--danger-text);
-  font-family: var(--font-mono);
-  font-size: 11px;
-}
-
-.legend {
-  display: flex;
-  gap: 18px;
-  margin-top: var(--space-2);
-  color: var(--text-muted);
-  font-size: var(--type-s);
-}
-
-.legend i {
-  display: inline-block;
-  width: 18px;
-  margin-right: 4px;
-  vertical-align: middle;
-}
-
-.keyNow {
-  border-top: 2px dashed var(--text-muted);
-}
-
-.keyTrial {
-  border-top: 2px solid var(--typed);
+/** The price in its three parts, the final balance split into overhead and profit, and what could cover the gap. */
+export function Summary({
+  split,
+  finalCents,
+  advice,
+  months,
+  neededCents,
+  neededMonth,
+  money,
+  month,
+}: Props) {
+  const [open, setOpen] = useState(false);
+  const holder = useRef<HTMLDivElement>(null);
+  // the list of short months closes on a click elsewhere or on Escape
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => {
+      if (!holder.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open]);
+  const parts = [
+    { name: "Cost", cents: split.costCents, colour: "var(--trade-7)" },
+    { name: "Overhead", cents: split.overheadCents, colour: "var(--trade-4)" },
+    { name: "Profit", cents: split.profitCents, colour: "var(--trade-5)" },
+  ];
+  const share = (cents: Cents) =>
+    split.priceCents === 0 ? "0%" : `${((cents / split.priceCents) * 100).toFixed(1)}%`;
+  // months that follow each other read as one stretch ("Jan to Feb"); only a few stretches are written out
+  const runs = monthRuns(advice.shortMonths);
+  const write = (run: { from: string; to: string }) =>
+    run.from === run.to ? month(run.from) : `${month(run.from)} to ${month(run.to)}`;
+  const shown = runs.slice(0, SHOWN_RUNS).map(write).join(", ");
+  const hidden = runs.length - SHOWN_RUNS;
+  const first = advice.shortMonths[0];
+  const lowest = Math.min(0, ...months.map((m) => m.balanceCents));
+  // with no gap: the month the balance comes closest to zero, the room the contractor has
+  const lowestKept = Math.min(...months.map((m) => m.balanceCents));
+  const lowestMonth = months.find((m) => m.balanceCents === lowestKept)?.month;
+  return (
+    <div className={styles.summary}>
+      <div className={styles.pair}>
+        <section className={styles.card}>
+          <div className={styles.cardHead}>
+            <strong>Price</strong>
+            <span className={styles.cardFigure}>{money(split.priceCents)}</span>
+          </div>
+          <div
+            className={styles.split}
+            role="img"
+            aria-label="Cost, overhead and profit of the price"
+          >
+            {parts.map((p) => (
+              <span key={p.name} style={{ width: share(p.cents), background: p.colour }} />
+            ))}
+          </div>
+          {parts.map((p) => (
+            <div key={p.name} className={styles.line}>
+              <i className={styles.swatch} style={{ background: p.colour }} />
+              <span className={styles.name}>{p.name}</span>
+              <span className={styles.amount}>{money(p.cents).slice(1)}</span>
+              <span className={styles.share}>{share(p.cents)}</span>
+            </div>
+          ))}
+        </section>
+        <section className={styles.card}>
+          <div className={styles.cardHead}>
+            <strong>Final balance</strong>
+            <span className={`${styles.cardFigure} ${finalCents >= 0 ? styles.gain : ""}`}>
+              {money(finalCents)}
+            </span>
+          </div>
+          {parts.slice(1).map((p) => (
+            <div key={p.name} className={styles.line}>
+              <i className={styles.swatch} style={{ background: p.colour }} />
+              <span className={styles.name}>{p.name}</span>
+              <span className={`${styles.amount} ${styles.strong}`}>{money(p.cents)}</span>
+            </div>
+          ))}
+          <div className={styles.fact}>
+            <span>Profit of the price</span>
+            <span>{share(split.profitCents)}</span>
+          </div>
+        </section>
+        <section className={styles.card}>
+          <div className={styles.cardHead}>
+            <strong>Most to carry</strong>
+          </div>
+          {neededMonth ? (
+            <>
+              <div className={styles.carryFigure}>{money(neededCents)}</div>
+              <div className={styles.carryWhen}>Short in {month(neededMonth)}</div>
+            </>
+          ) : (
+            <>
+              <div className={`${styles.carryFigure} ${styles.gain}`}>{money(0)}</div>
+              <div className={`${styles.carryWhen} ${styles.gain}`}>No gap</div>
+            </>
+          )}
+        </section>
+      </div>
+      <section className={styles.card}>
+        <div className={styles.cardHead}>
+          <strong>To cover the gap</strong>
+        </div>
+        {first ? (
+          <div className={styles.holder} ref={holder}>
+            {hidden > 0 ? (
+              <button
+                type="button"
+                className={`${styles.fact} ${styles.factButton}`}
+                aria-expanded={open}
+                onClick={() => setOpen((now) => !now)}
+              >
+                <span>
+                  Short for {advice.shortMonths.length}{" "}
+                  {advice.shortMonths.length === 1 ? "month" : "months"}
+                </span>
+                <span>
+                  {shown} +{hidden} more {open ? "\u2039" : "\u203a"}
+                </span>
+              </button>
+            ) : (
+              <div className={styles.fact}>
+                <span>
+                  Short for {advice.shortMonths.length}{" "}
+                  {advice.shortMonths.length === 1 ? "month" : "months"}
+                </span>
+                <span>{shown}</span>
+              </div>
+            )}
+            {open ? (
+              <ul className={styles.popup} aria-label="Months short of money">
+                {months
+                  .filter((m) => m.balanceCents < 0)
+                  .map((m) => (
+                    <li
+                      key={m.month}
+                      className={m.balanceCents === lowest ? styles.lowest : undefined}
+                    >
+                      <span>{month(m.month)}</span>
+                      <span>-{money(-m.balanceCents)}</span>
+                    </li>
+                  ))}
+              </ul>
+            ) : null}
+          </div>
+        ) : (
+          <>
+            <div className={styles.fact}>
+              <span>Never short</span>
+              <span className={styles.gain}>every month above zero</span>
+            </div>
+            {lowestMonth ? (
+              <div className={styles.fact}>
+                <span>Lowest balance</span>
+                <span>
+                  {money(lowestKept)} in {month(lowestMonth)}
+                </span>
+              </div>
+            ) : null}
+          </>
+        )}
+        {advice.perTenAdvance !== null ? (
+          <div className={styles.fact}>
+            <span>Each +10% advance</span>
+            <span>saves {money(advice.perTenAdvance)}</span>
+          </div>
+        ) : null}
+        {advice.advanceToClear !== null ? (
+          <div className={styles.fact}>
+            <span>Advance that removes it</span>
+            <span>{advice.advanceToClear}%</span>
+          </div>
+        ) : null}
+        {advice.carryIfLater !== null ? (
+          <div className={styles.fact}>
+            <span>Paid one month later</span>
+            {advice.carryIfLater > 0 ? (
+              <span className={styles.risk}>gap {money(advice.carryIfLater)}</span>
+            ) : (
+              <span className={styles.gain}>still no gap</span>
+            )}
+          </div>
+        ) : null}
+        {advice.retention ? (
+          <div className={styles.fact}>
+            <span>Retention held at most</span>
+            <span>
+              {money(advice.retention.cents)}
+              {advice.retention.backIn ? ` until ${month(advice.retention.backIn)}` : ""}
+            </span>
+          </div>
+        ) : null}
+      </section>
+    </div>
+  );
 }

@@ -1,120 +1,63 @@
 import "server-only";
-import { createHash } from "node:crypto";
-import { setTimeout as sleep } from "node:timers/promises";
-import { z } from "zod";
-import { AuthError } from "./auth";
-import { hashPassword, normalizeEmail, PASSWORD_MAX, verifyPassword } from "./credentials";
-import { getDb, usersOf, type UserDoc } from "./db";
-import { InvalidInputError, TooManyAttemptsError } from "./errors";
-import { clearAttempts, countAttempt, uncountAttempt } from "./rate-limit";
-import { open } from "./secret-box";
-import { recordEvent } from "./security-log";
-import { createSession } from "./sessions";
-import { matchStep, recoveryHash } from "./totp";
+import { ObjectId } from "mongodb";
+import { BUILTIN_SHEET } from "@/core/library/sheet";
+import { activitiesOf, unitsInSheet, type Sheet } from "@/core/sheet";
+import { DUPLICATE_KEY, getDb, libraryBoqsOf } from "./db";
+import { ConflictError } from "./errors";
+import { parseInput, saveLibrarySchema } from "./schemas";
+import { checkSheetChange } from "./sheet-rules";
+import { assertKnownUnits } from "./workers";
 
-const PER_ACCOUNT_AND_IP = 10;
-const PER_IP = 30;
-// only someone who already has the password reaches this one, so a stranger cannot use it to lock out
-const WRONG_CODES = 10;
-const FREE_TRIES = 5;
-const MAX_DELAY_MS = 5000;
-/** Each hash holds 19 MB, so only this many sign ins are checked at once; more are told to wait. */
-export const HASHES_AT_ONCE = 8;
-let hashing = 0;
-
-async function checkPassword(password: string, stored: string | undefined): Promise<boolean> {
-  if (hashing >= HASHES_AT_ONCE) throw new TooManyAttemptsError();
-  hashing++;
-  try {
-    return await verifyPassword(password, stored ?? (await dummyHash()));
-  } finally {
-    hashing--;
-  }
+export interface LibraryView {
+  revision: number;
+  sheet: Sheet;
 }
 
-export const loginSchema = z.strictObject({
-  email: z.string().max(254),
-  password: z.string().min(1).max(PASSWORD_MAX),
-  code: z.string().max(32).optional(),
-});
+/**
+ * The user's Library BOQ. Nothing is stored until the first save: until then it is the built-in
+ * sheet, at revision 0, so a correction of that sheet reaches everyone who has not changed it.
+ */
+export async function getLibrary(userId: string): Promise<LibraryView> {
+  const found = await libraryBoqsOf(await getDb()).findOne({ userId });
+  return found
+    ? { revision: found.revision, sheet: found.sheet }
+    : { revision: 0, sheet: BUILTIN_SHEET };
+}
 
-export type LoginResult = { needsCode: true } | { token: string; setupTwoFactor: boolean };
-
-// an unknown e-mail costs the same time as a wrong password
-let dummy: Promise<string> | undefined;
-const dummyHash = () => (dummy ??= hashPassword("no account has this password"));
-
-/** Too many tries slow an account down but never lock it, so nobody can shut another person out. */
-export const delayFor = (tries: number): number =>
-  tries <= FREE_TRIES ? 0 : Math.min(MAX_DELAY_MS, 250 * 2 ** (tries - FREE_TRIES - 1));
-
-async function spendSecondFactor(user: UserDoc, code: string): Promise<boolean> {
-  const users = usersOf(await getDb());
-  const step = matchStep(open(user.totp!.secret), code.replace(/\s/g, ""));
-  if (step !== null) {
-    // a code works once: the step must be later than the last one used
-    const used = await users.updateOne(
-      { _id: user._id, "totp.lastStep": { $lt: step } },
-      { $set: { "totp.lastStep": step } },
-    );
-    return used.modifiedCount === 1;
-  }
-  const hash = recoveryHash(code);
-  const spent = await users.updateOne(
-    { _id: user._id, "totp.recovery": hash },
-    { $pull: { "totp.recovery": hash } },
+export async function saveLibrary(userId: string, input: unknown): Promise<LibraryView> {
+  const change = parseInput(saveLibrarySchema, input);
+  const current = await getLibrary(userId);
+  if (change.revision !== current.revision) throw new ConflictError();
+  checkSheetChange(current.sheet, change.sheet);
+  await assertKnownUnits(
+    userId,
+    activitiesOf(change.sheet).flatMap((a) => a.lines.map((l) => l.unit)),
+    "sheet",
+    new Set(unitsInSheet(current.sheet)),
   );
-  return spent.modifiedCount === 1;
-}
-
-export async function logIn(
-  input: unknown,
-  ip: string | null,
-  device?: string,
-): Promise<LoginResult> {
-  const parsed = loginSchema.safeParse(input);
-  if (!parsed.success) throw new InvalidInputError("Invalid request");
-  const { password, code } = parsed.data;
-  const email = normalizeEmail(parsed.data.email);
-
-  // counted before anything is checked, so refused tries count too
-  const who = createHash("sha256").update(email).digest("hex");
-  const accountKey = `account:${who}`;
-  const codeKey = `code:${who}`;
-  // without a believable address there is nothing to limit by it: one caller would shut out all
-  const ipKey = ip && `ip:${ip}`;
-  const pairKey = ip && `pair:${ip}:${who}`;
-  const [perIp, perPair, perAccount] = await Promise.all([
-    ipKey ? countAttempt(ipKey) : 0,
-    pairKey ? countAttempt(pairKey) : 0,
-    countAttempt(accountKey),
-  ]);
-  const event = { emailHash: who, ip };
-  const limited = async () => {
-    await recordEvent("sign_in_limited", event);
-    return new TooManyAttemptsError();
-  };
-  const refused = async () => {
-    await recordEvent("sign_in_refused", event);
-    return new AuthError(401);
-  };
-  if (perIp > PER_IP || perPair > PER_ACCOUNT_AND_IP) throw await limited();
-  await sleep(delayFor(perAccount));
-
-  const user = await usersOf(await getDb()).findOne({ email });
-  const right = await checkPassword(password, user?.passwordHash);
-  if (!user || !right) throw await refused();
-  if (user.totp) {
-    if (!code) return { needsCode: true };
-    // counted before the code is checked, so codes sent at the same moment are all counted
-    if ((await countAttempt(codeKey)) > WRONG_CODES) throw await limited();
-    if (!(await spendSecondFactor(user, code))) throw await refused();
+  const collection = libraryBoqsOf(await getDb());
+  const updatedAt = new Date();
+  if (current.revision === 0) {
+    try {
+      await collection.insertOne({
+        _id: new ObjectId(),
+        userId,
+        sheet: change.sheet,
+        revision: 1,
+        updatedAt,
+      });
+    } catch (error) {
+      // two first saves at the same moment: the unique index lets one through
+      if ((error as { code?: number }).code === DUPLICATE_KEY) throw new ConflictError();
+      throw error;
+    }
+    return { revision: 1, sheet: change.sheet };
   }
-  await clearAttempts(accountKey, codeKey, ...(pairKey ? [pairKey] : []));
-  if (ipKey) await uncountAttempt(ipKey);
-  await recordEvent("signed_in", { userId: user._id.toHexString(), ip });
-  return {
-    token: await createSession(user._id.toHexString(), device),
-    setupTwoFactor: user.role === "owner" && !user.totp,
-  };
+  const updated = await collection.findOneAndUpdate(
+    { userId, revision: change.revision },
+    { $set: { sheet: change.sheet, updatedAt }, $inc: { revision: 1 } },
+    { returnDocument: "after" },
+  );
+  if (!updated) throw new ConflictError();
+  return { revision: updated.revision, sheet: updated.sheet };
 }

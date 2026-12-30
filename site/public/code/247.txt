@@ -1,33 +1,15 @@
-import { parseDecimal, parseMoney } from "@/core/format";
-import { MAX_QTY, MAX_RATE_CENTS, MAX_RATE_DOLLARS } from "@/core/sheet";
+"use client";
 
-/** What a refused quantity or rate is told: the highest of each. */
-export const QTY_RANGE = `A quantity is a number from 0 to ${MAX_QTY.toLocaleString("en-US")}`;
-export const RATE_RANGE = `A rate is an amount from 0 to ${MAX_RATE_DOLLARS.toLocaleString("en-US")}`;
+import { createContext, useContext, useEffect } from "react";
 
-/** The text a quantity cell starts with: empty for zero. */
-export const qtyText = (qty: number): string => (qty === 0 ? "" : String(Number(qty.toFixed(4))));
+/** Fields that show an error tell the editor, so it does not save the value from before it. */
+export const InvalidFields = createContext<(change: 1 | -1) => void>(() => {});
 
-/** A typed quantity; empty means zero, text that is not a number is undefined. */
-export function parseQty(text: string): number | undefined {
-  if (text.trim() === "") return 0;
-  const qty = parseDecimal(text);
-  return qty !== undefined && qty <= MAX_QTY ? qty : undefined;
-}
-
-/** The text a rate cell starts with, in dollars. */
-export const rateText = (cents: number): string =>
-  cents % 100 === 0 ? String(cents / 100) : (cents / 100).toFixed(2);
-
-/** A typed rate in whole cents; empty means zero, text that is not an amount is undefined. */
-export function parseRate(text: string): number | undefined {
-  const cents = parseMoney(text);
-  if (cents === null) return 0;
-  return cents !== undefined && cents <= MAX_RATE_CENTS ? cents : undefined;
-}
-
-/** The same, in dollars, for the field of the side panel. */
-export function parseRateDollars(text: string): number | undefined {
-  const cents = parseRate(text);
-  return cents === undefined ? undefined : cents / 100;
+export function useInvalidField(bad: boolean) {
+  const report = useContext(InvalidFields);
+  useEffect(() => {
+    if (!bad) return;
+    report(1);
+    return () => report(-1);
+  }, [bad, report]);
 }

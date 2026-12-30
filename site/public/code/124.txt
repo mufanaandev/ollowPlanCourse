@@ -1,44 +1,10 @@
-// E-mail and password rules. Only node:crypto is imported, so the account script can use this file too.
-import { argon2, randomBytes, timingSafeEqual } from "node:crypto";
+import "server-only";
 
-export const PASSWORD_MIN = 12;
-export const PASSWORD_MAX = 128;
-
-// OWASP's minimum for Argon2id
-const COST = { memory: 19456, passes: 2, parallelism: 1 };
-const HASH_LENGTH = 32;
-
-export function normalizeEmail(email: string): string {
-  return email.trim().toLowerCase();
-}
-
-function derive(password: string, salt: Buffer, cost: typeof COST): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    argon2(
-      "argon2id",
-      { message: password.normalize("NFC"), nonce: salt, tagLength: HASH_LENGTH, ...cost },
-      (error, key) => (error ? reject(error) : resolve(key)),
-    );
-  });
-}
-
-/** The stored form carries its own cost, so the cost can be raised later. */
-export async function hashPassword(password: string): Promise<string> {
-  const salt = randomBytes(16);
-  const hash = await derive(password, salt, COST);
-  const cost = `${COST.memory},${COST.passes},${COST.parallelism}`;
-  return ["argon2id", cost, salt.toString("base64"), hash.toString("base64")].join("$");
-}
-
-export async function verifyPassword(password: string, stored: string): Promise<boolean> {
-  const [kind, cost, salt, hash] = stored.split("$");
-  if (kind !== "argon2id" || !cost || !salt || !hash) return false;
-  const [memory, passes, parallelism] = cost.split(",").map(Number);
-  const expected = Buffer.from(hash, "base64");
-  const actual = await derive(password, Buffer.from(salt, "base64"), {
-    memory,
-    passes,
-    parallelism,
-  });
-  return actual.length === expected.length && timingSafeEqual(actual, expected);
+/**
+ * The caller's address, for the login limits. It is believed only when a proxy of ours sets it
+ * (TRUST_PROXY=1, Nginx `real_ip`); otherwise a caller could write any address, so it is unknown (null).
+ */
+export function clientIp(request: Request): string | null {
+  if (process.env.TRUST_PROXY !== "1") return null;
+  return request.headers.get("x-real-ip")?.slice(0, 64) || null;
 }

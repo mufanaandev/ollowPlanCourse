@@ -1,151 +1,139 @@
-import type { Calendar, IsoDate } from "@/core/engine/calendar";
-import type { PaymentTerms } from "@/core/engine";
-import type { Worker } from "@/core/library/workers";
-import type { ProjectSettings } from "@/core/project";
-import type { ProjectProductivity } from "@/core/resources";
-import type { ProjectProgress } from "@/core/earned";
-import type { Calculated, ProjectSchedule } from "@/core/schedule";
-import type { Sheet } from "@/core/sheet";
+import { sheetDays } from "@/core/resources";
+import { spanOf, type Placed, type Span } from "@/core/schedule";
+import {
+  activitiesOf,
+  linesInSheet,
+  pricedLines,
+  type SheetGroup,
+  type SheetPart,
+} from "@/core/sheet";
+import { formatAmount, formatDate } from "@/core/format";
+import { addCalendarDays, isWorkingDay, type IsoDate } from "@/core/engine/calendar";
+import { planOf } from "./plan";
+import { REPORT_INFO, type ReportData, type ReportInput, type ReportRow } from "./types";
 
-export const REPORT_KINDS = [
-  "boq",
-  "schedule",
-  "resources",
-  "manpower",
-  "budget",
-  "cashflow",
-  "earned",
-] as const;
-export type ReportKind = (typeof REPORT_KINDS)[number];
+/** The Schedule as its table holds it: the project, the groups, the parts and the activities, with the bars of the Gantt. */
+export function scheduleReport(input: ReportInput): ReportData {
+  const { sheet } = input;
+  const plan = planOf(input);
+  const placed = plan.calculated.placed;
+  const days = sheetDays(sheet, input.productivity);
+  const spanOfIds = (ids: string[]): Span | null =>
+    spanOf(ids.flatMap((id) => (placed.has(id) ? [placed.get(id)!] : [])));
 
-/** The name on the page, and whether the paper lies down (a wide table or a Gantt) or stands. */
-export const REPORT_INFO: Record<ReportKind, { title: string; file: string; landscape: boolean }> =
-  {
-    boq: { title: "Bill of quantities", file: "BOQ", landscape: false },
-    schedule: { title: "Schedule", file: "Schedule", landscape: true },
-    resources: { title: "Resource loading", file: "Resource Loading", landscape: true },
-    manpower: { title: "Manpower", file: "Manpower", landscape: true },
-    budget: { title: "Budget", file: "Budget", landscape: true },
-    cashflow: { title: "Cash flow", file: "Cash Flow", landscape: true },
-    earned: { title: "Earned Value Management", file: "Earned Value Management", landscape: true },
-  };
-
-/** What a report is worked out from: the saved project, and the user's worker list (for the names). */
-export interface ReportInput {
-  name: string;
-  sheet: Sheet;
-  productivity: ProjectProductivity;
-  schedule: ProjectSchedule;
-  settings: ProjectSettings;
-  payment: PaymentTerms;
-  progress: ProjectProgress;
-  workers: readonly Worker[];
-}
-
-/** The schedule worked out once, the same way the pages do it. */
-export interface Plan {
-  calendar: Calendar;
-  calculated: Calculated;
-  /** Every working day from the first to the last of the project. */
-  axis: IsoDate[];
-}
-
-/**
- * How a column is written: text; whole numbers; a quantity (two decimals); an amount of money in cents
- * (two decimals) or in whole dollars; a share from 0 to 1; a date (an ISO day).
- */
-export type ColumnKind = "text" | "int" | "number" | "money" | "dollars" | "percent" | "date";
-
-export interface Column {
-  label: string;
-  kind: ColumnKind;
-  /** The share of the width this column gets next to the others. */
-  weight: number;
-}
-
-/** Text, a number (money in cents, a share from 0 to 1, a date as an ISO day), or empty. */
-export type Cell = string | number | null;
-
-export type RowStyle =
-  "project" | "group" | "part" | "activity" | "line" | "total" | "sub" | "plain";
-
-export type BarTone = "project" | "group" | "part" | "activity" | "critical";
-
-export interface ReportRow {
-  cells: Cell[];
-  style: RowStyle;
-  /** Writes every number of the row in this kind instead of its column's (the shares of "To date"). */
-  kind?: ColumnKind;
-  /** The bar of a Schedule row. */
-  bar?: { start: IsoDate; finish: IsoDate; tone: BarTone };
-}
-
-export interface ReportTable {
-  columns: Column[];
-  /** The first columns stay on every part of a table that is wider than the paper. */
-  fixed: number;
-  rows: ReportRow[];
-}
-
-export interface ReportFigure {
-  label: string;
-  value: string;
-}
-
-export type ReportChart =
-  | { kind: "groups"; labels: string[]; values: number[] }
-  | {
-      kind: "bars";
-      labels: string[];
-      series: Array<{
-        name: string;
-        values: number[];
-        /** The trade colour (--trade-N) of a worker. */ colour?: number;
-      }>;
-      stacked: boolean;
-      unit: "workers" | "days" | "dollars";
-      /** A line over the bars: the share to date, from 0 to 1. */
-      line?: { name: string; values: number[] };
-    }
-  | {
-      kind: "gantt";
-      from: IsoDate;
-      to: IsoDate;
-      /** The days off (the weekly rest and the holidays) from the first day to the last. */
-      off: IsoDate[];
-    }
-  | { kind: "cash"; labels: string[]; cost: number[]; received: number[]; balance: number[] }
-  | {
-      kind: "curves";
-      dates: IsoDate[];
-      planned: number[];
-      points: Array<{ date: IsoDate; earned: number; actual: number }>;
+  const bracket = (
+    style: ReportRow["style"],
+    tone: "project" | "group" | "part",
+    name: string,
+    manDays: number,
+    span: Span | null,
+  ): ReportRow => ({
+    style,
+    cells: [
+      "",
+      name,
+      manDays,
+      span?.duration ?? null,
+      span?.start ?? null,
+      span?.finish ?? null,
+      span?.floatDays ?? null,
+    ],
+    ...(span ? { bar: { start: span.start, finish: span.finish, tone } } : {}),
+  });
+  const activityRow = (id: string, code: number, name: string): ReportRow => {
+    const at: Placed | undefined = placed.get(id);
+    return {
+      style: "activity",
+      cells: [
+        String(code),
+        name,
+        days.activities.get(id)?.total ?? 0,
+        at?.duration ?? null,
+        at?.start ?? null,
+        at?.finish ?? null,
+        at?.floatDays ?? null,
+      ],
+      ...(at
+        ? {
+            bar: {
+              start: at.start,
+              finish: at.finish,
+              tone: at.floatDays === 0 ? ("critical" as const) : ("activity" as const),
+            },
+          }
+        : {}),
     };
+  };
+  const idsOfGroup = (g: SheetGroup) => g.parts.flatMap((p) => p.activities.map((a) => a.id));
+  const idsOfPart = (p: SheetPart) => p.activities.map((a) => a.id);
 
-export interface ReportData {
-  kind: ReportKind;
-  title: string;
-  landscape: boolean;
-  /** Six figures for the strip under the title; the page shows the first three. */
-  figures: ReportFigure[];
-  chart: ReportChart | null;
-  table: ReportTable;
-  /** Short lines under the chart (the payment terms). */
-  notes: string[];
-  /** The PDF shows the chart alone on one sheet; the table stays in the Excel file. */
-  chartOnly?: boolean;
-  /** The PDF gives sheet one to the chart and starts the table on sheet two. */
-  chartFirst?: boolean;
-  /** The status date printed on the page, when the report has one. */
-  statusDate: IsoDate | null;
-}
+  const rows: ReportRow[] = [
+    bracket("project", "project", input.name, days.total.total, spanOf([...placed.values()])),
+  ];
+  for (const group of sheet.groups) {
+    rows.push(
+      bracket(
+        "group",
+        "group",
+        group.name,
+        days.groups.get(group.id)?.total ?? 0,
+        spanOfIds(idsOfGroup(group)),
+      ),
+    );
+    for (const part of group.parts) {
+      if (part.name !== null)
+        rows.push(
+          bracket(
+            "part",
+            "part",
+            part.name,
+            days.parts.get(part.id)?.total ?? 0,
+            spanOfIds(idsOfPart(part)),
+          ),
+        );
+      for (const activity of part.activities)
+        rows.push(activityRow(activity.id, activity.code, activity.name));
+    }
+  }
 
-/** What a card of the Reports page shows: three figures and a small chart, never the table. */
-export interface ReportCard {
-  kind: ReportKind;
-  title: string;
-  figures: ReportFigure[];
-  chart: ReportChart | null;
-  /** The Schedule card draws a few of its bars (activities only, spread over the whole table). */
-  bars: Array<{ start: IsoDate; finish: IsoDate; critical: boolean }>;
+  const { start, finish } = plan.calculated;
+  /** The days from the first to the last that nobody works. */
+  const daysOff = (from: IsoDate, to: IsoDate): IsoDate[] => {
+    const off: IsoDate[] = [];
+    for (let day = from; day <= to; day = addCalendarDays(day, 1))
+      if (!isWorkingDay(plan.calendar, day)) off.push(day);
+    return off;
+  };
+  return {
+    kind: "schedule",
+    title: REPORT_INFO.schedule.title,
+    landscape: REPORT_INFO.schedule.landscape,
+    statusDate: null,
+    figures: [
+      { label: "Activities", value: String(activitiesOf(sheet).length) },
+      { label: "Lines", value: formatAmount(linesInSheet(sheet)) },
+      { label: "Priced lines", value: formatAmount(pricedLines(sheet)) },
+      { label: "Total Man Days", value: formatAmount(days.total.total) },
+      { label: "Start", value: start ? formatDate(start) : "" },
+      { label: "Finish", value: finish ? formatDate(finish) : "" },
+    ],
+    chart:
+      start && finish
+        ? { kind: "gantt", from: start, to: finish, off: daysOff(start, finish) }
+        : null,
+    notes: [],
+    table: {
+      fixed: 2,
+      columns: [
+        { label: "Activity ID", kind: "text", weight: 10 },
+        { label: "Activity name", kind: "text", weight: 28 },
+        { label: "Man Days", kind: "number", weight: 10 },
+        { label: "Duration", kind: "int", weight: 9 },
+        { label: "Start", kind: "date", weight: 13 },
+        { label: "Finish", kind: "date", weight: 13 },
+        { label: "Total Float", kind: "int", weight: 11 },
+      ],
+      rows,
+    },
+  };
 }

@@ -1,26 +1,37 @@
-import type { ReactNode, Ref } from "react";
-import list from "./list.module.css";
+import type { Period } from "@/core/manpower";
+import styles from "./periodSwitch.module.css";
 
-interface Props {
-  /** Shut until a row or an "Add" button asks for it. */
-  open: boolean;
-  onClose: () => void;
-  ref?: Ref<HTMLElement>;
-  className?: string;
-  children: ReactNode;
-}
+const PERIODS: ReadonlyArray<{ period: Period; label: string }> = [
+  { period: "day", label: "Day" },
+  { period: "week", label: "Week" },
+  { period: "month", label: "Month" },
+];
 
-/**
- * The detail panel beside a list. It stays mounted while shut, so what was typed in it is still
- * there when it is opened again.
- */
-export function SidePanel({ open, onClose, ref, className, children }: Props) {
+/** Day, Week and Month as one joined group in the accent colour, so it is not taken for a box of figures. */
+export function PeriodSwitch({
+  period,
+  onChange,
+}: {
+  period: Period;
+  onChange: (period: Period) => void;
+}) {
   return (
-    <aside className={`${className ?? list.side} ${list.aside}`} ref={ref} hidden={!open}>
-      <button type="button" className={`${list.chip} ${list.close}`} onClick={onClose}>
-        Close
-      </button>
-      {children}
-    </aside>
+    <div className={styles.group} role="group" aria-label="Show by">
+      {PERIODS.map(({ period: p, label }) => (
+        <button
+          key={p}
+          type="button"
+          className={styles.button}
+          aria-pressed={period === p}
+          onClick={() => onChange(p)}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
   );
 }
+
+/** The words of a period in lower case, for a sentence. */
+export const periodName = (period: Period) =>
+  PERIODS.find((p) => p.period === period)!.label.toLowerCase();

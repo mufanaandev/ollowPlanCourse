@@ -1,115 +1,73 @@
 import "server-only";
-import {
-  allUnits,
-  MAX_OWN_UNITS,
-  unitKey,
-  usageOf,
-  type UnitUse,
-  type UnitUses,
-} from "@/core/library/units";
-import type { SettingsState } from "@/core/library/workers";
-import { resolveWorkTypes } from "@/core/productivity/merge";
-import { unitsInSheet } from "@/core/sheet";
-import { getDb, projectsOf, type ProjectDoc } from "./db";
-import { InvalidInputError, NameTakenError, NotFoundError } from "./errors";
-import { getLibrary } from "./library";
-import { getProductivity } from "./productivity";
-import { createUnitSchema, deleteUnitSchema, parseInput, renameUnitSchema } from "./schemas";
-import { readSettingsAt, writeSettings, writeSettingsChecked } from "./workers";
+import { ObjectId } from "mongodb";
+import qrcode from "qrcode-generator";
+import { z } from "zod";
+import { PASSWORD_MAX, verifyPassword } from "./credentials";
+import { getDb, usersOf } from "./db";
+import { ConflictError, InvalidInputError, NotFoundError, TooManyAttemptsError } from "./errors";
+import { clearAttempts, countAttempt } from "./rate-limit";
+import { open, seal } from "./secret-box";
+import { recordEvent } from "./security-log";
+import { createSession, endAllSessions } from "./sessions";
+import { matchStep, newRecoveryCodes, newSecret, otpauthUri, recoveryHash } from "./totp";
 
-/** The units a saved project holds: in its sheet and in its productivity figures. */
-export const unitsOfProject = (doc: Pick<ProjectDoc, "sheet" | "productivity">): Set<string> =>
-  new Set([
-    ...unitsInSheet(doc.sheet),
-    ...Object.values(doc.productivity?.base ?? {}).map((line) => line.unit),
-    ...Object.values(doc.productivity?.edits ?? {}).map((line) => line.unit),
-  ]);
+const startSchema = z.strictObject({ password: z.string().min(1).max(PASSWORD_MAX) });
+const confirmSchema = z.strictObject({ code: z.string().max(16) });
 
-/** The use of every unit that is used anywhere; a unit not listed is used nowhere. */
-export async function unitUse(userId: string): Promise<UnitUses> {
-  // a Map while counting: a unit named "toString" is not "in use" because every object has one
-  const use = new Map<string, UnitUse>();
-  const of = (unit: string): UnitUse => {
-    let found = use.get(unit);
-    if (!found) use.set(unit, (found = { workTypes: 0, libraryLines: 0, projects: 0 }));
-    return found;
-  };
-  for (const type of resolveWorkTypes(await getProductivity(userId))) of(type.unit).workTypes += 1;
-  for (const unit of unitsInSheet((await getLibrary(userId)).sheet)) of(unit).libraryLines += 1;
-  const projects = projectsOf(await getDb()).find(
-    { userId },
-    { projection: { sheet: 1, productivity: 1 } },
-  );
-  for await (const doc of projects) {
-    for (const unit of unitsOfProject(doc)) of(unit).projects += 1;
-  }
-  // pairs, so that it can go to a screen and no unit is read as a property of an object
-  return [...use];
+export async function findUser(userId: string) {
+  const users = usersOf(await getDb());
+  const user = ObjectId.isValid(userId) ? await users.findOne({ _id: new ObjectId(userId) }) : null;
+  if (!user) throw new NotFoundError();
+  return { users, user };
 }
 
-function assertNameFree(own: readonly string[], name: string, current?: string): void {
-  const wanted = unitKey(name);
-  if (allUnits(own).some((u) => u !== current && unitKey(u) === wanted)) throw new NameTakenError();
-}
-
-export async function createUnit(userId: string, input: unknown): Promise<SettingsState> {
-  const { revision, name } = parseInput(createUnitSchema, input);
-  const { workers, units } = await readSettingsAt(userId, revision);
-  if (units.length >= MAX_OWN_UNITS) throw new InvalidInputError("The list is full");
-  assertNameFree(units, name);
-  return writeSettings(userId, revision, { workers, units: [...units, name] });
-}
-
-/** The user's own, and only while nothing uses it: a line holds the unit's name. */
-async function changeable(userId: string, revision: number, unit: string) {
-  const settings = await readSettingsAt(userId, revision);
-  if (!settings.units.includes(unit)) throw new NotFoundError();
-  if (usageOf(await unitUse(userId), unit)) throw new InvalidInputError("This unit is in use");
-  return settings;
-}
-
-export async function renameUnit(userId: string, input: unknown): Promise<SettingsState> {
-  const { revision, unit, name } = parseInput(renameUnitSchema, input);
-  const { workers, units } = await changeable(userId, revision, unit);
-  assertNameFree(units, name, unit);
-  return changeUnits(
-    userId,
-    revision,
-    { workers, units },
-    unit,
-    units.map((u) => (u === unit ? name : u)),
-  );
-}
-
-export async function deleteUnit(userId: string, input: unknown): Promise<SettingsState> {
-  const { revision, unit } = parseInput(deleteUnitSchema, input);
-  const { workers, units } = await changeable(userId, revision, unit);
-  return changeUnits(
-    userId,
-    revision,
-    { workers, units },
-    unit,
-    units.filter((u) => u !== unit),
-  );
+export async function hasTwoFactor(userId: string): Promise<boolean> {
+  return Boolean((await findUser(userId)).user.totp);
 }
 
 /**
- * Writes the new list of own units, then looks once more that nothing uses `unit` (the name that
- * goes); if something does, the old list comes back and the change is refused.
+ * A new secret, not in force until a code from it is typed. The password is asked again: a browser
+ * left signed in must not be enough to lock its owner out.
  */
-export function changeUnits(
-  userId: string,
-  revision: number,
-  before: { workers: SettingsState["workers"]; units: string[] },
-  unit: string,
-  units: string[],
-): Promise<SettingsState> {
-  return writeSettingsChecked(
-    userId,
-    revision,
-    before,
-    { workers: before.workers, units },
-    async () => Boolean(usageOf(await unitUse(userId), unit)),
-    "This unit is in use",
+export async function startTwoFactor(userId: string, input: unknown) {
+  const parsed = startSchema.safeParse(input);
+  if (!parsed.success) throw new InvalidInputError("Invalid request", ["password"]);
+  const { users, user } = await findUser(userId);
+  if (user.totp) throw new ConflictError();
+  const tries = `setup:${userId}`;
+  if ((await countAttempt(tries)) > 10) throw new TooManyAttemptsError();
+  if (!(await verifyPassword(parsed.data.password, user.passwordHash)))
+    throw new InvalidInputError("Wrong password", ["password"]);
+  await clearAttempts(tries);
+  const secret = newSecret();
+  await users.updateOne({ _id: user._id }, { $set: { pendingSecret: seal(secret) } });
+  const qr = qrcode(0, "M");
+  qr.addData(otpauthUri(secret, user.email));
+  qr.make();
+  return { secret, qr: qr.createDataURL(5, 20) };
+}
+
+/** Turns the second factor on. Every old session ends and the caller gets a new one. */
+export async function confirmTwoFactor(userId: string, input: unknown, device?: string) {
+  const parsed = confirmSchema.safeParse(input);
+  if (!parsed.success) throw new InvalidInputError("Invalid request", ["code"]);
+  const { users, user } = await findUser(userId);
+  if (user.totp || !user.pendingSecret) throw new ConflictError();
+  const step = matchStep(open(user.pendingSecret), parsed.data.code.replace(/\s/g, ""));
+  if (step === null) throw new InvalidInputError("The code is not right", ["code"]);
+
+  const recovery = newRecoveryCodes();
+  const saved = await users.updateOne(
+    { _id: user._id, pendingSecret: user.pendingSecret, totp: { $exists: false } },
+    {
+      $set: {
+        totp: { secret: user.pendingSecret, lastStep: step, recovery: recovery.map(recoveryHash) },
+      },
+      $unset: { pendingSecret: "" },
+    },
   );
+  if (saved.modifiedCount !== 1) throw new ConflictError();
+  await endAllSessions(userId);
+  await recordEvent("two_factor_on", { userId });
+  return { recovery, token: await createSession(userId, device) };
 }

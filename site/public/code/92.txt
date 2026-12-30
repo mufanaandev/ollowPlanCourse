@@ -1,91 +1,81 @@
-import { formatDate, formatNumber, shortDates } from "@/core/format";
-import { activityByPeriod, budgetByDay, budgetByPeriod, budgetFigures } from "@/core/budget";
-import { dollars, monthName } from "./format";
-import { leftOutNotes, periodOf, planOf, scheduledCosts } from "./plan";
-import { REPORT_INFO, type ReportData, type ReportInput } from "./types";
+import {
+  activitiesOf,
+  activityAmount,
+  groupAmount,
+  lineAmount,
+  linesInSheet,
+  partAmount,
+  pricedLines,
+  sheetAmount,
+} from "@/core/sheet";
+import { formatNumber } from "@/core/format";
+import { dollars } from "./format";
+import { REPORT_INFO, type ReportData, type ReportInput, type ReportRow } from "./types";
 
-/** Budget: what the BOQ says each activity costs, spread over the days it is scheduled, added up by week or month. */
-export function budgetReport(input: ReportInput): ReportData {
-  const plan = planOf(input);
-  const { items, skipped } = scheduledCosts(input.sheet, plan);
-  const days = budgetByDay(plan.axis, items);
-  const period = periodOf(plan.axis);
-  const periods = budgetByPeriod(days, period);
-  const figs = budgetFigures(days, periods);
-  const day = shortDates(plan.axis[0], plan.axis.at(-1));
-  const label = (from: string) => (period === "week" ? day(from) : monthName(from));
+/** The bill of quantities as the BOQ page holds it: group, part, activity, then the lines. */
+export function boqReport(input: ReportInput): ReportData {
+  const { sheet } = input;
+  const rows: ReportRow[] = [];
+  for (const group of sheet.groups) {
+    rows.push({ style: "group", cells: ["", group.name, null, "", null, groupAmount(group)] });
+    for (const part of group.parts) {
+      if (part.name !== null)
+        rows.push({ style: "part", cells: ["", part.name, null, "", null, partAmount(part)] });
+      for (const activity of part.activities) {
+        rows.push({
+          style: "activity",
+          cells: [String(activity.code), activity.name, null, "", null, activityAmount(activity)],
+        });
+        for (const line of activity.lines)
+          rows.push({
+            style: "line",
+            cells: [
+              line.ref,
+              line.trade === "" ? line.text : `${line.trade}: ${line.text}`,
+              line.unit === null ? null : line.qty,
+              line.unit ?? "",
+              line.unit === null ? null : line.rateCents,
+              line.unit === null ? null : lineAmount(line),
+            ],
+          });
+      }
+    }
+  }
+  const total = sheetAmount(sheet);
+  rows.push({ style: "total", cells: ["", "Total", null, "", null, total] });
 
-  let running = 0;
-  const toDate = periods.map((p) => {
-    running += p.total;
-    return figs.total === 0 ? 0 : running / figs.total;
-  });
-  const first = (dates: readonly string[]) => dates[0] ?? null;
-
+  const parts = sheet.groups.reduce((n, g) => n + g.parts.filter((p) => p.name !== null).length, 0);
   return {
-    kind: "budget",
-    title: `${REPORT_INFO.budget.title} (per ${period})`,
-    landscape: REPORT_INFO.budget.landscape,
+    kind: "boq",
+    title: REPORT_INFO.boq.title,
+    landscape: REPORT_INFO.boq.landscape,
     statusDate: null,
     figures: [
-      { label: "Total budget", value: dollars(figs.total) },
-      { label: `Peak ${period}`, value: dollars(figs.peak?.total ?? 0) },
-      { label: "Peak starts", value: figs.peak ? formatDate(figs.peak.from) : "" },
-      { label: "Average per day", value: dollars(figs.averagePerDay) },
-      { label: "Duration", value: `${formatNumber(days.length, 0)} days` },
-      { label: `${period === "week" ? "Weeks" : "Months"}`, value: String(periods.length) },
+      { label: "Total", value: dollars(total) },
+      { label: "Groups", value: String(sheet.groups.length) },
+      { label: "Activities", value: String(activitiesOf(sheet).length) },
+      { label: "Lines", value: formatNumber(linesInSheet(sheet), 0) },
+      { label: "Priced lines", value: formatNumber(pricedLines(sheet), 0) },
+      { label: "Parts", value: String(parts) },
     ],
-    chart:
-      periods.length === 0
-        ? null
-        : {
-            kind: "bars",
-            labels: periods.map((p) => label(p.from)),
-            series: [{ name: `Budget per ${period}`, values: periods.map((p) => p.total / 100) }],
-            stacked: false,
-            unit: "dollars",
-            line: { name: "Budget to date", values: toDate },
-          },
-    notes: leftOutNotes(skipped),
+    chart: {
+      kind: "groups",
+      labels: sheet.groups.map((g) => g.name),
+      values: sheet.groups.map((g) => groupAmount(g) / 100),
+    },
+    notes: [],
+    chartFirst: true,
     table: {
-      fixed: 1,
+      fixed: 2,
       columns: [
-        { label: "Activity", kind: "text", weight: 16 },
-        { label: "Budget", kind: "dollars", weight: 9 },
-        { label: "Share", kind: "percent", weight: 7 },
-        { label: "From", kind: "date", weight: 12 },
-        { label: "To", kind: "date", weight: 12 },
-        ...periods.map((p) => ({ label: label(p.from), kind: "dollars" as const, weight: 8 })),
+        { label: "Ref", kind: "text", weight: 6 },
+        { label: "Description", kind: "text", weight: 52 },
+        { label: "Qty", kind: "number", weight: 10 },
+        { label: "Unit", kind: "text", weight: 7 },
+        { label: "Rate", kind: "money", weight: 11 },
+        { label: "Amount", kind: "money", weight: 14 },
       ],
-      rows: [
-        ...items.map((a) => ({
-          style: "plain" as const,
-          cells: [
-            a.name,
-            a.cents,
-            figs.total === 0 ? 0 : a.cents / figs.total,
-            first(a.dates),
-            a.dates[a.dates.length - 1] ?? null,
-            ...activityByPeriod(a, periods).map((c) => (c === 0 ? null : c)),
-          ],
-        })),
-        {
-          style: "total" as const,
-          cells: [
-            "Total",
-            figs.total,
-            figs.total === 0 ? 0 : 1,
-            days[0]?.date ?? null,
-            days[days.length - 1]?.date ?? null,
-            ...periods.map((p) => p.total),
-          ],
-        },
-        {
-          style: "sub" as const,
-          kind: "percent" as const,
-          cells: ["To date", null, null, null, null, ...toDate],
-        },
-      ],
+      rows,
     },
   };
 }

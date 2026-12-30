@@ -1,15 +1,46 @@
-/** What a surface is made of; the fragment shader colours it by this number. */
-export const MATERIAL = {
-  CONCRETE: 0,
-  GLASS: 1,
-  STONE: 2,
-  METAL: 3,
-  LEAF: 4,
-  GROUND: 5,
-  PAINT: 6,
-  DARK: 7,
-  FAR: 8,
-  BRICK: 9,
-  LAMP: 10,
-  BEACON: 11,
-} as const;
+// The left panel: the activities, how much of each is done, and their bars against the status date.
+import { ACTIVITIES, date, span, type Activity } from "./sample";
+import { COLOR, type Pen } from "./pen";
+
+const BARS_X = 310;
+const BARS_WIDTH = 254;
+const ROW = 37.5;
+const at = (t: number) => BARS_X + t * BARS_WIDTH;
+
+function row(pen: Pen, { id, name, start, finish, cost }: Activity, i: number, p: number) {
+  const { box, rim, line, ring, text } = pen;
+  const y = 596 + i * ROW;
+  const middle = y + 19.5;
+  const done = span(p, start, finish);
+  const color = done >= 1 ? COLOR.good : COLOR.accent;
+  if (i % 2) box(7, y, 562, ROW, COLOR.stripe);
+  line(7, y + ROW, 569, y + ROW, COLOR.line);
+  ring(20, y + 19, 6.5, done, color, 3);
+  text(id, 34, middle, { color: COLOR.muted, size: 12, mono: true, middle: true });
+  text(name, 60, middle, { color: COLOR.ink, size: 14, middle: true });
+  const number = { size: 12, mono: true, align: "right", middle: true } as const;
+  text(cost.toLocaleString("en-US"), 248, middle, number);
+  box(258, y + 10, 42, 19, COLOR.panel);
+  rim(258, y + 10, 42, 19, done ? COLOR.good : COLOR.gold);
+  text(String(Math.round(done * 100)), 295, y + 20, { ...number, color: COLOR.ink });
+  box(at(start), y + 13, (finish - start) * BARS_WIDTH, 12, COLOR.part);
+  box(at(start), y + 13, (finish - start) * BARS_WIDTH * done, 12, color);
+}
+
+export function drawSchedule(pen: Pen, p: number) {
+  const { g, line, text, panel } = pen;
+  panel(6, 564, "SCHEDULE");
+  const head = { color: COLOR.headText, size: 12, weight: 600 };
+  text("Budget", 248, 587, { ...head, align: "right" });
+  text("Done %", 300, 587, { ...head, align: "right" });
+  for (let m = 0; m < 12; m += 2)
+    text(date(m / 12, false).slice(3), at(m / 12) + 3, 587, { ...head, weight: 400 });
+  ACTIVITIES.forEach((activity, i) => row(pen, activity, i, p));
+  line(at(p), 595, at(p), 821, COLOR.gold, 2);
+  g.fillStyle = COLOR.gold;
+  g.beginPath();
+  g.moveTo(at(p) - 5, 595);
+  g.lineTo(at(p) + 5, 595);
+  g.lineTo(at(p), 603);
+  g.fill();
+}

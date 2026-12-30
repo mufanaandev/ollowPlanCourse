@@ -1,80 +1,27 @@
-.kpis {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  margin: 0;
-  border-bottom: 1px solid var(--line);
+.page {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-4);
+  min-height: 100vh;
+  padding: var(--gutter);
+  text-align: center;
 }
 
-.kpis div {
-  padding: var(--space-3) var(--gutter);
-  border-right: 1px solid var(--line);
-}
-
-.kpis div:last-child {
-  border-right: 0;
-}
-
-.kpis dt {
-  color: var(--text-muted);
-  font-size: var(--type-s);
-  letter-spacing: 0.16em;
+.title {
+  color: var(--accent);
+  font-size: var(--type-xl);
+  letter-spacing: 0.2em;
   text-transform: uppercase;
 }
 
-.kpis dd {
-  margin: 2px 0 0;
-  color: var(--text-strong);
-  font-family: var(--font-mono);
-  font-size: var(--type-xl);
-  line-height: 1.15;
-  white-space: nowrap;
-}
-
-/* a box that is a switch: the button's reach is the whole box */
-.kpis .pressable {
-  position: relative;
-}
-
-.pressable dt {
-  text-decoration: underline;
-}
-
-.pressable button {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-
-.pressable button::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-}
-
-.kpis .pressable:has([aria-pressed="true"]) {
-  background: var(--accent-fill);
-}
-
-.kpis small {
-  color: var(--text-muted);
-  font-size: var(--type-m);
-}
-
-@media (max-width: 899px) {
-  .kpis {
-    grid-auto-flow: row;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .kpis div {
-    border-bottom: 1px solid var(--line);
-  }
-
-  .kpis .wide {
-    grid-column: 1 / -1;
-  }
+.home {
+  padding: var(--space-2) var(--space-4);
+  border-radius: 2px;
+  background: var(--table-head);
+  color: var(--table-head-text);
+  letter-spacing: 0.1em;
+  text-decoration: none;
+  text-transform: uppercase;
 }

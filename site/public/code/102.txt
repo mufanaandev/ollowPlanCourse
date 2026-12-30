@@ -1,130 +1,151 @@
-import type { WorkerId } from "@/core/library/workers";
-import type { Sheet, SheetActivity, SheetLine } from "@/core/sheet";
-import {
-  figureKey,
-  figureOf,
-  type LineEdit,
-  type LineFigures,
-  type ProjectProductivity,
-} from "./figures";
+import type { Calendar, IsoDate } from "@/core/engine/calendar";
+import type { PaymentTerms } from "@/core/engine";
+import type { Worker } from "@/core/library/workers";
+import type { ProjectSettings } from "@/core/project";
+import type { ProjectProductivity } from "@/core/resources";
+import type { ProjectProgress } from "@/core/earned";
+import type { Calculated, ProjectSchedule } from "@/core/schedule";
+import type { Sheet } from "@/core/sheet";
 
-/** Man Days of each worker who has any, and all of them together. */
-export interface Days {
-  trades: Partial<Record<WorkerId, number>>;
-  total: number;
-}
+export const REPORT_KINDS = [
+  "boq",
+  "schedule",
+  "resources",
+  "manpower",
+  "budget",
+  "cashflow",
+  "earned",
+] as const;
+export type ReportKind = (typeof REPORT_KINDS)[number];
 
-export const noDays = (): Days => ({ trades: {}, total: 0 });
-
-/** Quantity over what one worker does in a day; nothing when the trade has no figure. */
-export const manDays = (qty: number, perDay: number | null): number =>
-  perDay === null || perDay <= 0 || qty <= 0 ? 0 : qty / perDay;
-
-/** The Man Days of one line; a heading has none. */
-export function lineDays(
-  line: SheetLine,
-  base: LineFigures | undefined,
-  edit: LineEdit | undefined,
-): Days {
-  const days = noDays();
-  if (line.unit === null) return days;
-  const workers = new Set([
-    ...Object.keys(base?.perWorker ?? {}),
-    ...Object.keys(edit?.trades ?? {}),
-  ]);
-  for (const trade of workers) {
-    const value = manDays(line.qty, figureOf(base, edit, line.unit, trade).value);
-    if (value === 0) continue;
-    days.trades[trade] = value;
-    days.total += value;
-  }
-  return days;
-}
-
-function add(into: Days, other: Days): void {
-  for (const [trade, value = 0] of Object.entries(other.trades))
-    into.trades[trade] = (into.trades[trade] ?? 0) + value;
-  into.total += other.total;
-}
-
-/** True when a line with a unit has a figure for no worker, so it can never give Man Days. */
-export function lacksFigure(
-  line: SheetLine,
-  base: LineFigures | undefined,
-  edit: LineEdit | undefined,
-): boolean {
-  const { unit } = line;
-  if (unit === null) return false;
-  const workers = [...Object.keys(base?.perWorker ?? {}), ...Object.keys(edit?.trades ?? {})];
-  return workers.every((trade) => figureOf(base, edit, unit, trade).value === null);
-}
-
-/** The keys of those lines, in the order of the table. */
-export function linesWithoutFigure(sheet: Sheet, productivity: ProjectProductivity): string[] {
-  return sheet.groups.flatMap((g) =>
-    g.parts.flatMap((p) =>
-      p.activities.flatMap((a) =>
-        a.lines.flatMap((line) => {
-          const key = figureKey(a, line.id);
-          return lacksFigure(line, productivity.base[key], productivity.edits[key]) ? [key] : [];
-        }),
-      ),
-    ),
-  );
-}
-
-/** Man Days at every level of the sheet; a level adds up what is under it. */
-export interface SheetDays {
-  activities: Map<string, Days>;
-  parts: Map<string, Days>;
-  groups: Map<string, Days>;
-  total: Days;
-}
-
-export function sheetDays(sheet: Sheet, productivity: ProjectProductivity): SheetDays {
-  const result: SheetDays = {
-    activities: new Map(),
-    parts: new Map(),
-    groups: new Map(),
-    total: noDays(),
+/** The name on the page, and whether the paper lies down (a wide table or a Gantt) or stands. */
+export const REPORT_INFO: Record<ReportKind, { title: string; file: string; landscape: boolean }> =
+  {
+    boq: { title: "Bill of quantities", file: "BOQ", landscape: false },
+    schedule: { title: "Schedule", file: "Schedule", landscape: true },
+    resources: { title: "Resource loading", file: "Resource Loading", landscape: true },
+    manpower: { title: "Manpower", file: "Manpower", landscape: true },
+    budget: { title: "Budget", file: "Budget", landscape: true },
+    cashflow: { title: "Cash flow", file: "Cash Flow", landscape: true },
+    earned: { title: "Earned Value Management", file: "Earned Value Management", landscape: true },
   };
-  for (const group of sheet.groups) {
-    const ofGroup = noDays();
-    for (const part of group.parts) {
-      const ofPart = noDays();
-      for (const activity of part.activities) {
-        const ofActivity = activityDays(activity, productivity);
-        result.activities.set(activity.id, ofActivity);
-        add(ofPart, ofActivity);
-      }
-      result.parts.set(part.id, ofPart);
-      add(ofGroup, ofPart);
+
+/** What a report is worked out from: the saved project, and the user's worker list (for the names). */
+export interface ReportInput {
+  name: string;
+  sheet: Sheet;
+  productivity: ProjectProductivity;
+  schedule: ProjectSchedule;
+  settings: ProjectSettings;
+  payment: PaymentTerms;
+  progress: ProjectProgress;
+  workers: readonly Worker[];
+}
+
+/** The schedule worked out once, the same way the pages do it. */
+export interface Plan {
+  calendar: Calendar;
+  calculated: Calculated;
+  /** Every working day from the first to the last of the project. */
+  axis: IsoDate[];
+}
+
+/**
+ * How a column is written: text; whole numbers; a quantity (two decimals); an amount of money in cents
+ * (two decimals) or in whole dollars; a share from 0 to 1; a date (an ISO day).
+ */
+export type ColumnKind = "text" | "int" | "number" | "money" | "dollars" | "percent" | "date";
+
+export interface Column {
+  label: string;
+  kind: ColumnKind;
+  /** The share of the width this column gets next to the others. */
+  weight: number;
+}
+
+/** Text, a number (money in cents, a share from 0 to 1, a date as an ISO day), or empty. */
+export type Cell = string | number | null;
+
+export type RowStyle =
+  "project" | "group" | "part" | "activity" | "line" | "total" | "sub" | "plain";
+
+export type BarTone = "project" | "group" | "part" | "activity" | "critical";
+
+export interface ReportRow {
+  cells: Cell[];
+  style: RowStyle;
+  /** Writes every number of the row in this kind instead of its column's (the shares of "To date"). */
+  kind?: ColumnKind;
+  /** The bar of a Schedule row. */
+  bar?: { start: IsoDate; finish: IsoDate; tone: BarTone };
+}
+
+export interface ReportTable {
+  columns: Column[];
+  /** The first columns stay on every part of a table that is wider than the paper. */
+  fixed: number;
+  rows: ReportRow[];
+}
+
+export interface ReportFigure {
+  label: string;
+  value: string;
+}
+
+export type ReportChart =
+  | { kind: "groups"; labels: string[]; values: number[] }
+  | {
+      kind: "bars";
+      labels: string[];
+      series: Array<{
+        name: string;
+        values: number[];
+        /** The trade colour (--trade-N) of a worker. */ colour?: number;
+      }>;
+      stacked: boolean;
+      unit: "workers" | "days" | "dollars";
+      /** A line over the bars: the share to date, from 0 to 1. */
+      line?: { name: string; values: number[] };
     }
-    result.groups.set(group.id, ofGroup);
-    add(result.total, ofGroup);
-  }
-  return result;
+  | {
+      kind: "gantt";
+      from: IsoDate;
+      to: IsoDate;
+      /** The days off (the weekly rest and the holidays) from the first day to the last. */
+      off: IsoDate[];
+    }
+  | { kind: "cash"; labels: string[]; cost: number[]; received: number[]; balance: number[] }
+  | {
+      kind: "curves";
+      dates: IsoDate[];
+      planned: number[];
+      points: Array<{ date: IsoDate; earned: number; actual: number }>;
+    };
+
+export interface ReportData {
+  kind: ReportKind;
+  title: string;
+  landscape: boolean;
+  /** Six figures for the strip under the title; the page shows the first three. */
+  figures: ReportFigure[];
+  chart: ReportChart | null;
+  table: ReportTable;
+  /** Short lines under the chart (the payment terms). */
+  notes: string[];
+  /** The PDF shows the chart alone on one sheet; the table stays in the Excel file. */
+  chartOnly?: boolean;
+  /** The PDF gives sheet one to the chart and starts the table on sheet two. */
+  chartFirst?: boolean;
+  /** The status date printed on the page, when the report has one. */
+  statusDate: IsoDate | null;
 }
 
-function activityDays(activity: SheetActivity, productivity: ProjectProductivity): Days {
-  const days = noDays();
-  for (const line of activity.lines) {
-    const key = figureKey(activity, line.id);
-    add(days, lineDays(line, productivity.base[key], productivity.edits[key]));
-  }
-  return days;
-}
-
-/** How many lines of an activity have Man Days for each worker. */
-export function tradeLines(
-  activity: SheetActivity,
-  productivity: ProjectProductivity,
-): Partial<Record<WorkerId, number>> {
-  const count: Partial<Record<WorkerId, number>> = {};
-  for (const line of activity.lines) {
-    const key = figureKey(activity, line.id);
-    const days = lineDays(line, productivity.base[key], productivity.edits[key]);
-    for (const trade of Object.keys(days.trades)) count[trade] = (count[trade] ?? 0) + 1;
-  }
-  return count;
+/** What a card of the Reports page shows: three figures and a small chart, never the table. */
+export interface ReportCard {
+  kind: ReportKind;
+  title: string;
+  figures: ReportFigure[];
+  chart: ReportChart | null;
+  /** The Schedule card draws a few of its bars (activities only, spread over the whole table). */
+  bars: Array<{ start: IsoDate; finish: IsoDate; critical: boolean }>;
 }

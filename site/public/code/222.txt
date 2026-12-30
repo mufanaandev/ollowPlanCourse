@@ -1,155 +1,469 @@
-"use client";
-
-import { useState } from "react";
-import { addCalendarDays, parseIsoDate } from "@/core/engine/calendar";
-import { MAX_HOLIDAYS, type Holiday } from "@/core/project";
-import { Button } from "@/web/ui/Button";
-import { DateField, TextField } from "@/web/ui/fields";
-import { formatDate } from "@/core/format";
-import styles from "./schedule.module.css";
-
-/** The week as it runs here, Saturday first; the numbers are weekdays with 0 = Sunday. */
-const WEEK = [
-  { day: 6, label: "Saturday" },
-  { day: 0, label: "Sunday" },
-  { day: 1, label: "Monday" },
-  { day: 2, label: "Tuesday" },
-  { day: 3, label: "Wednesday" },
-  { day: 4, label: "Thursday" },
-  { day: 5, label: "Friday" },
-] as const;
-
-const WEEKDAY_NAMES = [
-  "Sunday",
-  "Monday",
-  "Tuesday",
-  "Wednesday",
-  "Thursday",
-  "Friday",
-  "Saturday",
-];
-
-/** The longest run of days added in one go. */
-const MAX_RANGE = 31;
-const DAY_MS = 86_400_000;
-
-interface Props {
-  weekdays: readonly number[];
-  onWeekdays: (days: number[]) => void;
-  holidays: readonly Holiday[];
-  onHolidays: (holidays: Holiday[]) => void;
-}
-
-/** The working week and the days off of the whole project. */
-export function CalendarTab({ weekdays, onWeekdays, holidays, onHolidays }: Props) {
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [name, setName] = useState("");
-  const [problem, setProblem] = useState<string | null>(null);
-  const [picked, setPicked] = useState<string | null>(null);
-
-  const toggleDay = (day: number) => {
-    if (weekdays.includes(day)) {
-      if (weekdays.length === 1)
-        return setProblem("A project needs at least one working day a week");
-      onWeekdays(weekdays.filter((d) => d !== day));
-    } else onWeekdays([...weekdays, day]);
-    setProblem(null);
-  };
-
-  const add = () => {
-    if (from === "") return setProblem("Choose the first day");
-    const last = to === "" ? from : to;
-    const days = datesBetween(from, last);
-    if (days === null) return setProblem("The last day cannot be before the first day");
-    if (days.length > MAX_RANGE)
-      return setProblem(`A run of days off is at most ${MAX_RANGE} days`);
-    const kept = holidays.filter((h) => !days.includes(h.date));
-    if (kept.length + days.length > MAX_HOLIDAYS)
-      return setProblem(`A project lists at most ${MAX_HOLIDAYS} days off`);
-    onHolidays(
-      [...kept, ...days.map((date) => ({ date, name: name.trim() }))].sort((a, b) =>
-        a.date.localeCompare(b.date),
-      ),
-    );
-    setFrom("");
-    setTo("");
-    setName("");
-    setProblem(null);
-  };
-
-  return (
-    <div className={styles.calendarPane}>
-      <div className={styles.calendarSide}>
-        <div className={styles.weekdays} role="group" aria-labelledby="working-days">
-          <div className={styles.weekdaysHead} id="working-days">
-            Working days
-          </div>
-          <div className={styles.weekdaysBody}>
-            {WEEK.map(({ day, label }) => (
-              <label key={day}>
-                <input
-                  type="checkbox"
-                  checked={weekdays.includes(day)}
-                  onChange={() => toggleDay(day)}
-                />
-                {label}
-              </label>
-            ))}
-          </div>
-        </div>
-        <div className={styles.holidayForm}>
-          <DateField label="From" value={from} onChange={setFrom} />
-          <DateField label="To (Optional)" value={to} onChange={setTo} />
-          <TextField label="Name" value={name} onChange={setName} maxLength={60} optional />
-          <Button type="button" onClick={add}>
-            Add
-          </Button>
-        </div>
-        {problem ? (
-          <p className={styles.calendarProblem} role="alert">
-            {problem}
-          </p>
-        ) : null}
-      </div>
-      <table className={styles.paneTable}>
-        <thead>
-          <tr>
-            <th>Day off</th>
-            <th>Weekday</th>
-            <th>Name</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {holidays.map((h) => (
-            <tr
-              key={h.date}
-              className={h.date === picked ? styles.selected : undefined}
-              onClick={() => setPicked(h.date)}
-            >
-              <td>{formatDate(h.date)}</td>
-              <td>{WEEKDAY_NAMES[parseIsoDate(h.date).getUTCDay()]}</td>
-              <td>{h.name}</td>
-              <td className={styles.num}>
-                <Button
-                  type="button"
-                  onClick={() => onHolidays(holidays.filter((x) => x.date !== h.date))}
-                >
-                  Remove
-                </Button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+/* Fixed layout: every column has the width written here and a long name is cut inside its cell, so
+   no text runs into the next column. The block from Ref to Total stays in place; only the trades
+   scroll sideways. The widths are variables because the offsets of the fixed cells add them up. */
+.table {
+  --w-ref: 56px;
+  --w-code: 80px;
+  --w-name: 200px;
+  --w-desc: 280px;
+  --w-qty: 80px;
+  --w-unit: 56px;
+  --w-total: 92px;
+  --w-prod: 84px;
+  --w-days: 84px;
+  table-layout: fixed;
+  /* the block that stays, then two columns per worker */
+  min-width: calc(
+    var(--w-ref) + var(--w-code) + var(--w-name) + var(--w-desc) + var(--w-qty) + var(--w-unit) +
+      var(--w-total) + var(--workers) * (var(--w-prod) + var(--w-days))
   );
 }
 
-/** Every date from `first` to `last`, or null when `last` is before `first`. */
-function datesBetween(first: string, last: string): string[] | null {
-  const span = Math.round((parseIsoDate(last).getTime() - parseIsoDate(first).getTime()) / DAY_MS);
-  if (span < 0) return null;
-  return Array.from({ length: Math.min(span, MAX_RANGE) + 1 }, (_, i) => addCalendarDays(first, i));
+.refCol {
+  width: var(--w-ref);
+}
+.codeCol {
+  width: var(--w-code);
+}
+.nameCol {
+  width: var(--w-name);
+}
+.descCol {
+  width: var(--w-desc);
+}
+.qtyCol {
+  width: var(--w-qty);
+}
+.unitCol {
+  width: var(--w-unit);
+}
+.totalCol {
+  width: var(--w-total);
+}
+.prodCol {
+  width: var(--w-prod);
+}
+.daysCol {
+  width: var(--w-days);
+}
+
+/* the name of the project, as the BOQ shows it but not pressed */
+.projectName {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 260px;
+  min-width: 96px;
+  min-height: var(--control-min);
+  padding: 0 var(--space-4);
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text-strong);
+  font-size: var(--type-s);
+  letter-spacing: 0.14em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+@media (min-width: 900px) {
+  .projectName {
+    min-height: var(--field-height);
+  }
+}
+
+/* the second line of a header: what a column of the trade holds */
+table th.tradeHead {
+  text-align: center;
+  letter-spacing: 0.06em;
+  border-left: 1px solid var(--line-strong);
+}
+
+table th.subHead {
+  padding: 0 var(--space-1);
+  font-size: var(--type-xs);
+  letter-spacing: 0.04em;
+  text-align: center;
+}
+
+/* "Total" over "Man Days", both in the middle of the header */
+table th.stay {
+  text-align: left;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.2;
+}
+
+table th.centered {
+  text-align: center;
+}
+
+/* the levels of the work breakdown, as in the BOQ */
+table.table tbody tr.group td {
+  background: var(--wbs-1);
+  color: var(--wbs-1-text);
+  font-size: var(--type-s);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  cursor: default;
+}
+
+table.table tbody tr.part td {
+  background: var(--wbs-mid);
+  color: var(--text-strong);
+  cursor: default;
+}
+
+table.table tbody tr.activity td {
+  background: var(--wbs-2);
+  color: var(--text-strong);
+  cursor: default;
+}
+
+/* the last row: the Man Days of each trade for the whole project */
+table.table tbody tr.grand td {
+  background: var(--wbs-1);
+  color: var(--wbs-1-text);
+  font-weight: 700;
+  cursor: default;
+}
+
+table.table tbody tr {
+  cursor: default;
+}
+
+.heading {
+  color: var(--text-muted);
+}
+
+table.table tbody td.spanName {
+  max-width: 0;
+}
+
+table.table tbody td.blank {
+  background: transparent;
+}
+
+/* a place that has no Man Days: a faint 0, so the figures that count stand out */
+.zero {
+  opacity: 0.35;
+}
+
+.changed {
+  color: var(--warn);
+  font-family: var(--font-sans, inherit);
+  font-size: var(--type-xs);
+}
+
+/* the boxes are typed in the table like a spreadsheet cell */
+table.table tbody td.prod {
+  padding: 2px 6px;
+  text-align: center;
+}
+
+.box,
+.input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--control-min);
+  margin: 0;
+  padding: 0 6px;
+  border: 2px solid transparent;
+  border-radius: calc(var(--radius) * 3);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-family: var(--font-mono);
+  text-align: right;
+}
+
+.box {
+  cursor: text;
+}
+
+/* never typed and no figure from the system: a faint empty box */
+.none {
+  border: 1px solid var(--line);
+}
+
+.none:hover {
+  border-color: var(--line-strong);
+  background: var(--accent-fill);
+}
+
+/* a ring says who filled the figure: orange is the system (an estimate, to be checked), green is the
+   user (a figure the user is sure of, typed, changed or emptied) */
+.system {
+  border-color: var(--warn);
+}
+
+.user,
+.emptied {
+  border-color: var(--typed);
+}
+
+.user {
+  font-weight: 700;
+}
+
+/* a figure of the system that the user deleted shows faintly while the mouse is on the box */
+.emptied:hover::before {
+  content: attr(data-system);
+  color: var(--text-muted);
+  opacity: 0.6;
+}
+
+.input {
+  border-color: var(--accent);
+  background: var(--panel);
+  color: var(--text-strong);
+  outline: none;
+  scroll-margin-top: 60px;
+}
+
+.input[aria-invalid="true"] {
+  border-color: var(--danger-text);
+}
+
+/* a computer: rows are as dense as a spreadsheet; a phone keeps the touch size */
+@media (min-width: 900px) {
+  .box,
+  .input {
+    min-height: 0;
+    height: 21px;
+    line-height: 1;
+  }
+
+  /* the second header row sits under the first, which is as high as a title row of any table */
+  table th.subHead {
+    top: 24px;
+  }
+
+  /* a box the keys move to is brought out from under the whole fixed block, not Ref alone */
+  .input {
+    scroll-margin-left: calc(
+      var(--w-ref) + var(--w-code) + var(--w-name) + var(--w-desc) + var(--w-qty) + var(--w-unit) +
+        var(--w-total) + var(--space-2)
+    );
+  }
+
+  /* the block from Ref to Total stays in place while the trades scroll under it */
+  .s1,
+  .s2,
+  .s3,
+  .s4,
+  .s5,
+  .s6,
+  .s7 {
+    position: sticky;
+    z-index: 1;
+  }
+
+  table.table tbody td.s1,
+  table.table tbody td.s2,
+  table.table tbody td.s3,
+  table.table tbody td.s4,
+  table.table tbody td.s5,
+  table.table tbody td.s6,
+  table.table tbody td.s7 {
+    background-color: var(--panel);
+  }
+
+  table th.stay {
+    z-index: 3;
+  }
+
+  table th.tradeHead,
+  table th.subHead {
+    z-index: 2;
+  }
+
+  .s1 {
+    left: 0;
+  }
+  .s2 {
+    left: var(--w-ref);
+  }
+  .s3 {
+    left: calc(var(--w-ref) + var(--w-code));
+  }
+  .s4 {
+    left: calc(var(--w-ref) + var(--w-code) + var(--w-name));
+  }
+  .s5 {
+    left: calc(var(--w-ref) + var(--w-code) + var(--w-name) + var(--w-desc));
+  }
+  .s6 {
+    left: calc(var(--w-ref) + var(--w-code) + var(--w-name) + var(--w-desc) + var(--w-qty));
+  }
+  .s7 {
+    left: calc(
+      var(--w-ref) + var(--w-code) + var(--w-name) + var(--w-desc) + var(--w-qty) + var(--w-unit)
+    );
+  }
+}
+
+/* a line under the last fixed column, so the edge of the scrolling part is clear */
+.edge {
+  box-shadow: 1px 0 0 var(--line-strong);
+}
+
+/* the row under the mouse: the tint goes over the panel colour, never see-through */
+@media (min-width: 900px) {
+  table.table tbody tr:not(.group, .part, .activity, .grand):hover td.s1,
+  table.table tbody tr:not(.group, .part, .activity, .grand):hover td.s2,
+  table.table tbody tr:not(.group, .part, .activity, .grand):hover td.s3,
+  table.table tbody tr:not(.group, .part, .activity, .grand):hover td.s4,
+  table.table tbody tr:not(.group, .part, .activity, .grand):hover td.s5,
+  table.table tbody tr:not(.group, .part, .activity, .grand):hover td.s6,
+  table.table tbody tr:not(.group, .part, .activity, .grand):hover td.s7 {
+    background: linear-gradient(var(--accent-fill), var(--accent-fill)), var(--panel);
+  }
+}
+
+/*
+ * A phone (decision 133, as the BOQ does): Ref and Description stay while the other columns slide, so
+ * the line is in sight beside the box being typed. Activity ID and name take no width; an activity
+ * shows its ID under Ref. The titles are the strip of `PhoneHead`.
+ */
+.phoneCode {
+  display: none;
+}
+
+@media (max-width: 599px) {
+  .table,
+  div.phoneHead {
+    --w-ref: 36px;
+    --w-code: 0px;
+    --w-name: 0px;
+    --w-desc: 150px;
+    --w-qty: 76px;
+    --w-unit: 44px;
+    --w-total: 76px;
+    --w-prod: 84px;
+    --w-days: 72px;
+  }
+
+  table.table {
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+
+  table.table thead th {
+    height: 0;
+    padding: 0;
+    border: 0;
+    font-size: 0;
+    line-height: 0;
+  }
+
+  table.table tbody td.off {
+    padding: 0;
+    border: 0;
+    visibility: hidden;
+  }
+
+  table.table tbody tr.line td.s1,
+  table.table tbody tr.line td.s4 {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    padding-inline: 6px;
+    background: var(--panel);
+  }
+
+  table.table tbody tr.line td.s4 {
+    left: var(--w-ref);
+    padding-block: var(--space-2);
+    line-height: 1.25;
+  }
+
+  table.table tbody tr.line td.s4 span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .phoneCode {
+    display: inline;
+    font-family: var(--font-mono);
+    font-size: var(--type-s);
+  }
+
+  /* the name of a level stays with Ref and Description while the workers are slid to */
+  table.table tbody tr.group td.s1,
+  table.table tbody tr.part td.s1,
+  table.table tbody tr.grand td.s1,
+  table.table tbody tr.activity td.s1,
+  table.table tbody tr.activity td.s3 {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    padding-inline: var(--space-2);
+    white-space: normal;
+  }
+
+  table.table tbody tr.activity td.s1 {
+    padding-inline: var(--space-1);
+    background: var(--wbs-2);
+  }
+
+  table.table tbody tr.activity td.s3 {
+    left: var(--w-ref);
+    background: var(--wbs-2);
+  }
+
+  table.table tbody tr.group td.s1,
+  table.table tbody tr.grand td.s1 {
+    background: var(--wbs-1);
+  }
+
+  table.table tbody tr.part td.s1 {
+    background: var(--wbs-mid);
+  }
+
+  table.table tbody td.spanName span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .input {
+    scroll-margin: 44px 0 72px calc(var(--w-ref) + var(--w-desc));
+  }
+
+  div.phoneHead {
+    height: 42px;
+  }
+
+  div.phoneHead > span:nth-child(2) {
+    width: var(--w-desc);
+  }
+
+  div.phoneHead > div {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+  }
+
+  .headTotal {
+    width: var(--w-total);
+    text-align: right;
+  }
+
+  div.phoneHead .headWorker {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: calc(var(--w-prod) + var(--w-days));
+    border-left: 1px solid var(--line-strong);
+  }
+
+  .headWorker small {
+    font-size: var(--type-xs);
+    font-weight: 400;
+  }
 }

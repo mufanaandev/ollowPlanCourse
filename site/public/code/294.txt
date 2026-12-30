@@ -1,50 +1,19 @@
 "use client";
 
-import { useEffect } from "react";
-import { askLeave } from "./Ask";
+import { useSyncExternalStore } from "react";
 
-// how many screens hold unsaved work now, and whether the user has already agreed to leave it
-let holding = 0;
-let leaving = false;
-export const hasUnsaved = (): boolean => holding > 0;
-export const setLeaving = (value: boolean): void => {
-  leaving = value;
-};
+const noSubscription = () => () => {};
 
-/** Asks before unsaved work is left: a closed tab or reload, and a link inside the app. */
-export function useUnsavedGuard(unsaved: boolean) {
-  useEffect(() => {
-    if (!unsaved) return;
-    holding += 1;
-    const onUnload = (event: BeforeUnloadEvent) => {
-      if (!leaving) event.preventDefault();
-    };
-    // the click that was asked about and allowed, pressed again
-    let allowed: Element | null = null;
-    const onClick = (event: MouseEvent) => {
-      const link = (event.target as Element | null)?.closest?.("a[href]");
-      if (!link || link === allowed) return;
-      // a new tab or a download leaves this page and its work where they are
-      const newTab =
-        event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
-      const anchor = link as HTMLAnchorElement;
-      if (newTab || anchor.target === "_blank" || anchor.hasAttribute("download")) return;
-      // the click is held until the question is answered
-      event.preventDefault();
-      event.stopPropagation();
-      void askLeave().then((leave) => {
-        if (!leave) return;
-        allowed = link;
-        (link as HTMLElement).click();
-        allowed = null;
-      });
-    };
-    window.addEventListener("beforeunload", onUnload);
-    document.addEventListener("click", onClick, true);
-    return () => {
-      holding -= 1;
-      window.removeEventListener("beforeunload", onUnload);
-      document.removeEventListener("click", onClick, true);
-    };
-  }, [unsaved]);
+/** The day of a moment on the clock of the person at the screen (YYYY-MM-DD). */
+export function localDay(d: Date): string {
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+}
+
+/** Today on that clock. */
+export const localToday = (): string => localDay(new Date());
+
+/** Today as the browser knows it; empty while the server draws the page, so the two agree. */
+export function useToday(): string {
+  return useSyncExternalStore(noSubscription, localToday, () => "");
 }

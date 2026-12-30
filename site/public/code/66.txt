@@ -1,117 +1,83 @@
-/**
- * Money out and money in, month by month.
- *
- *   price     = cost x (1 + overhead %) x (1 + profit %), spread over the months like the cost
- *   certified = the month's share of the price
- *   received  = certified - retention - advance recovery, `payDelayMonths` later
- *   advance   = price x advance %, received in the first month
- *   retention = returned `retentionMonths` after the last payment
- *   balance   = all received so far - all cost so far
- *
- * Cost counts as paid in the month the work is done.
- */
-import { allocateCents, type Cents, roundCents } from "./money";
+/** Dates are plain "YYYY-MM-DD" strings, worked out in UTC so the time zone never matters. */
+export type IsoDate = string;
 
-export interface PaymentTerms {
-  overheadPercent: number;
-  profitPercent: number;
-  advancePercent: number;
-  retentionPercent: number;
-  payDelayMonths: number;
-  retentionMonths: number;
+export interface CalendarInput {
+  /** 0 = Sunday ... 6 = Saturday. */
+  workingWeekdays: readonly number[];
+  holidays?: readonly IsoDate[];
 }
 
-export const DEFAULT_TERMS: PaymentTerms = {
-  overheadPercent: 0,
-  profitPercent: 0,
-  advancePercent: 0,
-  retentionPercent: 0,
-  payDelayMonths: 1,
-  retentionMonths: 0,
-};
-
-/** Advance and Retention are both taken from each payment, so together they are at most 100. */
-export const TOO_MUCH_HELD = "Advance and Retention together cannot pass 100%";
-
-export interface CashMonth {
-  /** "YYYY-MM" */
-  month: string;
-  costCents: Cents;
-  certifiedCents: Cents;
-  retentionCents: Cents;
-  recoveryCents: Cents;
-  receivedCents: Cents;
-  costToDateCents: Cents;
-  receivedToDateCents: Cents;
-  balanceCents: Cents;
+export interface Calendar {
+  workingWeekdays: ReadonlySet<number>;
+  holidays: ReadonlySet<IsoDate>;
 }
 
-export interface CashFlow {
-  priceCents: Cents;
-  months: CashMonth[];
-  /** The most money the contractor has to carry; zero when never short. */
-  neededCents: Cents;
-  /** When that is; null when never short. */
-  neededMonth: string | null;
+const DAY_MS = 86_400_000;
+
+export function parseIsoDate(value: IsoDate): Date {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  const date = match ? new Date(Date.UTC(+match[1], +match[2] - 1, +match[3])) : null;
+  if (!date || formatIsoDate(date) !== value) throw new RangeError(`Not a valid date: ${value}`);
+  return date;
 }
 
-const nextMonth = (month: string): string => {
-  const [year, number] = month.split("-").map(Number);
-  return number === 12 ? `${year + 1}-01` : `${year}-${String(number + 1).padStart(2, "0")}`;
-};
+export function formatIsoDate(date: Date): IsoDate {
+  return date.toISOString().slice(0, 10);
+}
 
-const share = (total: Cents, weights: readonly Cents[]): Cents[] =>
-  total === 0 ? weights.map(() => 0) : allocateCents(total, weights);
+export function addCalendarDays(value: IsoDate, days: number): IsoDate {
+  return formatIsoDate(new Date(parseIsoDate(value).getTime() + days * DAY_MS));
+}
 
-export function cashFlow(
-  costs: readonly { month: string; costCents: Cents }[],
-  terms: PaymentTerms,
-): CashFlow {
-  if (costs.length === 0) return { priceCents: 0, months: [], neededCents: 0, neededMonth: null };
-  const cost = costs.reduce((sum, m) => sum + m.costCents, 0);
-  const withOverhead = roundCents(cost * (1 + terms.overheadPercent / 100));
-  const price = roundCents(withOverhead * (1 + terms.profitPercent / 100));
-  const weights = costs.map((m) => m.costCents);
-  const certified = share(price, weights);
-  const retention = share(roundCents((price * terms.retentionPercent) / 100), certified);
-  const advance = roundCents((price * terms.advancePercent) / 100);
-  const recovery = share(advance, certified);
-
-  const lastPayment = costs.length - 1 + terms.payDelayMonths;
-  const length = Math.max(costs.length, lastPayment + terms.retentionMonths + 1);
-  const received = new Array<Cents>(length).fill(0);
-  received[0] += advance;
-  certified.forEach((value, i) => {
-    received[i + terms.payDelayMonths] += value - retention[i] - recovery[i];
-  });
-  received[lastPayment + terms.retentionMonths] += retention.reduce((sum, r) => sum + r, 0);
-
-  const months: CashMonth[] = [];
-  let month = costs[0].month;
-  let spent = 0;
-  let paid = 0;
-  for (let i = 0; i < length; i++) {
-    const costCents = costs[i]?.costCents ?? 0;
-    spent += costCents;
-    paid += received[i];
-    months.push({
-      month,
-      costCents,
-      certifiedCents: certified[i] ?? 0,
-      retentionCents: retention[i] ?? 0,
-      recoveryCents: recovery[i] ?? 0,
-      receivedCents: received[i],
-      costToDateCents: spent,
-      receivedToDateCents: paid,
-      balanceCents: paid - spent,
-    });
-    month = nextMonth(month);
+export function createCalendar(input: CalendarInput): Calendar {
+  if (input.workingWeekdays.length === 0)
+    throw new RangeError("A calendar needs at least one working weekday");
+  if (input.workingWeekdays.some((d) => !Number.isInteger(d) || d < 0 || d > 6)) {
+    throw new RangeError("Weekdays are numbers from 0 (Sunday) to 6 (Saturday)");
   }
-  const lowest = months.reduce((low, m) => (m.balanceCents < low.balanceCents ? m : low));
+  (input.holidays ?? []).forEach(parseIsoDate);
   return {
-    priceCents: price,
-    months,
-    neededCents: Math.max(0, -lowest.balanceCents),
-    neededMonth: lowest.balanceCents < 0 ? lowest.month : null,
+    workingWeekdays: new Set(input.workingWeekdays),
+    holidays: new Set(input.holidays ?? []),
   };
+}
+
+export function isWorkingDay(calendar: Calendar, value: IsoDate): boolean {
+  return (
+    calendar.workingWeekdays.has(parseIsoDate(value).getUTCDay()) && !calendar.holidays.has(value)
+  );
+}
+
+/** The Saturday the date's week starts on (the week as it runs in Somalia). */
+export function startOfWeek(value: IsoDate): IsoDate {
+  return addCalendarDays(value, -((parseIsoDate(value).getUTCDay() + 1) % 7));
+}
+
+/** The date itself when it is a working day, otherwise the next working day. */
+export function workingDayOnOrAfter(calendar: Calendar, value: IsoDate): IsoDate {
+  let day = value;
+  while (!isWorkingDay(calendar, day)) day = addCalendarDays(day, 1);
+  return day;
+}
+
+/** Move `count` working days forward (or backward when negative) from a date. */
+export function shiftWorkingDays(calendar: Calendar, value: IsoDate, count: number): IsoDate {
+  if (!Number.isInteger(count)) throw new RangeError("Working days to move must be a whole number");
+  const step = count < 0 ? -1 : 1;
+  let day = value;
+  let left = Math.abs(count);
+  while (left > 0) {
+    day = addCalendarDays(day, step);
+    if (isWorkingDay(calendar, day)) left -= 1;
+  }
+  return day;
+}
+
+/** Every working day from `from` to `to`, both included. */
+export function workingDaysBetween(calendar: Calendar, from: IsoDate, to: IsoDate): IsoDate[] {
+  const days: IsoDate[] = [];
+  for (let day = from; day <= to; day = addCalendarDays(day, 1)) {
+    if (isWorkingDay(calendar, day)) days.push(day);
+  }
+  return days;
 }

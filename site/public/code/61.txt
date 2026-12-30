@@ -1,2 +1,67 @@
-export * from "./summary";
-export * from "./explain";
+import { cashFlow, type Cents, type PaymentTerms } from "@/core/engine";
+import { priceSplit, type PriceSplit } from "./summary";
+
+type Costs = readonly { month: string; costCents: Cents }[];
+
+/** One month of work followed to the day the client pays for it. */
+export interface MonthExplained {
+  month: string;
+  costCents: Cents;
+  certifiedCents: Cents;
+  retentionCents: Cents;
+  recoveryCents: Cents;
+  /** What the client pays for this month's work: certified, less retention, less advance recovered. */
+  paidCents: Cents;
+  /** The month that money arrives. */
+  paidIn: string;
+}
+
+/** The figures that happen once in the project. */
+export interface ProjectExplained {
+  advanceCents: Cents;
+  retentionCents: Cents;
+  /** The month the retention comes back; null with no retention. */
+  retentionBackIn: string | null;
+}
+
+/** The price built up, one chosen month, and the once-only figures; all read from the Cash flow itself. */
+export interface CashExplained {
+  price: PriceSplit;
+  /** Null when there is no month to follow. */
+  month: MonthExplained | null;
+  project: ProjectExplained;
+}
+
+/** The figures behind the Cash flow, for the month at `index` of the costs. */
+export function explainCash(costs: Costs, terms: PaymentTerms, index: number): CashExplained {
+  const flow = cashFlow(costs, terms);
+  const price = priceSplit(costs, terms);
+  const m = flow.months[index];
+  const retentionCents = flow.months.reduce((s, x) => s + x.retentionCents, 0);
+  const lastPayment = costs.length - 1 + terms.payDelayMonths;
+  const paidAt = flow.months[index + terms.payDelayMonths];
+  return {
+    price,
+    month:
+      m && index < costs.length && paidAt
+        ? {
+            month: m.month,
+            costCents: m.costCents,
+            certifiedCents: m.certifiedCents,
+            retentionCents: m.retentionCents,
+            recoveryCents: m.recoveryCents,
+            paidCents: m.certifiedCents - m.retentionCents - m.recoveryCents,
+            paidIn: paidAt.month,
+          }
+        : null,
+    project: {
+      // the advance is taken back in full from the certified work, so the recoveries add up to it
+      advanceCents: flow.months.reduce((s, x) => s + x.recoveryCents, 0),
+      retentionCents,
+      retentionBackIn:
+        retentionCents > 0
+          ? (flow.months[lastPayment + terms.retentionMonths]?.month ?? null)
+          : null,
+    },
+  };
+}

@@ -1,22 +1,13 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useRef } from "react";
 
-const QUERY = "(max-width: 599px)";
-
-const subscribe = (changed: () => void) => {
-  const media = window.matchMedia(QUERY);
-  media.addEventListener("change", changed);
-  return () => media.removeEventListener("change", changed);
-};
-
-/**
- * True on a phone, for widths the code itself works with (a style sheet cannot change them). The
- * server does not know the window, so it draws the computer's layout and the phone's follows.
- */
-export const usePhone = (): boolean =>
-  useSyncExternalStore(
-    subscribe,
-    () => window.matchMedia(QUERY).matches,
-    () => false,
-  );
+/** On a phone the detail panel is under the table: bring it into view when a row is chosen. */
+export function usePanelFocus() {
+  const panel = useRef<HTMLElement>(null);
+  const show = () => {
+    if (window.matchMedia("(max-width: 899px)").matches)
+      requestAnimationFrame(() => panel.current?.scrollIntoView({ behavior: "smooth" }));
+  };
+  return { panel, show };
+}

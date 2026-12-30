@@ -1,90 +1,76 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
+import type { Device } from "@/core/account/types";
+import { ask } from "@/web/ui/Ask";
 import { Button } from "@/web/ui/Button";
 import list from "@/web/ui/list.module.css";
 import { Card, State } from "./parts";
-import { PasswordInput } from "./PasswordInput";
 import { failure, send } from "./send";
-import styles from "./account.module.css";
+import { when } from "./when";
 
-interface Errors {
-  current?: string;
-  next?: string;
-  form?: string;
-}
-
-export function PasswordCard({ min }: { min: number }) {
+export function DevicesCard({ devices }: { devices: Device[] }) {
   const router = useRouter();
-  const [current, setCurrent] = useState("");
-  const [next, setNext] = useState("");
-  const [again, setAgain] = useState("");
   const [sending, setSending] = useState(false);
-  const [errors, setErrors] = useState<Errors>({});
-  const [done, setDone] = useState(false);
-  const long = next.length >= min;
-  const same = next !== "" && next === again;
+  const [error, setError] = useState<string | null>(null);
 
-  async function change(event: FormEvent) {
-    event.preventDefault();
+  async function end(url: string, question: string) {
+    if (!(await ask(question, { yes: "Sign out", no: "Cancel" }))) return;
     setSending(true);
-    setErrors({});
-    setDone(false);
-    const result = await send("/api/account/password", "POST", { current, next });
+    const result = await send(url, "DELETE");
     setSending(false);
-    if (result.ok) {
-      setCurrent("");
-      setNext("");
-      setAgain("");
-      setDone(true);
-      return router.refresh();
-    }
-    if (result.status !== 400) return setErrors({ form: failure(result.status) });
-    setErrors(
-      result.fields.includes("next")
-        ? { next: next === current ? "Choose a different one" : "The new password is too short" }
-        : { current: "Wrong password" },
-    );
+    setError(result.ok ? null : failure(result.status));
+    router.refresh();
   }
 
   return (
-    <Card title="Password">
-      <form className={`${list.form} ${styles.fillForm}`} onSubmit={change} noValidate>
-        <PasswordInput
-          label="Current password"
-          complete="current-password"
-          value={current}
-          onChange={setCurrent}
-          error={errors.current}
-        />
-        <PasswordInput
-          label="New password"
-          complete="new-password"
-          value={next}
-          onChange={setNext}
-          error={errors.next}
-        />
-        <PasswordInput
-          label="Repeat new password"
-          complete="new-password"
-          value={again}
-          onChange={setAgain}
-        />
-        <div className={styles.rules}>
-          <State level={long ? "good" : "warn"}>{min} characters or more</State>
-          <State level={same ? "good" : "warn"}>Both are the same</State>
-        </div>
-        <Button primary type="submit" disabled={sending || !current || !long || !same}>
-          Change password
-        </Button>
-      </form>
-      {errors.form ? (
+    <Card title="Signed in devices">
+      <div className={list.frame}>
+        <table className={list.table}>
+          <thead>
+            <tr>
+              <th>Device</th>
+              <th>Last active</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {devices.map((d) => (
+              <tr key={d.id}>
+                <td>{d.name}</td>
+                <td className={list.mono}>{d.current ? "Now" : when(d.lastSeenAt)}</td>
+                <td>
+                  {d.current ? (
+                    <State level="good">This device</State>
+                  ) : (
+                    <button
+                      type="button"
+                      className={list.chip}
+                      disabled={sending}
+                      onClick={() => end(`/api/account/sessions/${d.id}`, `Sign out ${d.name}?`)}
+                    >
+                      Sign out
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <Button
+        type="button"
+        disabled={sending || devices.length < 2}
+        onClick={() => end("/api/account/sessions", "Sign out on other devices?")}
+      >
+        Sign out all other devices
+      </Button>
+      {error ? (
         <p className={list.failed} role="alert">
-          {errors.form}
+          {error}
         </p>
       ) : null}
-      {done ? <p role="status">Password changed</p> : null}
     </Card>
   );
 }

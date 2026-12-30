@@ -1,39 +1,54 @@
-.targets {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  margin: 0;
+/* Fixed layout: every column but the name has the width written here; the frame scrolls on a phone. */
+.table {
+  table-layout: fixed;
+  min-width: 560px;
+}
+
+.noCol {
+  width: 56px;
+}
+
+.sourceCol {
+  width: 200px;
+}
+
+.countCol {
+  width: 140px;
+}
+
+@media (max-width: 899px) {
+  .sourceCol,
+  .countCol {
+    width: 110px;
+  }
+}
+
+table td.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* a built-in worker is not pressed */
+table tbody tr.fixed {
+  cursor: default;
+}
+
+table tbody tr.fixed:hover td {
+  background: var(--panel);
+}
+
+.open {
+  width: 100%;
   padding: 0;
   border: 0;
-  min-width: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
-.legend {
-  padding: 0;
-  margin-bottom: var(--space-1);
-  color: var(--text-muted);
-  font-size: var(--type-s);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.target {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: var(--control-min);
-  color: var(--text-strong);
-  font-size: var(--type-m);
-}
-
-.target input {
-  width: 18px;
-  height: 18px;
-  accent-color: var(--accent);
-}
-
-@media (min-width: 900px) {
-  .target {
-    min-height: 28px;
-  }
+.open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }

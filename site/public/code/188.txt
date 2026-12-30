@@ -1,196 +1,93 @@
-// Draws the site with a low morning sun: a shadow pass, the sky, then the world.
-import { FLOATS_PER_CORNER, cross, normalize, type V3 } from "./mesh";
-import { DEPTH_FS, DEPTH_VS, SKY_FS, SKY_VS, WORLD_FS, WORLD_VS } from "./shaders";
-import { movingMesh, stillMesh } from "./site";
-import type { Stages } from "./tower";
+// What works on the site: cranes, the excavator and the workers.
+import { MATERIAL as M } from "./materials";
+import type { Mesh, V2, V3 } from "./mesh";
 
-const SHADOW_SIZE = 3072;
-const EYE: V3 = [0, 10, 240];
-/** Where the horizon sits, from -1 (bottom) to 1 (top). */
-const HORIZON = -0.71;
-/** How tall the lens sees; narrower pictures zoom no closer than LENS_WIDE. */
-const LENS_TALL = 6.04;
-const LENS_WIDE = 2.4;
-
-export type Draw = (
-  done: number,
-  time: number,
-  stages: (lag: number) => Stages,
-  night: boolean,
-) => void;
-
-function compile(gl: WebGL2RenderingContext, vertex: string, fragment: string): WebGLProgram {
-  const program = gl.createProgram();
-  for (const [type, source] of [
-    [gl.VERTEX_SHADER, vertex],
-    [gl.FRAGMENT_SHADER, fragment],
-  ] as const) {
-    const shader = gl.createShader(type)!;
-    gl.shaderSource(shader, source);
-    gl.compileShader(shader);
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS))
-      throw new Error(gl.getShaderInfoLog(shader) ?? "shader");
-    gl.attachShader(program, shader);
-  }
-  gl.linkProgram(program);
-  return program;
+export interface CraneState {
+  x: number;
+  z: number;
+  height: number;
+  angle: number;
+  reach: number;
+  /** How far along the arm the hook is, and how far below it hangs. */
+  hook: number;
+  drop: number;
+  load: boolean;
 }
 
-function buffer(gl: WebGL2RenderingContext, data: Float32Array, usage: number) {
-  const array = gl.createVertexArray();
-  const store = gl.createBuffer();
-  gl.bindVertexArray(array);
-  gl.bindBuffer(gl.ARRAY_BUFFER, store);
-  gl.bufferData(gl.ARRAY_BUFFER, data, usage);
-  const layout = [
-    [3, 0],
-    [3, 3],
-    [2, 6],
-    [2, 8],
-  ] as const;
-  layout.forEach(([size, offset], place) => {
-    gl.enableVertexAttribArray(place);
-    gl.vertexAttribPointer(place, size, gl.FLOAT, false, FLOATS_PER_CORNER * 4, offset * 4);
-  });
-  return { array, store, count: data.length / FLOATS_PER_CORNER };
+const CORNERS: V2[] = [
+  [-1, -1],
+  [1, -1],
+  [1, 1],
+  [-1, 1],
+];
+
+function mast(mesh: Mesh, x: number, z: number, height: number) {
+  for (const [i, j] of CORNERS) mesh.beam([x + i, 0, z + j], [x + i, height, z + j], 0.16, M.PAINT);
+  for (let y = 0; y < height - 2; y += 2.6)
+    CORNERS.forEach(([i, j], k) => {
+      const [p, q] = CORNERS[(k + 1) % 4]!;
+      mesh.beam([x + i, y, z + j], [x + p, y + 2.6, z + q], 0.07, M.PAINT);
+      mesh.beam([x + i, y + 2.6, z + j], [x + p, y + 2.6, z + q], 0.07, M.PAINT);
+    });
 }
 
-function shadowTarget(gl: WebGL2RenderingContext) {
-  const texture = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, texture);
-  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, SHADOW_SIZE, SHADOW_SIZE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
-  const frame = gl.createFramebuffer();
-  gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, texture, 0);
-  return { texture, frame };
-}
-
-/** The sun's view of the site, for the shadows. */
-function lightMatrix(sun: V3): Float32Array {
-  const x = normalize(cross([0, 1, 0], sun));
-  const y = cross(sun, x);
-  const centre: V3 = [0, 25, 0];
-  const radius = 130;
-  const dot = (p: V3, q: V3) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
-  return new Float32Array([
-    x[0] / radius,
-    y[0] / radius,
-    -sun[0] / 300,
-    0,
-    x[1] / radius,
-    y[1] / radius,
-    -sun[1] / 300,
-    0,
-    x[2] / radius,
-    y[2] / radius,
-    -sun[2] / 300,
-    0,
-    -dot(x, centre) / radius,
-    -dot(y, centre) / radius,
-    dot(sun, centre) / 300,
-    1,
-  ]);
-}
-
-/** A level lens shifted up, so upright lines stay upright. */
-function viewMatrix(fx: number, fy: number): Float32Array {
-  const near = 20;
-  const far = 900;
-  const a = -(far + near) / (far - near);
-  const b = (-2 * far * near) / (far - near);
-  return new Float32Array([
-    fx,
-    0,
-    0,
-    0,
-    0,
-    fy,
-    0,
-    0,
-    0,
-    -HORIZON,
-    a,
-    -1,
-    -fx * EYE[0],
-    -fy * EYE[1] + HORIZON * EYE[2],
-    b - a * EYE[2],
-    EYE[2],
-  ]);
-}
-
-/** Returns null where the browser cannot draw in 3D; the page then shows a plain sky. */
-export function createRenderer(canvas: HTMLCanvasElement): Draw | null {
-  const gl = canvas.getContext("webgl2", { antialias: true });
-  if (!gl) return null;
-  const world = compile(gl, WORLD_VS, WORLD_FS);
-  const sky = compile(gl, SKY_VS, SKY_FS);
-  const depth = compile(gl, DEPTH_VS, DEPTH_FS);
-  const still = buffer(gl, stillMesh(), gl.STATIC_DRAW);
-  const moving = buffer(gl, new Float32Array(FLOATS_PER_CORNER), gl.DYNAMIC_DRAW);
-  const shadow = shadowTarget(gl);
-  const place = (program: WebGLProgram, name: string) => gl.getUniformLocation(program, name);
-  const drawAll = () => {
-    for (const mesh of [still, moving]) {
-      gl.bindVertexArray(mesh.array);
-      gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+export function addCrane(mesh: Mesh, crane: CraneState) {
+  const { x, z, height, angle, reach, hook, drop, load } = crane;
+  mast(mesh, x, z, height);
+  const dx = Math.cos(angle);
+  const dz = Math.sin(angle);
+  const at = (r: number, y: number, side = 0): V3 => [
+    x + dx * r - dz * side,
+    y,
+    z + dz * r + dx * side,
+  ];
+  for (let r = -11; r < reach; r += 3) {
+    const end = Math.min(reach, r + 3);
+    for (const side of [-0.8, 0.8]) {
+      mesh.beam(at(r, height, side), at(end, height, side), 0.13, M.PAINT);
+      mesh.beam(at(r, height, side), at(r + 1.5, height + 1.7), 0.06, M.PAINT);
+      mesh.beam(at(r + 1.5, height + 1.7), at(end, height, side), 0.06, M.PAINT);
     }
-  };
+    mesh.beam(at(r + 1.5, height + 1.7), at(end + 1.5, height + 1.7), 0.1, M.PAINT);
+  }
+  mesh.beam(at(0, height), at(0, height + 8), 0.3, M.PAINT);
+  for (const r of [0, reach, -11]) {
+    const red = at(r, r ? height + 1.9 : height + 8);
+    mesh.box(red[0], red[1], red[2], 0.8, 0.8, 0.8, M.BEACON);
+  }
+  mesh.beam(at(0, height + 8), at(reach * 0.7, height + 1.7), 0.045, M.DARK);
+  mesh.beam(at(0, height + 8), at(-10, height + 1.7), 0.045, M.DARK);
+  const weight = at(-9.5, height - 1.8);
+  mesh.box(weight[0], weight[1], weight[2], 3.4, 2, 2, M.CONCRETE);
+  const cab = at(2.2, height - 2.6, 1.4);
+  mesh.box(cab[0], cab[1], cab[2], 2, 2.2, 2, M.METAL);
+  mesh.box(cab[0], cab[1] + 0.7, cab[2] + 0.2, 2.1, 1.1, 2, M.DARK);
+  const head = at(hook, height);
+  const low: V3 = [head[0], height - drop, head[2]];
+  mesh.beam(head, low, 0.05, M.DARK);
+  if (!load) return;
+  const y = height - drop - 2.2;
+  for (const s of [-2.2, 2.2]) mesh.beam(low, [low[0] + s, y + 1, low[2]], 0.05, M.DARK);
+  mesh.box(low[0], y - 1.2, low[2], 5, 2.3, 0.5, M.GLASS);
+  mesh.box(low[0], y - 1.5, low[2], 5.3, 0.3, 0.8, M.METAL);
+}
 
-  return (done, time, stages, night) => {
-    const rise = done * done * (3 - 2 * done);
-    const sun = normalize([0.78, Math.tan(0.17 + 0.36 * rise), 0.55]);
-    const light = lightMatrix(sun);
-    const data = movingMesh(done, time, stages);
-    gl.bindBuffer(gl.ARRAY_BUFFER, moving.store);
-    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
-    moving.count = data.length / FLOATS_PER_CORNER;
+export function addExcavator(mesh: Mesh, x: number, z: number, time: number) {
+  mesh.box(x, 0.3, z, 7, 1.2, 3.4, M.DARK);
+  mesh.box(x - 0.6, 1.5, z, 4.2, 2.2, 3, M.PAINT);
+  mesh.box(x + 0.4, 3.6, z, 2, 1.5, 2.4, M.DARK);
+  const elbow: V3 = [x + 6, 6 + Math.sin(time * 1.7), z];
+  const bucket: V3 = [x + 8.6, 1.2 + Math.sin(time * 1.7) * 0.9, z];
+  mesh.beam([x + 1, 3, z], elbow, 0.45, M.PAINT);
+  mesh.beam(elbow, bucket, 0.34, M.PAINT);
+  mesh.box(bucket[0], bucket[1] - 0.9, z, 1.8, 1.1, 2, M.DARK);
+}
 
-    const { width, height } = canvas;
-    const fx = Math.min(LENS_WIDE, (LENS_TALL * height) / width);
-    const fy = (fx * width) / height;
-
-    gl.enable(gl.DEPTH_TEST);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, shadow.frame);
-    gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
-    gl.clear(gl.DEPTH_BUFFER_BIT);
-    gl.useProgram(depth);
-    gl.uniformMatrix4fv(place(depth, "uLight"), false, light);
-    gl.bindTexture(gl.TEXTURE_2D, null);
-    drawAll();
-
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, width, height);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    const use = (program: WebGLProgram) => {
-      gl.useProgram(program);
-      gl.uniform3fv(place(program, "uSun"), sun);
-      // the moon stands still; the sun climbs as the work goes on
-      gl.uniform2fv(
-        place(program, "uDisc"),
-        night ? [0.72, 0.55] : [0.8 - 0.05 * rise, -0.6 + 0.95 * rise],
-      );
-      gl.uniform1f(place(program, "uNight"), night ? 1 : 0);
-      gl.uniform1f(place(program, "uTime"), time);
-    };
-    gl.depthMask(false);
-    use(sky);
-    gl.uniform1f(place(sky, "uShift"), HORIZON);
-    gl.uniform1f(place(sky, "uLens"), fy);
-    gl.uniform1f(place(sky, "uAspect"), height / width);
-    gl.bindVertexArray(null);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-    gl.depthMask(true);
-
-    use(world);
-    gl.uniformMatrix4fv(place(world, "uVP"), false, viewMatrix(fx, fy));
-    gl.uniformMatrix4fv(place(world, "uLight"), false, light);
-    gl.uniform3fv(place(world, "uEye"), EYE);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, shadow.texture);
-    gl.uniform1i(place(world, "uShadow"), 0);
-    drawAll();
-  };
+export function addWorkers(mesh: Mesh, time: number) {
+  for (let k = 0; k < 6; k++) {
+    const x = -40 + k * 17 + Math.sin(time * 0.6 + k * 2) * 4;
+    mesh.box(x, 0, 23, 0.5, 0.9, 0.4, M.DARK);
+    mesh.box(x, 0.9, 23, 0.75, 0.9, 0.5, k % 2 ? M.PAINT : M.METAL);
+    mesh.box(x, 1.85, 23, 0.45, 0.4, 0.45, M.PAINT);
+  }
 }

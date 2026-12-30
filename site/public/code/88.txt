@@ -1,33 +1,7 @@
-/** A day off that is not part of the weekly rest: one date and what it is for. */
-export interface Holiday {
-  /** `YYYY-MM-DD`. */
-  date: string;
-  name: string;
+/**
+ * The form of a name (project, item, work) used to tell whether two are the same: letters in one case,
+ * one space between words, no space at the ends. "Tower A" and " tower   a " are the same name.
+ */
+export function toNameKey(name: string): string {
+  return name.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
 }
-
-/** The most days off a project can list. */
-export const MAX_HOLIDAYS = 400;
-
-/** What a project holds besides its sheet: when it starts and how its working time is counted. */
-export interface ProjectSettings {
-  /** First day of the project, `YYYY-MM-DD`. */
-  startDate: string;
-  /** Working weekdays, 0 = Sunday. */
-  workingWeekdays: number[];
-  /** Missing in projects made before the calendar could be edited. */
-  holidays?: Holiday[];
-  hoursPerDay: number;
-  /** One factor over every productivity figure of the project. */
-  productivityFactor: number;
-}
-
-/** Saturday to Thursday, as in Somalia; the start date is chosen when the project is made. */
-export const DEFAULT_SETTINGS = {
-  workingWeekdays: [6, 0, 1, 2, 3, 4],
-  hoursPerDay: 8,
-  productivityFactor: 1,
-} as const;
-
-/** The dates of the days off, for the calendar. */
-export const holidayDates = (settings: Pick<ProjectSettings, "holidays">): string[] =>
-  (settings.holidays ?? []).map((h) => h.date);

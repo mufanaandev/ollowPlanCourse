@@ -1,19 +1,56 @@
-// Restores a backup file into an empty database. Then set MONGODB_DB to that name in .env.local.
-//   npm run restore -- backups\<file> --into ollowplan_restored
-import { connect } from "./account.mjs";
-import { count, readBackup, restoreBackup } from "./backup-lib.mjs";
+// Makes the owner account, or gives an account a new password. You type the password yourself.
+// With --reset-two-factor the second factor is removed too (a lost phone and no recovery code).
+//   npm run create-admin
+//   npm run create-admin -- --student
+import { randomBytes } from "node:crypto";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import {
+  hashPassword,
+  normalizeEmail,
+  PASSWORD_MAX,
+  PASSWORD_MIN,
+} from "../src/server/credentials.ts";
+import { ask, connect } from "./account.mjs";
 
-const file = process.argv[2];
-const into = process.argv[process.argv.indexOf("--into") + 1];
-if (!file || !process.argv.includes("--into") || !/^[A-Za-z0-9_]{1,63}$/.test(into ?? ""))
-  throw new Error("Use: npm run restore -- <file> --into <database>");
+const role = process.argv.includes("--student") ? "student" : "owner";
+const resetTwoFactor = process.argv.includes("--reset-two-factor");
 
-const backup = readBackup(file, process.env.BACKUP_KEY);
-const { client } = await connect();
+const email = normalizeEmail(await ask("Email: "));
+if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254)
+  throw new Error("That is not an email address");
+const password = await ask(`Password (at least ${PASSWORD_MIN}): `, { hidden: true });
+if (password.length < PASSWORD_MIN || password.length > PASSWORD_MAX)
+  throw new Error(`The password needs ${PASSWORD_MIN} to ${PASSWORD_MAX} characters`);
+if ((await ask("Password again: ", { hidden: true })) !== password)
+  throw new Error("The two passwords differ");
+
+// the key that encrypts authenticator secrets: made once, never shown
+const settings = existsSync(".env.local") ? readFileSync(".env.local", "utf8") : "";
+if (!process.env.AUTH_KEY && !/^AUTH_KEY=.+/m.test(settings)) {
+  appendFileSync(".env.local", `\nAUTH_KEY=${randomBytes(32).toString("base64")}\n`);
+  console.log("AUTH_KEY added to .env.local (restart the server)");
+}
+
+const { client, db } = await connect();
 try {
-  await restoreBackup(client.db(into), backup);
-  console.log(count(backup.collections));
-  console.log(`Restored into "${into}" (backup of "${backup.database}")`);
+  const users = db.collection("users");
+  await users.createIndex({ email: 1 }, { unique: true });
+  const found = await users.findOne({ email });
+  const passwordHash = await hashPassword(password);
+  if (found) {
+    await users.updateOne(
+      { _id: found._id },
+      {
+        $set: { passwordHash },
+        ...(resetTwoFactor ? { $unset: { totp: "", pendingSecret: "" } } : {}),
+      },
+    );
+    await db.collection("sessions").deleteMany({ userId: found._id.toHexString() });
+    console.log(`Password changed (${found.role}); old sessions ended`);
+  } else {
+    await users.insertOne({ email, passwordHash, role, createdAt: new Date() });
+    console.log(`Account made (${role})`);
+  }
 } finally {
   await client.close();
 }

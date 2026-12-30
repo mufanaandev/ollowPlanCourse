@@ -1,59 +1,72 @@
-// The middle panel: what is spent and left, and the two indexes as dials.
-import { actual, BAC, clamp, earned, money, planned } from "./sample";
-import { COLOR, type Pen } from "./pen";
-
-const label = { color: COLOR.muted, size: 11, space: 1.5 } as const;
-
-function dial(pen: Pen, name: "SPI" | "CPI", raw: number, x: number) {
-  const { g, line, box, text } = pen;
-  const value = Math.round(raw * 100) / 100;
-  const cx = x + 72;
-  const cy = 770;
-  const ok = value >= 1;
-  const color = ok ? COLOR.good : COLOR.bad;
-  text(name, x + 12, 718, label);
-  text(ok ? "GOOD" : name === "SPI" ? "BEHIND" : "OVER", x + 137, 718, {
-    ...label,
-    color,
-    align: "right",
-  });
-  const arc = (from: number, to: number, arcColor: string) => {
-    g.strokeStyle = arcColor;
-    g.lineWidth = 7;
-    g.beginPath();
-    g.arc(cx, cy, 38, Math.PI * (1 + from), Math.PI * (1 + to));
-    g.stroke();
-  };
-  arc(0, 0.49, COLOR.badArc);
-  arc(0.51, 1, COLOR.goodArc);
-  const angle = Math.PI * (1 + clamp(value - 0.5));
-  line(cx, cy, cx + Math.cos(angle) * 34, cy + Math.sin(angle) * 34, COLOR.plan, 2);
-  box(cx - 3.5, cy - 3.5, 7, 7, COLOR.plan);
-  text(value.toFixed(2), cx, 802, { color, size: 18, align: "center", mono: true, weight: 700 });
+/* One sheet of 1456 by 827, scaled to the window; it follows the app's light and dark themes. */
+.page {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: var(--bg);
 }
 
-export function drawBudget(pen: Pen, p: number) {
-  const { ring, text, panel } = pen;
-  panel(573, 310, "BUDGET");
-  const spent = actual(p) / BAC;
-  ring(823, 650, 40, Math.min(1, spent), COLOR.actual, 10);
-  ring(823, 650, 28, earned(p) / BAC, COLOR.accent, 6);
-  text(`${Math.round(spent * 100)}%`, 823, 655, {
-    color: COLOR.ink,
-    size: 14,
-    align: "center",
-    mono: true,
-    weight: 700,
-  });
-  const rows: [string, string, string][] = [
-    ["SPENT", money(actual(p)), COLOR.actual],
-    ["LEFT", money(Math.max(0, BAC - actual(p))), COLOR.ink],
-  ];
-  rows.forEach(([name, value, color], i) => {
-    const y = 629 + i * 48;
-    text(name, 589, y, { ...label, middle: true });
-    text(value, 755, y, { color, size: 17, align: "right", mono: true, middle: true });
-  });
-  dial(pen, "SPI", earned(p) / Math.max(1, planned(p)), 581);
-  dial(pen, "CPI", earned(p) / Math.max(1, actual(p)), 730);
+.stage {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 1456px;
+  height: 827px;
+  transform: translate(-50%, -50%);
+}
+
+.scene,
+.sheet {
+  position: absolute;
+  left: 0;
+  width: 1456px;
+}
+
+/* the sky shows where the browser cannot draw in 3D */
+.scene {
+  top: 84px;
+  height: 482px;
+  background: linear-gradient(#3b5a86, #f2c58a);
+}
+
+.sheet {
+  top: 0;
+  height: 827px;
+}
+
+.open {
+  position: absolute;
+  top: 8px;
+  right: 14px;
+  height: 29px;
+  padding: 0 22px;
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  background: var(--accent);
+  color: var(--bg);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.open:hover {
+  filter: brightness(1.12);
+}
+
+.theme {
+  position: absolute;
+  top: 8px;
+  right: 136px;
+}
+
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

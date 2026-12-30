@@ -1,50 +1,138 @@
-.app {
-  display: contents;
+"use client";
+
+import Link from "next/link";
+import {
+  type MouseEvent,
+  type PointerEvent,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import list from "./list.module.css";
+
+/** Where the rest of a cut name is: further on, back at its start, or there is none. */
+type More = "none" | "on" | "back";
+
+interface Props {
+  name: string;
+  /** Makes the name a button of a row that can be chosen. */
+  current?: boolean;
+  /** Makes the name a button of a row that opens. */
+  expanded?: boolean;
+  /** Makes the name a link. */
+  href?: string;
+  /** A mark in front of the name that stays where it is. */
+  before?: ReactNode;
 }
 
-.soon {
-  display: none;
-}
+/**
+ * The name of a row on one line, so every row is equally high. A name that does not fit can be
+ * dragged with the mouse (or swiped), and a small arrow moves along it.
+ */
+export function ClipName({ name, current, expanded, href, before }: Props) {
+  const text = useRef<HTMLSpanElement>(null);
+  const drag = useRef<{ x: number; left: number; moved: boolean } | null>(null);
+  const [more, setMore] = useState<More>("none");
 
-/* a phone, a tablet (touch, no mouse) or a window too narrow for the screens */
-@media (max-width: 767px), (hover: none) and (pointer: coarse) {
-  .app {
-    display: none;
-  }
+  useEffect(() => {
+    const el = text.current!;
+    const update = () => {
+      const rest = el.scrollWidth - el.clientWidth;
+      setMore(rest <= 1 ? "none" : el.scrollLeft < rest - 1 ? "on" : "back");
+    };
+    const size = new ResizeObserver(update);
+    size.observe(el);
+    el.addEventListener("scroll", update);
+    return () => {
+      size.disconnect();
+      el.removeEventListener("scroll", update);
+    };
+  }, [name]);
 
-  .soon {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-3);
-    min-height: 100dvh;
-    padding: var(--space-4);
-    text-align: center;
-  }
-}
+  const press = (e: PointerEvent<HTMLSpanElement>) => {
+    drag.current = null;
+    if (more === "none" || e.pointerType !== "mouse" || e.button !== 0) return;
+    drag.current = { x: e.clientX, left: e.currentTarget.scrollLeft, moved: false };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const move = (e: PointerEvent<HTMLSpanElement>) => {
+    const from = drag.current;
+    if (!from || e.buttons !== 1) return;
+    if (Math.abs(e.clientX - from.x) > 3) from.moved = true;
+    e.currentTarget.scrollLeft = from.left - (e.clientX - from.x);
+  };
+  // a drag is not a choice of the row, nor a visit of the link
+  const click = (e: MouseEvent) => {
+    if (drag.current?.moved) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    drag.current = null;
+  };
+  const arrow = () => {
+    const el = text.current!;
+    el.scrollTo({ left: more === "on" ? el.scrollLeft + el.clientWidth : 0, behavior: "smooth" });
+  };
 
-.mark {
-  width: 56px;
-  height: 56px;
-}
+  const content = (
+    <>
+      {before}
+      <span
+        ref={text}
+        className={list.clipText}
+        // a chart that is dragged itself leaves this drag alone
+        data-drags={more === "none" ? undefined : true}
+        onPointerDown={press}
+        onPointerMove={move}
+      >
+        {name}
+      </span>
+    </>
+  );
+  const control = `${list.rowButton} ${list.clipControl}`;
 
-.name {
-  margin: 0;
-  color: var(--accent);
-  font-size: var(--type-l);
-  letter-spacing: 0.3em;
-  text-transform: uppercase;
-}
-
-.title {
-  margin: 0;
-  color: var(--text-strong);
-  font-size: calc(var(--type-l) * 2);
-  font-weight: 400;
-}
-
-.note {
-  margin: 0;
-  color: var(--text-muted);
+  return (
+    <span className={list.clip}>
+      {href !== undefined ? (
+        <Link
+          href={href}
+          className={list.clipControl}
+          title={name}
+          draggable={false}
+          onClick={click}
+        >
+          {content}
+        </Link>
+      ) : current !== undefined || expanded !== undefined ? (
+        <button
+          type="button"
+          className={control}
+          aria-current={current || undefined}
+          aria-expanded={expanded}
+          title={name}
+          onClick={click}
+        >
+          {content}
+        </button>
+      ) : (
+        <span className={list.clipControl} title={name}>
+          {content}
+        </span>
+      )}
+      {more === "none" ? null : (
+        <button
+          type="button"
+          className={list.clipArrow}
+          aria-label={more === "on" ? "Show the rest of the name" : "Back to the start of the name"}
+          onClick={(e) => {
+            e.stopPropagation();
+            arrow();
+          }}
+        >
+          <span aria-hidden="true">{more === "on" ? "›" : "‹"}</span>
+        </button>
+      )}
+    </span>
+  );
 }

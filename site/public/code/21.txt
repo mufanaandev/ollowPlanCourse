@@ -1,11 +1,6 @@
-import { getDb } from "@/server/db";
-import { publicRoute } from "@/server/http";
+import { protectedRoute, readJson } from "@/server/http";
+import { startTwoFactor } from "@/server/two-factor";
 
-// asked by the deploy script before a release is kept, so it must run each time
-export const dynamic = "force-dynamic";
-
-/** Says only that the app is up: its settings are accepted and the database answers. */
-export const GET = publicRoute(async () => {
-  await (await getDb()).command({ ping: 1 });
-  return { ok: true };
-});
+export const POST = protectedRoute("account:self", async ({ request, user }) =>
+  startTwoFactor(user.id, await readJson(request)),
+);

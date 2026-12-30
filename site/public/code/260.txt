@@ -1,58 +1,42 @@
-/* what a screen says when there is nothing to show: one clear line, in the middle of the page */
-.note {
-  box-sizing: border-box;
-  width: 100%;
-  padding: var(--space-6) var(--space-4);
-  text-align: center;
-  /* the page is one colour: the note stands in the middle of what is left under the toolbar */
-  min-height: calc(100vh - 14rem);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
+"use client";
+
+import { type ReactNode, useEffect, useRef } from "react";
+import styles from "./dialog.module.css";
+
+interface Props {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
 }
 
-/* a result of a search or a filter, or a small card: only as high as its words */
-.small {
-  min-height: 0;
-  padding: var(--space-4);
-}
-
-.title {
-  margin: 0;
-  color: var(--accent);
-  font-size: var(--type-xl);
-  letter-spacing: 0.04em;
-}
-
-.small .title {
-  font-size: var(--type-l);
-}
-
-.hint {
-  margin: var(--space-2) 0 0;
-  color: var(--text-muted);
-  font-size: var(--type-s);
-}
-
-.note button {
-  margin-top: var(--space-3);
-}
-
-/* the cell of a table row: as high as the page, the colour of the page, the note in its middle */
-td.cell {
-  height: calc(100vh - 18rem);
-  padding: 0;
-  background: var(--bg);
-  border-bottom: 0;
-  text-align: center;
-  vertical-align: middle;
-}
-
-/* the note of a row fills the cell; in a table wider than the screen it stays in view */
-td.cell .note {
-  min-height: 0;
-  position: sticky;
-  left: 0;
-  width: min(100%, calc(100vw - 6rem));
+/** A large pop-up over the page. The browser keeps the focus inside it; Escape and the × shut it. */
+export function Dialog({ title, onClose, children }: Props) {
+  const box = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (el && !el.open) el.showModal();
+  }, []);
+  return (
+    <dialog
+      ref={box}
+      className={styles.dialog}
+      aria-label={title}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onMouseDown={(e) => {
+        // a click on the dimmed page, outside the box, shuts it
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className={styles.head}>
+        <span>{title}</span>
+        <button type="button" className={styles.close} aria-label="Close" onClick={onClose}>
+          ×
+        </button>
+      </div>
+      <div className={styles.body}>{children}</div>
+    </dialog>
+  );
 }

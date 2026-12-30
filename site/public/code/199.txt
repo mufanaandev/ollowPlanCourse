@@ -1,539 +1,157 @@
-"use client";
-
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createCalendar, workingDaysBetween } from "@/core/engine/calendar";
 import type { WorkerId } from "@/core/library/workers";
-import {
-  availableTotal,
-  byPeriod,
-  figures,
-  manpowerByDay,
-  nearestDay,
-  type ManpowerActivity,
-  type Period,
-} from "@/core/manpower";
-import type { ProjectSettings } from "@/core/project";
-import { sheetDays, tradeLines, type ProjectProductivity } from "@/core/resources";
-import { calculate, crewPlan, usableEdits, type ProjectSchedule } from "@/core/schedule";
-import { activitiesOf, type Sheet } from "@/core/sheet";
-import { AppShell } from "@/web/ui/AppShell";
-import { Button } from "@/web/ui/Button";
-import { PeriodSwitch } from "@/web/ui/PeriodSwitch";
-import { formatAmount, formatNumber, shortDates } from "@/core/format";
-import { Kpis } from "@/web/ui/Kpis";
-import list from "@/web/ui/list.module.css";
-import { useSave } from "@/web/ui/useSave";
-import { useWorkers } from "@/web/ui/WorkersContext";
-import { useUnsavedGuard } from "@/web/ui/useUnsavedGuard";
-import { usePhone } from "@/web/ui/usePhone";
-import { useToday } from "@/web/ui/useToday";
-import { ProjectTabs } from "../sheet/ProjectTabs";
-import sheetStyles from "../sheet/sheet.module.css";
-import { IntBox, Refusals } from "../schedule/IntBox";
-import scheduleStyles from "../schedule/schedule.module.css";
-import { Histogram, chartScale } from "./Histogram";
-import { periodColumns } from "./columns";
-import { ChartFrame } from "./ChartFrame";
-import { ToDate } from "./ToDate";
+import type { ManpowerPeriod } from "@/core/manpower";
 import styles from "./manpower.module.css";
-import { EmptyNote } from "@/web/ui/EmptyNote";
+
+const TOP = 24;
+const BOTTOM = 8;
+const BAR_GAP = 3;
+
+/** The scale of the chart: the top value (a round number above the highest figure) and where a value sits. */
+export function chartScale(highest: number, height: number) {
+  const step = highest <= 20 ? 5 : highest <= 60 ? 10 : highest <= 150 ? 25 : 50;
+  const max = Math.max(step, Math.ceil((highest + 1) / step) * step);
+  const y = (value: number) => height - BOTTOM - (value / max) * (height - TOP - BOTTOM);
+  const ticks: number[] = [];
+  for (let v = 0; v <= max; v += step) ticks.push(v);
+  return { max, y, ticks, height };
+}
 
 interface Props {
-  saved: {
-    id: string;
-    name: string;
-    revision: number;
-    sheet: Sheet;
-    productivity: ProjectProductivity;
-    schedule: ProjectSchedule;
-    settings: ProjectSettings;
-  };
+  periods: readonly ManpowerPeriod[];
+  /** The workers of the chart, bottom of each bar first; the index picks the colour. */
+  trades: readonly WorkerId[];
+  colour: (trade: WorkerId) => number;
+  column: number;
+  /** The highest bar: its value is marked. */
+  peak: number;
+  /** The peak and Available lines are workers on one day, so they are drawn on the day view only. */
+  lines: boolean;
+  /** The workers the contractor has, all trades together; null when not known. */
+  available: number | null;
+  scale: ReturnType<typeof chartScale>;
+  /** The period the user looks at (a yellow band), or -1. */
+  marked: number;
+  /** One entry for each column of the chart, empty ones included: true for a tinted column. */
+  tinted: readonly boolean[];
 }
 
-// the columns that stay in place while the periods scroll
-const LEFT = [
-  ["Worker", 150],
-  ["Man Days", 84],
-  ["Available", 92],
-  ["Peak", 56],
-  ["Average", 72],
-  ["From", 80],
-  ["To", 80],
-] as const;
-/** The name column of a phone: it alone stays while the rest slides (decision 135). */
-const PHONE_NAME = 110;
-/** The places and widths of the left columns; a phone gives the name less room. */
-function leftColumns(phone: boolean) {
-  const widths: number[] = LEFT.map(([, w]) => w);
-  if (phone) widths[0] = PHONE_NAME;
-  const offsets = widths.reduce<number[]>((all, w, i) => [...all, (all[i] ?? 0) + w], [0]);
-  return { widths, offsets, total: offsets[widths.length] ?? 0 };
-}
-const COLUMN = { day: 26, week: 34, month: 64 } as const;
-
-/** Manpower: the number every worker needs on every day, added up from the crews of all activities. */
-export function ManpowerScreen({ saved }: Props) {
-  const { sheet, settings } = saved;
-  const [period, setPeriod] = useState<Period>("day");
-  // the day to look at: the one the user picked, otherwise today (or the nearest day of the project)
-  const [picked, setPicked] = useState<string | null>(null);
-  const today = useToday();
-  const [available, setAvailable] = useState(saved.schedule.available);
-  const [problem, setProblem] = useState<string | null>(null);
-  // the chart takes 55% of the frame, the table 45%
-  const [chartHeight, setChartHeight] = useState(240);
-  const save = useSave();
-  const { workers: allOfThem, nameOf, colourOf } = useWorkers();
-
-  const ordered = (a: typeof available) => JSON.stringify(allOfThem.map((w) => a[w.id] ?? null));
-  const unsaved = ordered(available) !== ordered(saved.schedule.available);
-  useUnsavedGuard(unsaved);
-
-  const calendar = useMemo(
-    () =>
-      createCalendar({
-        workingWeekdays: settings.workingWeekdays,
-        holidays: (settings.holidays ?? []).map((h) => h.date),
-      }),
-    [settings],
-  );
-  const calculated = useMemo(
-    () => calculate(calendar, settings.startDate, saved.schedule.durations, saved.schedule.links),
-    [calendar, settings.startDate, saved.schedule.durations, saved.schedule.links],
-  );
-  const { activities, skipped } = useMemo(() => {
-    const totals = sheetDays(sheet, saved.productivity);
-    const found: ManpowerActivity[] = [];
-    let none = 0;
-    for (const activity of activitiesOf(sheet)) {
-      const trades = totals.activities.get(activity.id)?.trades ?? {};
-      if (!Object.values(trades as Record<string, number>).some((d) => d > 0)) continue;
-      const placed = calculated.placed.get(activity.id);
-      if (!placed) {
-        none += 1;
-        continue;
-      }
-      found.push({
-        dates: workingDaysBetween(calendar, placed.start, placed.finish),
-        plan: crewPlan(
-          trades,
-          tradeLines(activity, saved.productivity),
-          activity.lines.length,
-          placed.duration,
-          undefined,
-          usableEdits(saved.schedule.crew[activity.id], placed.duration, trades),
-        ),
-      });
-    }
-    return { activities: found, skipped: none };
-  }, [sheet, saved.productivity, saved.schedule.crew, calculated, calendar]);
-  const days = useMemo(() => {
-    const axis =
-      calculated.start && calculated.finish
-        ? workingDaysBetween(calendar, calculated.start, calculated.finish)
-        : [];
-    return manpowerByDay(axis, activities);
-  }, [calculated, calendar, activities]);
-  const total = useMemo(() => figures(days, activities), [days, activities]);
-  const chosen = picked ?? nearestDay(days, today) ?? days[0]?.date ?? "";
-  const shortDate = shortDates(days[0]?.date, days.at(-1)?.date);
-  const periods = useMemo(() => byPeriod(days, period), [days, period]);
-  const marked = periods.findIndex((p) => p.from <= chosen && chosen <= p.to);
-
-  const working = total.trades.map((t) => t.trade);
-  const sum = availableTotal(available, working);
-  // Week and Month add the worker days up, so Available is what the trades have for the days of the period
-  const highest = Math.max(0, ...periods.map((p) => p.total));
-  const capacity = (p: { days: number }) => (sum === null ? null : sum * p.days);
-  const scale = chartScale(Math.max(highest, ...periods.map((p) => capacity(p) ?? 0)), chartHeight);
-  const phone = usePhone();
-  const { widths, offsets, total: leftWidth } = leftColumns(phone);
-  const [frameWidth, setFrameWidth] = useState(360);
-  const nameWidth = widths[0]!;
-  const room = frameWidth - (phone ? nameWidth : leftWidth);
-  const columns = useMemo(
-    () => periodColumns(periods, period, calendar, COLUMN[period], room),
-    [periods, period, calendar, room],
-  );
-  const column = columns.width;
-  const width = leftWidth + columns.all.length * column;
-  const emptyCells = columns.empty.map((p, k) => (
-    <td
-      key={p.from}
-      className={`${styles.cell} ${columns.tinted[periods.length + k] ? styles.cellTint : ""}`}
-    />
-  ));
-  const left = (i: number) => ({
-    // on a phone only the first column stays; the others slide with the days
-    left: phone && i > 0 ? "auto" : offsets[i],
-    width: widths[i],
-    minWidth: widths[i],
-  });
-
-  const setAvailableOf = (trade: WorkerId, value: number | null) =>
-    setAvailable((now) => {
-      const next = { ...now };
-      if (value === null) delete next[trade];
-      else next[trade] = value;
-      return next;
-    });
-
-  const work = useRef<HTMLDivElement>(null);
-  const scroller = useRef<HTMLDivElement>(null);
-  const measured = useCallback((room: number, height: number) => {
-    setFrameWidth(room);
-    setChartHeight(height);
-  }, []);
-  // the chart and the table follow the day the user looks at: it is brought to the middle of what is visible
-  useEffect(() => {
-    const el = scroller.current;
-    // on a phone the page opens on the names; it moves only to a day the user picked
-    if (!el || marked < 0) return;
-    // the first drawing does not know the window yet and may have moved the frame
-    if (phone && picked === null) {
-      // a phone opens on the days, the name beside them; the other columns are slid back to.
-      // (Newer browsers give a promise here, which an effect must not return.)
-      void el.scrollTo({ left: leftWidth - nameWidth });
-      return;
-    }
-    const fixed = phone ? nameWidth : leftWidth;
-    const room = frameWidth - fixed;
-    // not measured yet
-    if (room <= 0) return;
-    el.scrollTo({
-      left: leftWidth - fixed + marked * column + column / 2 - room / 2,
-      behavior: "smooth",
-    });
-  }, [marked, column, phone, nameWidth, leftWidth, frameWidth, picked]);
-  const message = problem ?? save.message;
-  useEffect(() => {
-    const fit = () => {
-      const el = work.current;
-      if (!el) return;
-      const height = Math.max(420, window.innerHeight - el.getBoundingClientRect().top - 12);
-      el.style.height = `${height}px`;
-    };
-    fit();
-    window.addEventListener("resize", fit);
-    return () => window.removeEventListener("resize", fit);
-  }, [message, unsaved]);
-
-  const over = (trade: WorkerId, workers: number, days: number) => {
-    const have = available[trade];
-    return have !== undefined && workers > have * days;
-  };
-
+/** The workers of every period as stacked bars, one colour for each worker. */
+export function Histogram({
+  periods,
+  trades,
+  colour,
+  column,
+  peak,
+  lines,
+  available,
+  scale,
+  marked,
+  tinted,
+}: Props) {
+  const width = tinted.length * column;
+  const peakY = scale.y(peak);
+  const firstIsNear = scale.y(periods[0]?.total ?? 0) - peakY < 14;
   return (
-    <AppShell
-      active="projects"
-      rail={
-        <ProjectTabs
-          projectId={saved.id}
-          active="manpower"
-          locked={unsaved}
-          onLocked={() => setProblem("Save or Cancel your changes before you leave Manpower")}
-        />
-      }
+    <svg
+      className={styles.histogram}
+      width={width}
+      height={scale.height}
+      role="img"
+      aria-label="Workers needed in each period"
     >
-      <Refusals.Provider value={setProblem}>
-        <div className={`${list.layout} ${list.closed}`}>
-          <div className={list.main}>
-            <div className={`${list.head} ${sheetStyles.figures} ${sheetStyles.strip}`}>
-              <div className={`${list.toolbar} ${sheetStyles.lead}`}>
-                <span className={scheduleStyles.projectName} title={saved.name}>
-                  {saved.name}
-                </span>
-              </div>
-              <Kpis
-                items={[
-                  { label: "Peak workers", value: formatNumber(total.peak, 0) },
-                  {
-                    label: "Peak day",
-                    value: total.peakDate ? shortDate(total.peakDate) : "",
-                  },
-                  { label: "Worker days", value: formatNumber(total.workerDays, 0) },
-                  { label: "Average per day", value: formatAmount(total.averagePerDay) },
-                  { label: "Duration", value: `${formatNumber(days.length, 0)} days` },
-                ]}
-              />
-              <PeriodSwitch period={period} onChange={setPeriod} />
-              {unsaved || save.saving ? (
-                <div className={list.toolbar}>
-                  <span
-                    className={sheetStyles.unsavedDot}
-                    role="img"
-                    aria-label="Not saved"
-                    title="Not saved"
-                  />
-                  <Button
-                    type="button"
-                    disabled={save.saving}
-                    onClick={() => {
-                      setAvailable(saved.schedule.available);
-                      setProblem(null);
-                      save.clear();
-                    }}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    type="button"
-                    primary
-                    disabled={save.saving}
-                    onClick={() =>
-                      void save.save(`/api/projects/${saved.id}`, "PATCH", {
-                        revision: saved.revision,
-                        schedule: { ...saved.schedule, available },
-                      })
-                    }
-                  >
-                    Save
-                  </Button>
-                </div>
-              ) : null}
-            </div>
-            {skipped > 0 ? (
-              <p className={`${list.note} ${sheetStyles.problem}`} role="status">
-                {skipped} {skipped === 1 ? "activity has" : "activities have"} no Duration and
-                {skipped === 1 ? " is" : " are"} not counted.
-              </p>
-            ) : null}
-            {message ? (
-              <p className={`${list.failed} ${sheetStyles.problem}`} role="alert">
-                {message}
-              </p>
-            ) : null}
-            <div className={styles.work} ref={work}>
-              {days.length === 0 ? (
-                <EmptyNote
-                  title="Nothing is scheduled yet"
-                  hint="Give the activities a Duration in Schedule and the workers they need appear here"
+      {tinted.map((on, i) =>
+        on ? (
+          <rect
+            key={i}
+            x={i * column}
+            y={0}
+            width={column}
+            height={scale.height}
+            className={styles.monthBand}
+          />
+        ) : null,
+      )}
+      {scale.ticks.map((v) => (
+        <line
+          key={v}
+          x1={0}
+          x2={width}
+          y1={scale.y(v)}
+          y2={scale.y(v)}
+          className={v === 0 ? styles.baseline : styles.gridline}
+        />
+      ))}
+      {marked >= 0 ? (
+        <g>
+          <rect
+            x={marked * column}
+            y={0}
+            width={column}
+            height={scale.height}
+            className={styles.markerBand}
+          />
+        </g>
+      ) : null}
+      {periods.map((period, i) => {
+        let below = 0;
+        const x = i * column + BAR_GAP;
+        return (
+          <g key={period.from}>
+            {trades.map((trade) => {
+              const workers = period.perTrade[trade] ?? 0;
+              if (workers <= 0) return null;
+              const bar = (
+                <rect
+                  key={trade}
+                  x={x}
+                  y={scale.y(below + workers)}
+                  width={column - BAR_GAP * 2}
+                  height={scale.y(below) - scale.y(below + workers)}
+                  style={{ fill: `var(--trade-${colour(trade)})` }}
                 />
-              ) : (
-                <ChartFrame
-                  phone={phone}
-                  width={width}
-                  leftWidth={leftWidth}
-                  scroller={scroller}
-                  onMeasure={measured}
-                >
-                  <div
-                    className={`${styles.chartRow} ${phone ? styles.stacked : ""}`}
-                    style={
-                      phone
-                        ? ({ "--left-width": `${leftWidth}px` } as React.CSSProperties)
-                        : { height: chartHeight }
-                    }
-                  >
-                    <ToDate
-                      days={days}
-                      title="Worker days to date"
-                      pickLabel="Workers on"
-                      format={(v) => formatNumber(v, 0)}
-                      lines={(now) => [
-                        `${formatNumber(now.used, 0)} worker days · ${Math.round(now.share * 100)}%`,
-                        `${formatNumber(now.today, 0)} workers on this day`,
-                      ]}
-                      chosen={chosen}
-                      onChoose={setPicked}
-                      onToday={() => setPicked(null)}
-                      width={phone ? frameWidth : leftWidth}
-                      height={chartHeight}
-                    />
-                    <Histogram
-                      periods={periods}
-                      trades={working}
-                      colour={colourOf}
-                      column={column}
-                      peak={highest}
-                      lines={period === "day"}
-                      available={sum}
-                      scale={scale}
-                      marked={marked}
-                      tinted={columns.tinted}
-                    />
-                  </div>
-                  <table
-                    className={`${scheduleStyles.paneTable} ${styles.table} ${phone ? styles.phoneTable : ""}`}
-                    style={{ width }}
-                  >
-                    <thead>
-                      <tr>
-                        {LEFT.map(([name], i) => (
-                          <th
-                            key={name}
-                            rowSpan={2}
-                            className={`${styles.stick} ${i === 0 ? "" : scheduleStyles.num}`}
-                            style={left(i)}
-                          >
-                            {name}
-                          </th>
-                        ))}
-                        {columns.all.map((p, i) => (
-                          <th
-                            key={p.from}
-                            className={`${styles.periodHead} ${i === marked ? styles.markCol : ""}`}
-                            style={{ width: column }}
-                          >
-                            {columns.tops[i]}
-                          </th>
-                        ))}
-                      </tr>
-                      <tr className={styles.bandRow}>
-                        {columns.bands.map((band, i) => (
-                          <th key={i} colSpan={band.span} className={styles.band}>
-                            {/* stays at the left while its columns pass, until the next one pushes it out */}
-                            <span
-                              className={styles.bandName}
-                              style={{ left: (phone ? widths[0]! : leftWidth) + 8 }}
-                            >
-                              {band.span * column >= 64 ? band.label : band.label.slice(0, 3)}
-                            </span>
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {total.trades.map((row) => (
-                        <tr key={row.trade}>
-                          <td className={styles.stick} style={left(0)}>
-                            <i
-                              className={styles.dot}
-                              style={{ background: `var(--trade-${colourOf(row.trade)})` }}
-                            />
-                            {nameOf(row.trade)}
-                          </td>
-                          <td className={`${styles.stick} ${scheduleStyles.num}`} style={left(1)}>
-                            {formatAmount(row.manDays)}
-                          </td>
-                          <td className={`${styles.stick} ${scheduleStyles.num}`} style={left(2)}>
-                            <IntBox
-                              value={available[row.trade] ?? null}
-                              allowEmpty
-                              min={0}
-                              max={500}
-                              label={`${nameOf(row.trade)} available`}
-                              ring={
-                                available[row.trade] === undefined
-                                  ? undefined
-                                  : scheduleStyles.ringUser
-                              }
-                              onCommit={(v) => {
-                                setProblem(null);
-                                setAvailableOf(row.trade, v);
-                              }}
-                            />
-                          </td>
-                          <td className={`${styles.stick} ${scheduleStyles.num}`} style={left(3)}>
-                            <strong>{row.peak}</strong>
-                          </td>
-                          <td className={`${styles.stick} ${scheduleStyles.num}`} style={left(4)}>
-                            {formatNumber(row.average, 1)}
-                          </td>
-                          <td className={`${styles.stick} ${scheduleStyles.num}`} style={left(5)}>
-                            {row.from ? shortDate(row.from) : ""}
-                          </td>
-                          <td className={`${styles.stick} ${scheduleStyles.num}`} style={left(6)}>
-                            {row.to ? shortDate(row.to) : ""}
-                          </td>
-                          {periods.map((p, pi) => {
-                            const workers = p.perTrade[row.trade] ?? 0;
-                            return (
-                              <td
-                                key={p.from}
-                                className={`${styles.cell} ${
-                                  workers > 0
-                                    ? styles.cellOn
-                                    : columns.tinted[pi]
-                                      ? styles.cellTint
-                                      : ""
-                                } ${over(row.trade, workers, p.days) ? styles.over : ""} ${
-                                  pi === marked ? styles.markCol : ""
-                                }`}
-                              >
-                                {workers > 0 ? workers : ""}
-                              </td>
-                            );
-                          })}
-                          {emptyCells}
-                        </tr>
-                      ))}
-                      {phone ? null : (
-                        <tr className={styles.filler}>
-                          {LEFT.map(([name], i) => (
-                            <td key={name} className={styles.stick} style={left(i)} />
-                          ))}
-                          {columns.all.map((p, i) => (
-                            <td
-                              key={p.from}
-                              className={`${styles.cell} ${columns.tinted[i] ? styles.cellTint : ""} ${i === marked ? styles.markCol : ""}`}
-                            />
-                          ))}
-                        </tr>
-                      )}
-                      <tr className={`${scheduleStyles.paneTotal} ${styles.total}`}>
-                        <td className={styles.stick} style={left(0)}>
-                          Total
-                        </td>
-                        <td className={`${styles.stick} ${scheduleStyles.num}`} style={left(1)}>
-                          {formatAmount(total.trades.reduce((s, t) => s + t.manDays, 0))}
-                        </td>
-                        <td className={`${styles.stick} ${scheduleStyles.num}`} style={left(2)}>
-                          {sum ?? ""}
-                        </td>
-                        <td className={`${styles.stick} ${scheduleStyles.num}`} style={left(3)}>
-                          {total.peak}
-                        </td>
-                        <td className={`${styles.stick} ${scheduleStyles.num}`} style={left(4)}>
-                          {formatNumber(total.averagePerDay, 1)}
-                        </td>
-                        <td className={`${styles.stick} ${scheduleStyles.num}`} style={left(5)}>
-                          {days[0] ? shortDate(days[0].date) : ""}
-                        </td>
-                        <td className={`${styles.stick} ${scheduleStyles.num}`} style={left(6)}>
-                          {days.at(-1) ? shortDate(days.at(-1)!.date) : ""}
-                        </td>
-                        {periods.map((p, pi) => (
-                          <td
-                            key={p.from}
-                            className={`${styles.cell} ${p.total === highest ? styles.peakCell : ""} ${
-                              sum !== null && p.total > sum * p.days ? styles.over : ""
-                            } ${columns.tinted[pi] ? styles.cellTint : ""} ${pi === marked ? styles.markCol : ""}`}
-                          >
-                            {p.total}
-                          </td>
-                        ))}
-                        {emptyCells}
-                      </tr>
-                      {sum !== null ? (
-                        <tr className={styles.spare}>
-                          <td className={styles.stick} style={left(0)}>
-                            Spare
-                          </td>
-                          {[1, 2, 3, 4, 5, 6].map((i) => (
-                            <td key={i} className={styles.stick} style={left(i)} />
-                          ))}
-                          {periods.map((p, pi) => (
-                            <td
-                              key={p.from}
-                              className={`${styles.cell} ${sum * p.days - p.total < 0 ? styles.over : ""} ${
-                                pi === marked ? styles.markCol : ""
-                              }`}
-                            >
-                              {sum * p.days - p.total}
-                            </td>
-                          ))}
-                          {emptyCells}
-                        </tr>
-                      ) : null}
-                    </tbody>
-                  </table>
-                </ChartFrame>
-              )}
-            </div>
-          </div>
-        </div>
-      </Refusals.Provider>
-    </AppShell>
+              );
+              below += workers;
+              return bar;
+            })}
+            <text
+              x={i * column + column / 2}
+              y={scale.y(period.total) - 5}
+              textAnchor="middle"
+              className={period.total === peak ? styles.peakValue : styles.barValue}
+            >
+              {period.total}
+            </text>
+          </g>
+        );
+      })}
+      {lines ? (
+        <>
+          <line
+            x1={0}
+            x2={width}
+            y1={scale.y(peak)}
+            y2={scale.y(peak)}
+            className={styles.peakLine}
+          />
+          <text x={6} y={firstIsNear ? peakY + 13 : peakY - 5} className={styles.lineLabelPeak}>
+            Peak {peak}
+          </text>
+        </>
+      ) : null}
+      {lines && available !== null ? (
+        <>
+          <line
+            x1={0}
+            x2={width}
+            y1={scale.y(available)}
+            y2={scale.y(available)}
+            className={styles.availableLine}
+          />
+          <text x={6} y={scale.y(available) - 5} className={styles.lineLabelAvailable}>
+            Available {available}
+          </text>
+        </>
+      ) : null}
+    </svg>
   );
 }

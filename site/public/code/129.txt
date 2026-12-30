@@ -1,21 +1,50 @@
-const LOCAL_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?$/i;
-
-/** This computer's own names. */
-export function isLocalHost(host: string | null): boolean {
-  return host !== null && LOCAL_HOST.test(host);
+/** "Not found", "not yours" and "bad id" all give this same error. */
+export class NotFoundError extends Error {
+  constructor() {
+    super("not_found");
+  }
 }
 
-/** The real names the app is served under once deployed (APP_HOSTS, separated by commas). */
-export const appHosts = (value = process.env.APP_HOSTS): string[] =>
-  (value ?? "")
-    .split(",")
-    .map((name) => name.trim().toLowerCase())
-    .filter(Boolean);
+/** The record changed since the caller read it. */
+export class ConflictError extends Error {
+  constructor() {
+    super("conflict");
+  }
+}
 
-/**
- * The app answers only under this computer's own names and the ones in APP_HOSTS. A site that points
- * its own domain at this address sends its domain in the Host header, and is refused.
- */
-export function isAllowedHost(host: string | null): boolean {
-  return host !== null && (isLocalHost(host) || appHosts().includes(host.toLowerCase()));
+/** The input is wrong in a way the caller can fix; the message is safe to show. */
+export class InvalidInputError extends Error {
+  constructor(
+    message: string,
+    readonly fields: readonly string[] = [],
+    /** The project has no quantities yet; not a mistake. */
+    readonly noWork = false,
+  ) {
+    super(message);
+  }
+}
+
+/** The owner already has a project with this name (same letters, any case or spacing). */
+export class NameTakenError extends InvalidInputError {
+  readonly code = "name_taken";
+  constructor(field = "name") {
+    super("Name already used", [field]);
+  }
+}
+
+/** The most projects one account holds; the register lists no more than this. */
+export const MAX_PROJECTS = 200;
+
+export class ProjectLimitError extends InvalidInputError {
+  readonly code = "project_limit";
+  constructor() {
+    super("Project limit reached");
+  }
+}
+
+/** A limit on tries or on heavy work is reached: wait and try later. */
+export class TooManyAttemptsError extends Error {
+  constructor() {
+    super("too_many_attempts");
+  }
 }

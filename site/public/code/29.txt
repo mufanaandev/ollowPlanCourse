@@ -1,14 +1,8 @@
 import { protectedRoute, readJson } from "@/server/http";
-import { createUnit, deleteUnit, renameUnit } from "@/server/units";
+import { createProject, listProjects } from "@/server/projects";
 
-export const POST = protectedRoute("settings:write", async ({ request, user }) =>
-  createUnit(user.id, await readJson(request)),
-);
+export const GET = protectedRoute("projects:read", ({ user }) => listProjects(user.id));
 
-export const PATCH = protectedRoute("settings:write", async ({ request, user }) =>
-  renameUnit(user.id, await readJson(request)),
-);
-
-export const DELETE = protectedRoute("settings:write", async ({ request, user }) =>
-  deleteUnit(user.id, await readJson(request)),
+export const POST = protectedRoute("projects:write", async ({ request, user }) =>
+  createProject(user.id, await readJson(request)),
 );

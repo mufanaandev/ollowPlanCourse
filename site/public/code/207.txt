@@ -1,512 +1,123 @@
 "use client";
 
-import { useMemo, useState, useEffect, useRef } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import type { Unit } from "@/core/library";
-import type { Worker } from "@/core/library/workers";
-import { lineKey } from "@/core/productivity/assign";
-import { resolveLines, resolveWorkTypes, type ProductivityState } from "@/core/productivity/merge";
-import type { ResolvedWorkType } from "@/core/productivity/merge";
-import {
-  activitiesOf,
-  type Sheet,
-  type SheetActivity,
-  type SheetGroup,
-  type SheetLine,
-  type SheetPart,
-} from "@/core/sheet";
-import { AppShell } from "@/web/ui/AppShell";
+import { parseFigures, sameTexts, textsOf, type FigureTexts } from "@/core/productivity/figures";
+import type { PerWorker } from "@/core/library/workTypes";
+import type { ProductivityState } from "@/core/productivity/merge";
 import { Button } from "@/web/ui/Button";
-import { ClipName } from "@/web/ui/ClipName";
-import { formatAmount } from "@/core/format";
+import { SelectField, TextField } from "@/web/ui/fields";
 import { unitLabel } from "@/web/ui/labels";
+import { useUnits } from "@/web/ui/UnitsContext";
 import list from "@/web/ui/list.module.css";
-import { SidePanel } from "@/web/ui/SidePanel";
-import { askLeave } from "@/web/ui/Ask";
-import { useUnsavedGuard } from "@/web/ui/useUnsavedGuard";
-import { useSave } from "@/web/ui/useSave";
-import { useWorkers } from "@/web/ui/WorkersContext";
-import { LinePanel } from "./LinePanel";
-import { NewWorkTypeForm, type ForLine } from "./NewWorkTypeForm";
-import { WorkTypePanel } from "./WorkTypePanel";
-import styles from "./productivity.module.css";
-import { EmptyRow } from "@/web/ui/EmptyNote";
+import type { Save } from "@/web/ui/useSave";
+import { FigureFields } from "./FigureFields";
 
-type Tab = "lines" | "types";
-
-/** What the side panel shows. */
-type Mode =
-  { kind: "line"; key: string } | { kind: "type"; id: string } | { kind: "new"; forLine?: ForLine };
-
-const dash = <span className={list.muted}>—</span>;
-/** One figure: units one worker does in a day, with the unit of the line under it; a dot when the user changed it. */
-const figure = (value: number | undefined, unit: Unit, changed = false) =>
-  value === undefined ? (
-    dash
-  ) : (
-    <>
-      {formatAmount(value)}
-      {changed ? <i className={styles.dot} role="img" aria-label="Changed" /> : null}
-      <span className={styles.perDay}>{unitLabel(unit)}/day</span>
-    </>
-  );
-
-/** The mark in front of a work type the user pointed this line to. */
-const changedDot = <i className={styles.dotBefore} role="img" aria-label="Changed" />;
+/** The line a new work type is made for: it is pointed to the new work type in the same save. */
+export interface ForLine {
+  key: string;
+  text: string;
+  unit: Unit;
+  /** What the line uses now: the new work type starts from it. */
+  figures?: PerWorker;
+}
 
 interface Props {
-  sheet: Sheet;
-  state: ProductivityState;
-  /** The work type each line starts with, worked out on the server. */
-  defaults: Record<string, string>;
+  revision: number;
+  save: Save;
+  forLine?: ForLine;
+  /** Given the id of the work type just made. */
+  onDone: (id: string) => void;
+  onCancel: () => void;
+  onDirty: (dirty: boolean) => void;
 }
 
-/** What a mode shows, to tell a press on the same thing from a move to another. */
-const targetOf = (mode: Mode | null): string => {
-  if (mode === null) return "";
-  if (mode.kind === "line") return `line:${mode.key}`;
-  return mode.kind === "type" ? `type:${mode.id}` : "new";
-};
-
-/** The activity and line of a key, when the Library still has them. */
-function findLine(sheet: Sheet, key: string): { activity: SheetActivity; line: SheetLine } | null {
-  for (const activity of activitiesOf(sheet))
-    for (const line of activity.lines)
-      if (lineKey(activity, line.id) === key) return { activity, line };
-  return null;
-}
-
-/** Productivity: units one worker does per day, for every line of the Library and for every work type. */
-export function ProductivityScreen({ sheet, state, defaults }: Props) {
-  const [tab, setTab] = useState<Tab>("lines");
-  const [search, setSearch] = useState("");
-  const [show, setShow] = useState<"all" | "set" | "notSet">("all");
-  const [mode, setMode] = useState<Mode | null>(null);
-  const [open, setOpen] = useState(false);
-  const save = useSave();
-  const [dirty, setDirty] = useState(false);
-  useUnsavedGuard(dirty);
-  // the work type just made: the table moves to it once the page has it
-  const reveal = useRef<string | null>(null);
+/** "Add work type" and "Save as my work type": a work type of his own, in his own list. */
+export function NewWorkTypeForm(props: Props) {
+  const { revision, save, forLine, onDone, onCancel, onDirty } = props;
+  const [name, setName] = useState(forLine?.text ?? "");
+  const units = useUnits();
+  const [unit, setUnit] = useState<Unit>(forLine?.unit ?? "m2");
+  const [note, setNote] = useState("");
+  const [first] = useState<FigureTexts>(() => textsOf(forLine?.figures ?? {}));
+  const [texts, setTexts] = useState<FigureTexts>(first);
+  const dirty =
+    name !== (forLine?.text ?? "") ||
+    unit !== (forLine?.unit ?? "m2") ||
+    note !== "" ||
+    !sameTexts(texts, first);
   useEffect(() => {
-    if (!reveal.current) return;
-    const row = document.querySelector(`[data-row="${CSS.escape(reveal.current)}"]`);
-    if (!row) return;
-    reveal.current = null;
-    // on a phone the panel covers the lower part of the window
-    const phone = window.matchMedia("(max-width: 899px)").matches;
-    row.scrollIntoView({ block: phone ? "start" : "center" });
-  });
+    onDirty(dirty);
+    return () => onDirty(false);
+  }, [dirty, onDirty]);
 
-  const types = useMemo(() => resolveWorkTypes(state), [state]);
-  const assigned = useMemo(
-    () => resolveLines(sheet, types, state, defaults),
-    [sheet, types, state, defaults],
-  );
-  const usedBy = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const type of assigned.values()) counts.set(type.id, (counts.get(type.id) ?? 0) + 1);
-    return counts;
-  }, [assigned]);
+  const parsed = parseFigures(texts);
+  const valid = parsed.ok && name.trim() !== "";
 
-  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-  const keep = (activity: SheetActivity, line: SheetLine): boolean => {
-    if (line.unit === null) return false;
-    const type = assigned.get(lineKey(activity, line.id));
-    if (show === "notSet" && type) return false;
-    if (show === "set" && !type) return false;
-    const haystack = `${activity.name} ${line.text} ${type?.name ?? ""}`.toLowerCase();
-    return words.every((w) => haystack.includes(w));
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!valid) return;
+    const saved = await save.save<ProductivityState>("/api/productivity/work-types", "POST", {
+      revision,
+      name,
+      unit,
+      note,
+      perWorker: parsed.perWorker,
+      ...(forLine ? { lineKey: forLine.key } : {}),
+    });
+    // the newest work type is the last of the user's own
+    if (saved) onDone(saved.own.at(-1)!.id);
   };
-  const filtering = show !== "all" || words.length > 0;
-
-  const mayLeave = async () => !dirty || (await askLeave());
-  const choose = async (next: Mode) => {
-    if (targetOf(next) !== targetOf(mode) && !(await mayLeave())) return;
-    setMode(next);
-    setOpen(true);
-    save.clear();
-  };
-  const close = () => {
-    setOpen(false);
-    save.clear();
-  };
-  /** Closes the panel and throws away what it held. */
-  const drop = () => {
-    setMode(null);
-    close();
-  };
-  const switchTab = async (next: Tab) => {
-    if (!(await mayLeave())) return;
-    setTab(next);
-    drop();
-  };
-
-  const selectedLine = mode?.kind === "line" ? findLine(sheet, mode.key) : null;
-  const selectedType = mode?.kind === "type" ? types.find((t) => t.id === mode.id) : undefined;
 
   return (
-    <AppShell
-      active="productivity"
-      tools={
-        <input
-          className={list.search}
-          type="search"
-          placeholder="Search"
-          aria-label="Search"
-          value={search}
-          maxLength={80}
-          onChange={(e) => setSearch(e.target.value)}
+    <div className={list.panel}>
+      <h2 className={list.heading}>{forLine ? "Save as my work type" : "Add work type"}</h2>
+      {forLine ? (
+        <p className={`${list.muted} ${list.note}`}>
+          The line takes the new work type. Name it so you can find it again.
+        </p>
+      ) : null}
+      <form className={list.form} onSubmit={(e) => void submit(e)} noValidate>
+        <TextField
+          label="Name"
+          value={name}
+          onChange={setName}
+          error={save.errors.name}
+          maxLength={120}
+          autoFocus
         />
-      }
-    >
-      <div className={`${list.layout} ${open ? list.roomForPanel : list.closed}`}>
-        <div className={list.main}>
-          <div className={styles.bar}>
-            <div className={styles.actions}>
-              <button
-                type="button"
-                className={list.chip}
-                aria-pressed={tab === "lines"}
-                onClick={() => switchTab("lines")}
-              >
-                Lines
-              </button>
-              {tab === "lines"
-                ? (
-                    [
-                      ["notSet", "Not set only"],
-                      ["set", "Set only"],
-                    ] as const
-                  ).map(([value, label]) => (
-                    <button
-                      key={value}
-                      type="button"
-                      className={list.chip}
-                      aria-pressed={show === value}
-                      onClick={() => setShow((now) => (now === value ? "all" : value))}
-                    >
-                      {label}
-                    </button>
-                  ))
-                : null}
-            </div>
-            <div className={styles.actions}>
-              <button
-                type="button"
-                className={list.chip}
-                aria-pressed={tab === "types"}
-                onClick={() => switchTab("types")}
-              >
-                Work types
-              </button>
-              {tab === "types" ? (
-                <Button primary type="button" onClick={() => choose({ kind: "new" })}>
-                  + Add work type
-                </Button>
-              ) : null}
-            </div>
-          </div>
-          {tab === "lines" ? (
-            <LinesTable
-              sheet={sheet}
-              assigned={assigned}
-              changed={state.lines}
-              keep={keep}
-              filtering={filtering}
-              selectedKey={open && mode?.kind === "line" ? mode.key : ""}
-              onSelect={(key) => choose({ kind: "line", key })}
-            />
-          ) : (
-            <TypesTable
-              types={types}
-              usedBy={usedBy}
-              words={words}
-              selectedId={open && mode?.kind === "type" ? mode.id : ""}
-              onSelect={(id) => choose({ kind: "type", id })}
-            />
-          )}
+        {forLine ? null : (
+          <SelectField
+            label="Unit"
+            value={unit}
+            onChange={(value) => setUnit(value as Unit)}
+            options={units.map((u) => ({ value: u, label: unitLabel(u) }))}
+            error={save.errors.unit}
+          />
+        )}
+        <TextField
+          label="Note"
+          value={note}
+          onChange={setNote}
+          error={save.errors.note}
+          maxLength={200}
+          optional
+        />
+        <FigureFields unit={unit} texts={texts} onChange={setTexts} error={save.errors.perWorker} />
+        {save.message ? (
+          <p className={list.failed} role="alert">
+            {save.message}
+          </p>
+        ) : null}
+        <div className={list.actions}>
+          <Button type="button" onClick={onCancel} disabled={save.saving}>
+            Cancel
+          </Button>
+          <Button type="submit" primary disabled={save.saving || !valid}>
+            Add
+          </Button>
         </div>
-        <SidePanel open={open} onClose={close} className={`${list.side} ${list.overList}`}>
-          {mode?.kind === "new" ? (
-            <NewWorkTypeForm
-              key={mode.forLine?.key ?? "new"}
-              revision={state.revision}
-              save={save}
-              forLine={mode.forLine}
-              onDone={(id) => {
-                if (mode.forLine) return setMode({ kind: "line", key: mode.forLine.key });
-                setSearch("");
-                reveal.current = id;
-                setMode({ kind: "type", id });
-              }}
-              onCancel={() =>
-                mode.forLine ? setMode({ kind: "line", key: mode.forLine.key }) : drop()
-              }
-              onDirty={setDirty}
-            />
-          ) : selectedLine && mode?.kind === "line" ? (
-            <LinePanel
-              key={`${mode.key}:${state.revision}`}
-              activity={selectedLine.activity}
-              line={selectedLine.line}
-              lineKey={mode.key}
-              current={assigned.get(mode.key)}
-              overridden={mode.key in state.lines}
-              types={types}
-              revision={state.revision}
-              save={save}
-              onSaveAsOwn={() =>
-                choose({
-                  kind: "new",
-                  forLine: {
-                    key: mode.key,
-                    text: selectedLine.line.text,
-                    unit: selectedLine.line.unit!,
-                    figures: assigned.get(mode.key)?.perWorker,
-                  },
-                })
-              }
-            />
-          ) : selectedType ? (
-            <WorkTypePanel
-              key={`${selectedType.id}:${state.revision}`}
-              type={selectedType}
-              usedBy={usedBy.get(selectedType.id) ?? 0}
-              revision={state.revision}
-              save={save}
-              onDirty={setDirty}
-              onRemoved={drop}
-            />
-          ) : null}
-        </SidePanel>
-      </div>
-    </AppShell>
-  );
-}
-
-function WorkerCols({ workers }: { workers: readonly Worker[] }) {
-  return workers.map((w) => <col key={w.id} className={styles.tradeCol} />);
-}
-
-function WorkerHeads({ workers }: { workers: readonly Worker[] }) {
-  return workers.map((w) => (
-    <th key={w.id} className={`${list.num} ${styles.tradeHead}`}>
-      {/* a zero-width space lets Labour/helper style names break after the slash */}
-      {w.name.replace("/", "/\u200B")}
-      <span className={styles.perWorker}>per worker</span>
-    </th>
-  ));
-}
-
-/** The width of the worker columns is added to the table's own, so none is squeezed. */
-const columnsOf = (workers: readonly Worker[]) =>
-  ({ "--workers": workers.length }) as React.CSSProperties;
-
-interface LinesProps {
-  sheet: Sheet;
-  assigned: Map<string, ResolvedWorkType>;
-  /** The lines the user pointed somewhere else than the rules would. */
-  changed: Record<string, string | null>;
-  keep: (activity: SheetActivity, line: SheetLine) => boolean;
-  filtering: boolean;
-  selectedKey: string;
-  onSelect: (key: string) => void;
-}
-
-interface RowsProps extends LinesProps {
-  workers: readonly Worker[];
-}
-
-const SPAN = 4;
-
-function LinesTable(props: LinesProps) {
-  const { sheet } = props;
-  const { workers } = useWorkers();
-  const rows: React.ReactNode[] = [];
-  for (const group of sheet.groups) {
-    const groupRows = partRowsOf(group, { ...props, workers });
-    if (groupRows.length === 0) continue;
-    rows.push(
-      <tr key={group.id} className={styles.group}>
-        <td colSpan={SPAN} className={`${styles.s1} ${styles.edge}`}>
-          {group.name}
-        </td>
-        <td colSpan={workers.length} />
-      </tr>,
-      ...groupRows,
-    );
-  }
-  return (
-    <div className={list.frame}>
-      <table className={`${list.table} ${styles.table}`} style={columnsOf(workers)}>
-        <colgroup>
-          <col className={styles.refCol} />
-          <col className={styles.descCol} />
-          <col className={styles.unitCol} />
-          <col className={styles.typeCol} />
-          <WorkerCols workers={workers} />
-        </colgroup>
-        <thead>
-          <tr>
-            <th className={styles.s1}>Ref</th>
-            <th className={styles.s2}>Description</th>
-            <th className={styles.s3}>Unit</th>
-            <th className={`${styles.s4} ${styles.edge}`}>Work type</th>
-            <WorkerHeads workers={workers} />
-          </tr>
-        </thead>
-        <tbody>
-          {rows}
-          {rows.length === 0 ? (
-            <EmptyRow span={SPAN + workers.length} title="No line matches" size="small" />
-          ) : null}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function partRowsOf(group: SheetGroup, props: RowsProps): React.ReactNode[] {
-  return group.parts.flatMap((part: SheetPart) => {
-    const activityRows = part.activities.flatMap((activity) => activityRowsOf(activity, props));
-    if (activityRows.length === 0) return [];
-    return [
-      ...(part.name === null
-        ? []
-        : [
-            <tr key={part.id} className={styles.part}>
-              <td colSpan={SPAN} className={`${styles.s1} ${styles.edge}`}>
-                {part.name}
-              </td>
-              <td colSpan={props.workers.length} />
-            </tr>,
-          ]),
-      ...activityRows,
-    ];
-  });
-}
-
-function activityRowsOf(activity: SheetActivity, props: RowsProps): React.ReactNode[] {
-  const { assigned, changed, keep, filtering, selectedKey, onSelect, workers } = props;
-  const lines = activity.lines.filter((l) => (filtering ? keep(activity, l) : true));
-  if (lines.length === 0 || lines.every((l) => l.unit === null)) return [];
-  return [
-    <tr key={activity.id} className={styles.activity}>
-      <td className={`${list.mono} ${styles.s1}`}>{activity.code}</td>
-      <td colSpan={SPAN - 1} className={`${styles.s2} ${styles.edge}`}>
-        {activity.name}
-      </td>
-      <td colSpan={workers.length} />
-    </tr>,
-    ...lines.map((line) => {
-      const key = lineKey(activity, line.id);
-      const type = assigned.get(key);
-      const isHeading = line.unit === null;
-      return (
-        <tr
-          key={`${activity.id}/${line.id}`}
-          className={key === selectedKey ? list.selected : undefined}
-          onClick={isHeading ? undefined : () => onSelect(key)}
-        >
-          <td className={`${list.mono} ${list.muted} ${styles.s1}`}>{line.ref}</td>
-          <td className={`${styles.clipCell} ${styles.s2} ${isHeading ? styles.heading : ""}`}>
-            <ClipName name={line.text} />
-          </td>
-          <td className={`${list.mono} ${styles.s3}`}>
-            {line.unit === null ? "" : unitLabel(line.unit)}
-          </td>
-          {line.unit === null ? (
-            <>
-              <td className={`${styles.s4} ${styles.edge}`} />
-              <td colSpan={workers.length} />
-            </>
-          ) : (
-            <>
-              <td className={`${styles.clipCell} ${styles.s4} ${styles.edge}`}>
-                {type ? (
-                  <ClipName name={type.name} before={key in changed ? changedDot : undefined} />
-                ) : (
-                  <span className={list.muted}>{key in changed ? changedDot : null}Not set</span>
-                )}
-              </td>
-              {workers.map((w) => (
-                <td key={w.id} className={list.num}>
-                  {figure(type?.perWorker[w.id], line.unit!, type?.changed.includes(w.id))}
-                </td>
-              ))}
-            </>
-          )}
-        </tr>
-      );
-    }),
-  ];
-}
-
-interface TypesProps {
-  types: readonly ResolvedWorkType[];
-  usedBy: Map<string, number>;
-  words: string[];
-  selectedId: string;
-  onSelect: (id: string) => void;
-}
-
-function TypesTable({ types, usedBy, words, selectedId, onSelect }: TypesProps) {
-  const { workers } = useWorkers();
-  const shown = types
-    .map((type, index) => ({ type, number: index + 1 }))
-    .filter(({ type }) =>
-      words.every((w) => `${type.name} ${type.note}`.toLowerCase().includes(w)),
-    );
-  return (
-    <div className={list.frame}>
-      <table className={`${list.table} ${styles.workTypes}`} style={columnsOf(workers)}>
-        <colgroup>
-          <col className={styles.noCol} />
-          <col className={styles.typeCol} />
-          <col className={styles.unitCol} />
-          <WorkerCols workers={workers} />
-          <col className={styles.sourceCol} />
-          <col className={styles.usedCol} />
-        </colgroup>
-        <thead>
-          <tr>
-            <th className={styles.t0}>No.</th>
-            <th className={styles.t1}>Name</th>
-            <th className={`${styles.t2} ${styles.edge}`}>Unit</th>
-            <WorkerHeads workers={workers} />
-            <th>Source</th>
-            <th className={list.num}>Used by</th>
-          </tr>
-        </thead>
-        <tbody>
-          {shown.map(({ type: t, number }) => (
-            <tr
-              key={t.id}
-              data-row={t.id}
-              className={t.id === selectedId ? list.selected : undefined}
-              onClick={() => onSelect(t.id)}
-            >
-              <td className={`${list.mono} ${list.muted} ${styles.t0}`}>
-                {String(number).padStart(2, "0")}
-              </td>
-              <td className={`${styles.clipCell} ${styles.t1}`}>
-                <ClipName name={t.name} />
-              </td>
-              <td className={`${list.mono} ${styles.t2} ${styles.edge}`}>{unitLabel(t.unit)}</td>
-              {workers.map((w) => (
-                <td key={w.id} className={list.num}>
-                  {figure(t.perWorker[w.id], t.unit, t.changed.includes(w.id))}
-                </td>
-              ))}
-              <td className={list.muted}>{t.own ? "Your own" : "Typical, low"}</td>
-              <td className={list.num}>{usedBy.get(t.id) ?? 0} lines</td>
-            </tr>
-          ))}
-          {shown.length === 0 ? (
-            <EmptyRow span={5 + workers.length} title="No work type matches" size="small" />
-          ) : null}
-        </tbody>
-      </table>
+      </form>
     </div>
   );
 }

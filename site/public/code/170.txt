@@ -1,209 +1,226 @@
-/* the summary sits in the left block, under the terms: Price and Final balance side by side, then the gap */
-.summary {
-  font-size: var(--type-s);
-}
-
-.pair {
-  display: grid;
-  grid-template-columns: 1.25fr 1fr 1fr;
-  border-top: 1px solid var(--line);
-}
-
-.pair .card + .card {
-  border-top: 0;
-  border-left: 1px solid var(--line);
-}
-
-.summary > .card {
-  border-top: 1px solid var(--line);
-}
-
-.card {
-  padding: var(--space-2) var(--space-4) var(--space-3);
-}
-
-.cardHead {
+.column {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  margin-bottom: var(--space-1);
-}
-
-.cardHead strong {
-  color: var(--text-strong);
-}
-
-.cardFigure {
-  color: var(--accent);
-  font-family: var(--font-mono);
-  font-size: var(--type-m, 15px);
-  font-weight: 700;
-}
-
-.gain {
-  color: var(--typed);
-}
-
-/* the price as one bar: cost, overhead and profit */
-.split {
-  display: flex;
-  height: 12px;
-  margin-bottom: var(--space-2);
-}
-
-.line {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: 18px;
-}
-
-.line .name {
-  flex: 1;
-}
-
-.line .share {
-  width: 52px;
-  color: var(--text-muted);
-  text-align: right;
-}
-
-.swatch {
   flex: none;
-  width: 10px;
-  height: 10px;
-  border-radius: var(--radius);
-}
-
-.amount {
-  font-family: var(--font-mono);
-  text-align: right;
-}
-
-.strong {
-  color: var(--text-strong);
-  font-weight: 700;
-}
-
-.fact {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-3);
-  min-height: 18px;
-  align-items: center;
-}
-
-.fact span:last-child {
-  color: var(--accent);
-  font-weight: 700;
-  text-align: right;
-}
-
-.fact .risk {
-  color: var(--danger-mark);
-}
-
-.holder {
-  position: relative;
-}
-
-/* the row that opens the list is a button that looks like the other rows */
-.factButton {
-  width: 100%;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.factButton:hover span:last-child {
-  text-decoration: underline;
-}
-
-/* every short month with its balance: a flat box over the card, the lowest month in red */
-.popup {
-  position: absolute;
-  top: 100%;
-  right: 0;
-  left: 0;
-  z-index: 5;
-  max-height: 240px;
-  margin: 2px 0 0;
-  padding: var(--space-1) 0;
+  flex-direction: column;
+  min-height: 0;
+  padding: var(--space-4) 18px;
+  border-right: 1px solid var(--line);
   overflow-y: auto;
-  border: 1px solid var(--line-strong);
-  background: var(--panel);
-  list-style: none;
 }
 
-.popup li {
+.column:last-child {
+  border-right: 0;
+}
+
+.column h4 {
+  margin: 0 0 10px;
+  color: var(--text-muted);
+  font-size: var(--type-xs);
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.column h4:not(:first-child) {
+  margin-top: 18px;
+}
+
+.term {
   display: flex;
-  justify-content: space-between;
-  gap: var(--space-3);
-  min-height: 24px;
-  padding: 0 var(--space-3);
-  align-items: center;
-}
-
-.popup li span:last-child {
-  font-family: var(--font-mono);
-}
-
-.popup .lowest {
-  color: var(--danger-mark);
-  font-weight: 700;
-}
-
-/* the most money to carry: the big red figure and the month it happens in */
-.carryFigure {
-  color: var(--danger-mark);
-  font-family: var(--font-mono);
-  font-size: var(--type-xl);
-  line-height: 1.2;
-  margin-top: var(--space-2);
-}
-
-.carryWhen {
-  color: var(--danger-mark);
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: var(--space-2);
+  color: var(--text-muted);
   font-size: var(--type-s);
+}
+
+.term input {
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  font-size: var(--type-l);
+  text-align: right;
+}
+
+.wasTerm {
+  min-height: 14px;
+  color: var(--text-muted);
+  font-size: var(--type-xs);
+  text-align: right;
+}
+
+.problem {
+  margin: 0 0 var(--space-2);
+  color: var(--danger-text);
+  font-size: var(--type-s);
+}
+
+.tape {
+  margin-bottom: 14px;
+  border: 1px solid var(--line);
+}
+
+.tape > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  background: var(--wbs-2);
+  color: var(--text-strong);
+  font-size: var(--type-s);
+  font-weight: 600;
   letter-spacing: 0.12em;
   text-transform: uppercase;
 }
 
-/* the left block fills its height: the summary takes what the terms leave and spreads its content over it */
-.leftColumn {
+.pick label {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-2);
 }
 
-.leftColumn > .summary {
+.pick {
+  letter-spacing: 0;
+  text-transform: none;
+  font-weight: 400;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 26px 1fr 130px 130px;
+  align-items: center;
+  height: 30px;
+  padding: 0 12px;
+  border-top: 1px solid var(--line);
+  font-size: var(--type-m);
+}
+
+.sign {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+
+.value,
+.was {
+  font-family: var(--font-mono);
+  text-align: right;
+}
+
+.value {
+  color: var(--text-strong);
+}
+
+.was {
+  color: var(--text-muted);
+  font-size: var(--type-s);
+  text-decoration: line-through;
+}
+
+.sum {
+  background: var(--row-alt);
+  font-weight: 600;
+}
+
+.moved {
+  background: var(--marker-soft);
+  padding: 2px 6px;
+}
+
+.compare {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  column-gap: 10px;
+}
+
+.compare > b {
+  color: var(--text-muted);
+  font-size: var(--type-xs);
+  font-weight: 400;
+  letter-spacing: 0.14em;
+  text-align: right;
+  text-transform: uppercase;
+}
+
+.compareRow {
+  display: contents;
+}
+
+.compareRow > span {
   display: flex;
-  flex: 1;
-  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  height: 30px;
+  border-bottom: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: var(--type-m);
 }
 
-.pair {
-  flex: 1;
+.compareRow > span:first-child {
+  justify-content: flex-start;
+  font-family: var(--font-sans);
 }
 
-.pair .card {
+.compareRow > .moved {
+  background: none;
+  padding: 0;
+  color: var(--danger-text);
+  font-weight: 700;
+}
+
+.chart {
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.zero {
+  stroke: var(--line-strong);
+}
+
+.lineNow,
+.lineTrial {
+  fill: none;
+  stroke-width: 2;
+}
+
+.lineNow {
+  stroke: var(--text-muted);
+  stroke-dasharray: 5 4;
+}
+
+.lineTrial {
+  stroke: var(--typed);
+}
+
+.low {
+  fill: var(--danger);
+}
+
+.lowText {
+  fill: var(--danger-text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.legend {
   display: flex;
-  flex-direction: column;
-  justify-content: space-between;
+  gap: 18px;
+  margin-top: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--type-s);
 }
 
-.summary > .card {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  justify-content: space-between;
+.legend i {
+  display: inline-block;
+  width: 18px;
+  margin-right: 4px;
+  vertical-align: middle;
 }
 
-/* no gap: the same figure in green */
-.carryFigure.gain,
-.carryWhen.gain {
-  color: var(--typed);
+.keyNow {
+  border-top: 2px dashed var(--text-muted);
+}
+
+.keyTrial {
+  border-top: 2px solid var(--typed);
 }

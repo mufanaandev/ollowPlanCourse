@@ -1,71 +1,147 @@
-.tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--gutter) 0;
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { Button } from "@/web/ui/Button";
+import { ConfirmButton } from "@/web/ui/ConfirmButton";
+import { PROJECT_STATUSES, STATUS_LABELS, type ProjectStatus } from "@/core/project";
+import { SelectField, TextField } from "@/web/ui/fields";
+import list from "@/web/ui/list.module.css";
+import { useSave } from "@/web/ui/useSave";
+
+/** What the panel shows and changes; the sheet is not part of it. */
+export interface ProjectDetails {
+  name: string;
+  client: string;
+  location: string;
+  companyName: string;
+  preparedBy: string;
+  status: ProjectStatus;
 }
 
-/* a phone: one row that slides sideways, so the page starts higher (decision 128) */
-@media (max-width: 599px) {
-  .tabs {
-    position: relative;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-    /* room for the focus ring, which the sliding row would cut */
-    padding-block: var(--space-2) 4px;
-  }
+const STATUS_OPTIONS = PROJECT_STATUSES.map((value) => ({ value, label: STATUS_LABELS[value] }));
 
-  .tabs > * {
-    flex: none;
-  }
+interface Props {
+  details: ProjectDetails;
+  revision: number;
+  /** The project's own address: a rename is a PATCH, a removal a DELETE. */
+  endpoint: string;
+  /** The screen holds changes that are not saved: a rename or removal would lose them. */
+  unsaved: boolean;
+  /** Told while something is typed here and not saved, so the screen can ask before the panel goes. */
+  onDirty: (dirty: boolean) => void;
 }
 
-/* a computer: a narrow strip, the words standing and read from the bottom up (decision 142) */
-@media (min-width: 600px) {
-  .tabs {
-    position: sticky;
-    top: 0;
-    flex-direction: column;
-    flex-wrap: nowrap;
-    align-items: center;
-    width: 44px;
-    max-height: 100dvh;
-    overflow-y: auto;
-    padding: var(--space-2) 0;
-  }
+/** The project itself: its name, client, place and status, and removing it. */
+export function ProjectPanel({ details, revision, endpoint, unsaved, onDirty }: Props) {
+  const router = useRouter();
+  const save = useSave();
+  const [text, setText] = useState(details.name);
+  const [client, setClient] = useState(details.client);
+  const [location, setLocation] = useState(details.location);
+  const [companyName, setCompanyName] = useState(details.companyName);
+  const [preparedBy, setPreparedBy] = useState(details.preparedBy);
+  const [status, setStatus] = useState<string>(details.status);
+  const clean = text.trim();
 
-  .tabs > button,
-  .tabs > a {
-    display: inline-flex;
-    flex: none;
-    justify-content: center;
-    align-items: center;
-    width: 30px;
-    min-height: 0;
-    padding: var(--space-3) 0;
-    white-space: nowrap;
-    writing-mode: vertical-rl;
-    rotate: 180deg;
-  }
-}
+  // only what was changed is sent
+  const changes = {
+    ...(clean !== details.name ? { name: clean } : {}),
+    ...(client.trim() !== details.client ? { client: client.trim() } : {}),
+    ...(location.trim() !== details.location ? { location: location.trim() } : {}),
+    ...(companyName.trim() !== details.companyName ? { companyName: companyName.trim() } : {}),
+    ...(preparedBy.trim() !== details.preparedBy ? { preparedBy: preparedBy.trim() } : {}),
+    ...(status !== details.status ? { status } : {}),
+  };
+  const dirty = Object.keys(changes).length > 0;
+  useEffect(() => {
+    onDirty(dirty);
+    return () => onDirty(false);
+  }, [dirty, onDirty]);
+  const canSave = !unsaved && !save.saving && clean !== "" && dirty;
+  // a refusal of a field goes away as soon as that field is typed in again
+  const edited = (set: (value: string) => void) => (value: string) => {
+    set(value);
+    if (Object.keys(save.errors).length > 0) save.clear();
+  };
 
-/* a window too low for the seven words: less room around each */
-@media (min-width: 600px) and (max-height: 699px) {
-  .tabs {
-    gap: var(--space-1);
-  }
-
-  /* not padding-block: in an upright box that is the left and the right */
-  .tabs > button,
-  .tabs > a {
-    padding: var(--space-2) 0;
-  }
-}
-
-/* a link looks like the button of the page it is next to */
-.link {
-  display: inline-flex;
-  align-items: center;
-  text-decoration: none;
+  return (
+    <div className={list.panel}>
+      <h2 className={list.heading}>Project</h2>
+      <TextField
+        label="Name"
+        value={text}
+        maxLength={120}
+        error={save.errors.name}
+        onChange={edited(setText)}
+      />
+      <TextField
+        label="Client"
+        value={client}
+        maxLength={120}
+        optional
+        error={save.errors.client}
+        onChange={edited(setClient)}
+      />
+      <TextField
+        label="Location"
+        value={location}
+        maxLength={120}
+        optional
+        error={save.errors.location}
+        onChange={edited(setLocation)}
+      />
+      <TextField
+        label="Company name"
+        value={companyName}
+        maxLength={120}
+        optional
+        error={save.errors.companyName}
+        onChange={edited(setCompanyName)}
+      />
+      <TextField
+        label="Prepared by"
+        value={preparedBy}
+        maxLength={120}
+        optional
+        error={save.errors.preparedBy}
+        onChange={edited(setPreparedBy)}
+      />
+      <SelectField
+        label="Status"
+        value={status}
+        options={STATUS_OPTIONS}
+        error={save.errors.status}
+        onChange={edited(setStatus)}
+      />
+      <div className={list.actions}>
+        <Button
+          type="button"
+          primary
+          disabled={!canSave}
+          onClick={() => void save.save(endpoint, "PATCH", { revision, ...changes })}
+        >
+          Save
+        </Button>
+      </div>
+      {unsaved ? <p className={list.muted}>Save or cancel your changes first.</p> : null}
+      {save.message ? (
+        <p className={list.failed} role="alert">
+          {save.message}
+        </p>
+      ) : null}
+      <div className={list.actions}>
+        <ConfirmButton
+          label="Delete project"
+          question="Delete this project and everything in it? This cannot be undone."
+          confirmLabel="Delete"
+          disabled={unsaved || save.saving}
+          onConfirm={async () => {
+            const done = await save.save(endpoint, "DELETE", { revision }, { reload: false });
+            if (done) router.push("/");
+          }}
+        />
+      </div>
+    </div>
+  );
 }

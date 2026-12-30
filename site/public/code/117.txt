@@ -1,6 +1,44 @@
-import { NAVIGATION_EVENT } from "@/web/ui/navigation-event";
+import type { Unit } from "@/core/library";
 
-/** Next calls this when a move to another page starts; the loading line listens. */
-export function onRouterTransitionStart(url: string) {
-  window.dispatchEvent(new CustomEvent(NAVIGATION_EVENT, { detail: url }));
+/** One BOQ row, as in the sheet: Ref, DIV (shown as a trade name), description, Qty, Unit, Rate. A floor's work is its own line with its own quantity. */
+export interface SheetLine {
+  /** Unique inside its activity. */
+  id: string;
+  /** The letter of the line inside its activity. */
+  ref: string;
+  /** Our own name for the kind of work (the sheet's DIV column); may be empty. */
+  trade: string;
+  text: string;
+  qty: number;
+  /** A line with no unit is a heading that the next lines continue. */
+  unit: Unit | null;
+  rateCents: number;
+}
+
+export interface SheetActivity {
+  id: string;
+  /** The Activity ID of the sheet: given once, unique, in steps of one hundred. */
+  code: number;
+  name: string;
+  lines: SheetLine[];
+}
+
+export interface SheetPart {
+  id: string;
+  /** A group may hold its activities directly: that part has no name. */
+  name: string | null;
+  activities: SheetActivity[];
+}
+
+export interface SheetGroup {
+  id: string;
+  name: string;
+  parts: SheetPart[];
+}
+
+/** The work breakdown and the bill of quantities together, as one sheet: group, part, activity, line. */
+export interface Sheet {
+  groups: SheetGroup[];
+  /** The code the next new activity gets; above every code given so far. */
+  nextCode: number;
 }

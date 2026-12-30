@@ -1,58 +1,70 @@
 "use client";
 
-import { useState } from "react";
-import { TextField } from "@/web/ui/fields";
-import { parseDecimal } from "@/core/format";
-import { useInvalidField } from "./invalid";
+import Link from "next/link";
+import { useEffect, useRef } from "react";
+import list from "@/web/ui/list.module.css";
+import styles from "./ProjectTabs.module.css";
+
+export type ProjectTab =
+  "boq" | "resources" | "schedule" | "manpower" | "budget" | "cashflow" | "earned" | "reports";
+
+const TABS: ReadonlyArray<{ tab: ProjectTab; label: string; path: string }> = [
+  { tab: "boq", label: "BOQ", path: "" },
+  { tab: "resources", label: "Resource loading", path: "/resources" },
+  { tab: "schedule", label: "Schedule", path: "/schedule" },
+  { tab: "manpower", label: "Manpower", path: "/manpower" },
+  { tab: "budget", label: "Budget", path: "/budget" },
+  { tab: "cashflow", label: "Cash flow", path: "/cashflow" },
+  { tab: "earned", label: "EVM", path: "/earned" },
+  { tab: "reports", label: "Reports", path: "/reports" },
+];
 
 interface Props {
-  label: string;
-  value: number;
-  onChange: (value: number) => void;
-  /** The range that is accepted, when not every number is. */
-  min?: number;
-  max?: number;
-  /** Only whole numbers. */
-  whole?: boolean;
-  /** How the typed text is read; a plain number when left out. */
-  parse?: (text: string) => number | undefined;
-  /** What a refused value is told, when the range above does not say it. */
-  refusal?: string;
+  projectId: string;
+  active: ProjectTab;
+  /** True while the screen holds changes that are not saved: the other tabs ask for Save or Cancel first. */
+  locked: boolean;
+  onLocked: () => void;
 }
 
-const textOf = (value: number) => (value === 0 ? "" : String(Number(value.toFixed(4))));
+/** The pages of one project: the BOQ, then the pages that are worked out from it. */
+export function ProjectTabs({ projectId, active, locked, onLocked }: Props) {
+  const nav = useRef<HTMLElement>(null);
+  // on a phone the row slides: the open page's tab starts in sight (the window is left where it is)
+  useEffect(() => {
+    const row = nav.current;
+    const here = row?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!row || !here) return;
+    const hidden = here.offsetLeft + here.offsetWidth - row.clientWidth;
+    if (hidden > 0) row.scrollLeft = hidden + here.offsetWidth / 2;
+  }, [active]);
 
-/**
- * A quantity or a count. Empty means zero. The typed text is kept (so "12." can be typed); only a
- * usable number is passed on. Give it a new `key` to show a value changed elsewhere.
- */
-export function QtyField(props: Props) {
-  const { label, value, onChange, min = 0, max, whole, parse = parseDecimal, refusal } = props;
-  const [text, setText] = useState(() => textOf(value));
-  const read = (typed: string) => (typed.trim() === "" ? 0 : parse(typed));
-  const fits = (number: number | undefined): number is number =>
-    number !== undefined &&
-    number >= min &&
-    (max === undefined || number <= max) &&
-    (!whole || Number.isInteger(number));
-  const bad = !fits(read(text));
-  useInvalidField(bad);
-  const range =
-    refusal ??
-    (max === undefined
-      ? "Use a number, 0 or more"
-      : `${whole ? "Whole number, " : ""}${min} to ${max}`);
   return (
-    <TextField
-      label={label}
-      numeric
-      value={text}
-      error={bad ? range : undefined}
-      onChange={(next) => {
-        setText(next);
-        const number = read(next);
-        if (fits(number)) onChange(number);
-      }}
-    />
+    <nav ref={nav} className={styles.tabs} aria-label="Project pages">
+      {TABS.map(({ tab, label, path }) => {
+        const here = tab === active;
+        if (here || locked)
+          return (
+            <button
+              key={tab}
+              type="button"
+              className={list.chip}
+              aria-pressed={here}
+              onClick={here ? undefined : onLocked}
+            >
+              {label}
+            </button>
+          );
+        return (
+          <Link
+            key={tab}
+            className={`${list.chip} ${styles.link}`}
+            href={`/projects/${projectId}${path}`}
+          >
+            {label}
+          </Link>
+        );
+      })}
+    </nav>
   );
 }

@@ -1,134 +1,54 @@
-// The few strokes the flat part of the picture is made of, on a 1456 by 827 sheet.
-export const WIDTH = 1456;
-export const HEIGHT = 827;
+// The top of the page: the name, the line under it all, and the figures at the status date.
+import { actual, BAC, date, earned, money, planned } from "./sample";
+import { COLOR, WIDTH, type Pen } from "./pen";
 
-const LIGHT = {
-  bg: "#f5f7f9",
-  panel: "#fff",
-  stripe: "#f6f8fa",
-  alt: "#eef2f5",
-  line: "#dbe3e8",
-  strong: "#b7c6ce",
-  text: "#2b3b44",
-  ink: "#0d181e",
-  muted: "#5a6d77",
-  accent: "#0b6e8a",
-  accentFill: "#d9eef5",
-  head: "#12708a",
-  headText: "#f2fbfd",
-  plan: "#24465f",
-  part: "#9dc0e6",
-  actual: "#d97a1e",
-  good: "#1e8e4e",
-  bad: "#b3303e",
-  gold: "#d9a400",
-  brandGold: "#f2c14e",
-  badArc: "#efc9cd",
-  goodArc: "#bfe0cc",
-};
-
-// the app's dark tokens (globals.css)
-const DARK: typeof LIGHT = {
-  bg: "#04070a",
-  panel: "#070d12",
-  stripe: "#0b141a",
-  alt: "#0f1c25",
-  line: "#1b2a33",
-  strong: "#2a3f4b",
-  text: "#c9d5dc",
-  ink: "#e8f1f5",
-  muted: "#8499a4",
-  accent: "#27c0e4",
-  accentFill: "#0c2a34",
-  head: "#12708a",
-  headText: "#eaf8fc",
-  plan: "#8fb7d4",
-  part: "#1e4a80",
-  actual: "#d9822b",
-  good: "#3fbf74",
-  bad: "#e8858e",
-  gold: "#f2c230",
-  brandGold: "#f2c14e",
-  badArc: "#4a2228",
-  goodArc: "#173d2a",
-};
-
-/** The colors the next strokes are drawn in. */
-export const COLOR = { ...LIGHT };
-
-export const useColors = (theme: "light" | "dark") => {
-  Object.assign(COLOR, theme === "dark" ? DARK : LIGHT);
-};
-
-export interface Fonts {
-  sans: string;
-  mono: string;
+function brand({ g, box, text }: Pen) {
+  g.fillStyle = COLOR.accent;
+  g.beginPath();
+  g.roundRect(14, 11, 22, 22, 5);
+  g.fill();
+  box(17, 16, 9, 3, "#fff");
+  box(21, 20.5, 9, 3, "#fff");
+  box(25, 25, 8, 3, COLOR.brandGold);
+  text("OLLOW PLAN", 46, 27, { color: COLOR.accent, size: 17, space: 5 });
 }
 
-interface TextStyle {
-  color?: string;
-  size?: number;
-  align?: CanvasTextAlign;
-  weight?: number;
-  mono?: boolean;
-  space?: number;
-  middle?: boolean;
-}
+export function drawHeader(pen: Pen, p: number) {
+  const { box, rim, line, text } = pen;
+  box(0, 0, WIDTH, 84, COLOR.bg);
+  box(0, 0, WIDTH, 44, COLOR.panel);
+  line(0, 44, WIDTH, 44, COLOR.line);
+  brand(pen);
+  ["SCOPE", "TIME", "COST"].forEach((word, i) =>
+    text(word, 630 + i * 98, 28, {
+      color: COLOR.accent,
+      size: 15,
+      align: "center",
+      space: 5,
+    }),
+  );
+  for (const x of [681, 776]) box(x, 14, 1, 17, COLOR.strong);
 
-export function createPen(g: CanvasRenderingContext2D, fonts: Fonts) {
-  const box = (x: number, y: number, w: number, h: number, color: string) => {
-    g.fillStyle = color;
-    g.fillRect(x, y, w, h);
-  };
-  const rim = (x: number, y: number, w: number, h: number, color: string = COLOR.line) => {
-    g.strokeStyle = color;
-    g.lineWidth = 1;
-    g.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
-  };
-  const line = (x1: number, y1: number, x2: number, y2: number, color: string, width = 1) => {
-    g.strokeStyle = color;
-    g.lineWidth = width;
-    g.beginPath();
-    g.moveTo(x1, y1);
-    g.lineTo(x2, y2);
-    g.stroke();
-  };
-  const dot = (x: number, y: number, r: number, color: string) => {
-    g.fillStyle = color;
-    g.beginPath();
-    g.arc(x, y, r, 0, 7);
-    g.fill();
-  };
-  const text = (value: string, x: number, y: number, style: TextStyle = {}) => {
-    const { color = COLOR.text, size = 13, align = "left", weight = 400, space = 0 } = style;
-    g.fillStyle = color;
-    g.font = `${weight} ${size}px ${style.mono ? fonts.mono : fonts.sans}`;
-    g.textAlign = align;
-    g.textBaseline = style.middle ? "middle" : "alphabetic";
-    g.letterSpacing = `${space}px`;
-    g.fillText(value, x, y);
-    g.letterSpacing = "0px";
-  };
-  /** A circle filled clockwise from the top up to `share`. */
-  const ring = (x: number, y: number, r: number, share: number, color: string, width: number) => {
-    const stroke = (to: number, strokeColor: string) => {
-      g.strokeStyle = strokeColor;
-      g.lineWidth = width;
-      g.beginPath();
-      g.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + to * Math.PI * 2);
-      g.stroke();
-    };
-    stroke(1, COLOR.alt);
-    if (share > 0) stroke(share, color);
-  };
-  /** A square panel with the app's teal head. */
-  const panel = (x: number, w: number, title: string) => {
-    box(x, 570, w, 253, COLOR.panel);
-    rim(x, 570, w, 253, COLOR.strong);
-    box(x + 1, 571, w - 2, 24, COLOR.head);
-    text(title, x + 10, 587, { color: COLOR.headText, size: 13, weight: 600, space: 2 });
-  };
-  return { g, box, rim, line, dot, text, ring, panel };
+  const spi = Math.round((earned(p) / Math.max(1, planned(p))) * 100) / 100;
+  const cpi = Math.round((earned(p) / Math.max(1, actual(p))) * 100) / 100;
+  const index = (v: number) => (p ? v.toFixed(2) : "—");
+  const colorOf = (v: number) => (v >= 1 ? COLOR.good : COLOR.bad);
+  const cells: [string, string, string, number][] = [
+    ["BUDGET", money(BAC), COLOR.ink, 233],
+    ["STATUS DATE", date(p), COLOR.ink, 253],
+    ["PLANNED", money(planned(p)), COLOR.plan, 220],
+    ["EARNED", money(earned(p)), COLOR.accent, 220],
+    ["ACTUAL COST", money(actual(p)), COLOR.actual, 244],
+    ["SPI", index(spi), colorOf(spi), 134],
+    ["CPI", index(cpi), colorOf(cpi), 134],
+  ];
+  // the first and the last cell stand on the sides of the 3D picture
+  let x = 0;
+  for (const [label, value, color, width] of cells) {
+    box(x, 50, width, 28, COLOR.panel);
+    rim(x, 50, width, 28);
+    text(label, x + 9, 68, { color: COLOR.muted, size: 11, space: 1.5 });
+    text(value, x + width - 8, 70, { color, size: 16, align: "right", mono: true });
+    x += width + 3;
+  }
 }
-
-export type Pen = ReturnType<typeof createPen>;

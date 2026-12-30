@@ -1,24 +1,370 @@
-import { BUILTIN_SHEET } from "@/core/library/sheet";
-import { activitiesOf, type Sheet } from "@/core/sheet";
-import { assignWorkTypes, lineKey } from "./assign";
+import { workTypeById, type WorkType } from "@/core/library/workTypes";
+import {
+  activitiesOf,
+  GROUND_FLOOR,
+  MAX_MIDDLE_FLOORS,
+  middleFloorName,
+  ROOF_FLOOR,
+  type Sheet,
+  type SheetActivity,
+} from "@/core/sheet";
 
-let ofReadySheet: ReturnType<typeof assignWorkTypes> | undefined;
+const FLOOR_NAMES = [
+  GROUND_FLOOR,
+  ROOF_FLOOR,
+  ...Array.from({ length: MAX_MIDDLE_FLOORS }, (_, i) => middleFloorName(i + 1)),
+];
+const FLOOR_PREFIX = new RegExp(`^(${FLOOR_NAMES.join("|")}) `, "i");
 
-/**
- * The work type id every line starts with, by line key: what the rules read from its names. A line
- * of the ready sheet whose names the user changed keeps the one it had there.
- * Called on the server only: it carries the whole ready sheet, which a browser does not need.
- */
-export function defaultWorkTypes(sheet: Sheet): Record<string, string> {
-  ofReadySheet ??= assignWorkTypes(BUILTIN_SHEET);
-  const byNames = assignWorkTypes(sheet);
-  const found: Record<string, string> = {};
-  for (const activity of activitiesOf(sheet))
+/** The activity name without its floor, so the same activity on every floor gets the same rule. */
+const withoutFloor = (name: string) => name.replace(FLOOR_PREFIX, "");
+
+interface Rule {
+  activity: RegExp;
+  text: RegExp;
+  workType: string;
+}
+
+/** Which work type a line takes: by the activity (without its floor) and the line text; the first match wins. */
+const RULES: readonly Rule[] = [
+  {
+    activity: /^excavation$/i,
+    text: /^excavate (pits|trenches|for raft)/i,
+    workType: "excavation-by-labour",
+  },
+  { activity: /^excavation$/i, text: /^cart away/i, workType: "cart-away-soil" },
+  { activity: /^excavation$/i, text: /^trim and compact/i, workType: "trim-bottom" },
+  { activity: /^backfilling$/i, text: /^backfill around/i, workType: "backfill-soil" },
+  { activity: /^backfilling$/i, text: /^granular fill/i, workType: "backfill-granular" },
+  { activity: /^backfilling$/i, text: /^anti-termite/i, workType: "termite-treatment" },
+  { activity: /^blinding concrete$/i, text: /under raft/i, workType: "pc-under-mat" },
+  {
+    activity: /^blinding concrete$/i,
+    text: /^blinding concrete under/i,
+    workType: "pc-under-footing",
+  },
+  { activity: /^footings$/i, text: /^pad footings/i, workType: "rc-isolated-footing" },
+  { activity: /^footings$/i, text: /^raft/i, workType: "rc-mat" },
+  {
+    activity: /^column starters$/i,
+    text: /^(column necks|lift and stair core walls|water tank walls)/i,
+    workType: "rc-column-neck",
+  },
+  { activity: /^ground beams$/i, text: /^ground beams/i, workType: "rc-grade-beam" },
+  { activity: /^ground slab$/i, text: /^ground slab/i, workType: "rc-slab-on-grade" },
+  { activity: /^ground slab$/i, text: /tank, top slab/i, workType: "rc-tank-top-slab" },
+  { activity: /^ground slab$/i, text: /tank, walls/i, workType: "rc-column-neck" },
+  { activity: /^waterproofing .*$/i, text: /^bitumen/i, workType: "bitumen-coating" },
+  { activity: /^waterproofing .*$/i, text: /^polyethylene/i, workType: "vapor-barrier" },
+  {
+    activity: /^columns$/i,
+    text: /^(reinforced concrete columns|shear and lift core walls)$/i,
+    workType: "rc-column",
+  },
+  { activity: /^slabs and stairs$/i, text: /^solid slabs/i, workType: "rc-slab" },
+  { activity: /^slabs and stairs$/i, text: /^hollow-block/i, workType: "rc-slab-area" },
+  { activity: /^slabs and stairs$/i, text: /^(beams|staircases)/i, workType: "rc-beam-stair" },
+  { activity: /^block walls$/i, text: /^hollow block wall/i, workType: "block-wall-hollow" },
+  { activity: /^block walls$/i, text: /^solid block wall/i, workType: "block-wall-solid" },
+  { activity: /^block walls$/i, text: /^lintels/i, workType: "lintel" },
+  { activity: /^plastering$/i, text: /internal walls/i, workType: "plaster-wall-int" },
+  {
+    activity: /^plastering$/i,
+    text: /external walls, 20 mm, scratched/i,
+    workType: "plaster-wall-ext",
+  },
+  {
+    activity: /^plastering$/i,
+    text: /decorative finish|openings/i,
+    workType: "plaster-decorative",
+  },
+  { activity: /^plastering$/i, text: /ceilings|soffits/i, workType: "plaster-ceiling" },
+  { activity: /^plastering$/i, text: /beams|columns/i, workType: "plaster-column-beam" },
+  { activity: /^plastering$/i, text: /cornices/i, workType: "plaster-cornice" },
+  { activity: /^plastering$/i, text: /^metal lath/i, workType: "metal-lath" },
+  { activity: /^plastering$/i, text: /^waterproof plaster/i, workType: "plaster-waterproof" },
+  {
+    activity: /^floor and wall finishes$/i,
+    text: /^(floor tiles|non-slip)/i,
+    workType: "tile-ceramic-floor",
+  },
+  { activity: /^floor and wall finishes$/i, text: /^wall tiles/i, workType: "tile-ceramic-wall" },
+  {
+    activity: /^floor and wall finishes$/i,
+    text: /skirting, (imported|local)|^terrazzo skirting/i,
+    workType: "tile-base",
+  },
+  {
+    activity: /^floor and wall finishes$/i,
+    text: /^terrazzo (floor|tiles)/i,
+    workType: "tile-terrazzo-floor",
+  },
+  {
+    activity: /^floor and wall finishes$/i,
+    text: /^marble (floor|ramp)/i,
+    workType: "marble-floor",
+  },
+  {
+    activity: /^floor and wall finishes$/i,
+    text: /^marble (stair|skirting|door)|^stone base/i,
+    workType: "marble-linear",
+  },
+  {
+    activity: /^floor and wall finishes$/i,
+    text: /^marble (wall|cladding)/i,
+    workType: "marble-wall",
+  },
+  {
+    activity: /^floor and wall finishes$/i,
+    text: /^suspended acoustic/i,
+    workType: "ceiling-acoustic-grid",
+  },
+  { activity: /^floor and wall finishes$/i, text: /^gypsum board/i, workType: "gypsum-ceiling" },
+  { activity: /^painting$/i, text: /^acrylic/i, workType: "paint-emulsion" },
+  { activity: /^painting$/i, text: /^weather/i, workType: "paint-exterior" },
+  { activity: /^painting$/i, text: /^oil paint/i, workType: "paint-oil" },
+  { activity: /^painting$/i, text: /^sealer/i, workType: "paint-sealer" },
+  { activity: /^painting$/i, text: /^putty/i, workType: "putty-skim" },
+  { activity: /^metalwork$/i, text: /^steel access ladder/i, workType: "metal-ladder" },
+  { activity: /^metalwork$/i, text: /^floor access hatch/i, workType: "metal-hatch" },
+  { activity: /^metalwork$/i, text: /^steel (balustrade|railing)/i, workType: "metal-balustrade" },
+  { activity: /^metalwork$/i, text: /^steel canopy/i, workType: "metal-canopy" },
+  { activity: /^metalwork$/i, text: /^steel window grille/i, workType: "metal-grille" },
+  { activity: /^doors and windows$/i, text: /roller shutter/i, workType: "roller-shutter" },
+  { activity: /^doors and windows$/i, text: /door/i, workType: "door-install" },
+  { activity: /^doors and windows$/i, text: /shopfront/i, workType: "glazing-shopfront" },
+  { activity: /^doors and windows$/i, text: /^mosquito/i, workType: "mosquito-screen" },
+  { activity: /^doors and windows$/i, text: /window|louvre/i, workType: "window-install" },
+  {
+    activity: /^electrical rough-in$/i,
+    text: /^pvc conduit (20|25|32) mm/i,
+    workType: "conduit-pvc-small",
+  },
+  { activity: /^electrical rough-in$/i, text: /^pvc conduit 50/i, workType: "conduit-pvc-large" },
+  { activity: /^electrical rough-in$/i, text: /^pvc conduit 100/i, workType: "conduit-pvc-100" },
+  { activity: /^electrical rough-in$/i, text: /^steel conduit/i, workType: "conduit-steel" },
+  { activity: /^electrical rough-in$/i, text: /cable tray 100/i, workType: "tray-150" },
+  { activity: /^electrical rough-in$/i, text: /cable tray 300/i, workType: "tray-300" },
+  { activity: /^electrical rough-in$/i, text: /^wire (1\.5|2\.5)/i, workType: "wire-small" },
+  { activity: /^electrical rough-in$/i, text: /^wire 4/i, workType: "wire-heavy" },
+  {
+    activity: /^electrical rough-in$/i,
+    text: /^armoured cable, 4 core 16/i,
+    workType: "cable-4c-16",
+  },
+  {
+    activity: /^electrical rough-in$/i,
+    text: /^armoured cable, 4 core 50/i,
+    workType: "cable-4c-50",
+  },
+  { activity: /^electrical rough-in$/i, text: /^junction/i, workType: "box-wiring" },
+  { activity: /^electrical rough-in$/i, text: /^floor box/i, workType: "box-floor" },
+  {
+    activity: /^electrical rough-in$/i,
+    text: /^distribution board enclosure/i,
+    workType: "panel-branch",
+  },
+  {
+    activity: /^electrical rough-in$/i,
+    text: /^main distribution board/i,
+    workType: "panel-distribution",
+  },
+  { activity: /^electrical rough-in$/i, text: /^earth rod/i, workType: "earth-rod" },
+  { activity: /^electrical rough-in$/i, text: /^earth wire/i, workType: "cable-1c-to-50" },
+  {
+    activity: /^electrical rough-in$/i,
+    text: /^(data cable|tv and satellite cable)/i,
+    workType: "cable-low-voltage",
+  },
+  { activity: /^electrical rough-in$/i, text: /^cable pull pit/i, workType: "pull-pit" },
+  {
+    activity: /^electrical fittings$/i,
+    text: /^(light switch, 1 gang|two-way)/i,
+    workType: "switch-1gang",
+  },
+  { activity: /^electrical fittings$/i, text: /^light switch, 2 gang/i, workType: "switch-2gang" },
+  { activity: /^electrical fittings$/i, text: /^socket 13 a/i, workType: "socket-standard" },
+  { activity: /^electrical fittings$/i, text: /^cooker outlet/i, workType: "socket-cooker" },
+  {
+    activity: /^electrical fittings$/i,
+    text: /^water heater outlet/i,
+    workType: "switch-dp-light",
+  },
+  {
+    activity: /^electrical fittings$/i,
+    text: /^air conditioner outlet/i,
+    workType: "switch-dp-45",
+  },
+  {
+    activity: /^electrical fittings$/i,
+    text: /^(data socket|tv and satellite socket|telephone socket)/i,
+    workType: "outlet-low-voltage",
+  },
+  {
+    activity: /^electrical fittings$/i,
+    text: /^emergency light/i,
+    workType: "light-fitting-battery",
+  },
+  {
+    activity: /^electrical fittings$/i,
+    text: /^(led |wall light|illuminated exit)/i,
+    workType: "light-fitting",
+  },
+  {
+    activity: /^electrical fittings$/i,
+    text: /^(ceiling fan|extractor fan)/i,
+    workType: "fan-ceiling",
+  },
+  {
+    activity: /^electrical fittings$/i,
+    text: /^distribution board 12 way/i,
+    workType: "panel-branch",
+  },
+  {
+    activity: /^electrical fittings$/i,
+    text: /^(circuit breaker, single|residual current)/i,
+    workType: "breaker",
+  },
+  { activity: /^electrical fittings$/i, text: /^circuit breaker, 3 pole/i, workType: "breaker-3p" },
+  { activity: /^electrical fittings$/i, text: /^(doorbell|video door)/i, workType: "bell-unit" },
+  {
+    activity: /^electrical fittings$/i,
+    text: /^automatic changeover/i,
+    workType: "disconnect-100",
+  },
+  { activity: /^mechanical rough-in$/i, text: /^ppr water pipe 20/i, workType: "pipe-pvc-20" },
+  { activity: /^mechanical rough-in$/i, text: /^ppr water pipe 25/i, workType: "pipe-pvc-25" },
+  { activity: /^mechanical rough-in$/i, text: /^ppr water pipe 32/i, workType: "pipe-pvc-40" },
+  { activity: /^mechanical rough-in$/i, text: /^ppr water pipe 50/i, workType: "pipe-pvc-50" },
+  { activity: /^mechanical rough-in$/i, text: /^ppr water pipe 63/i, workType: "pipe-pvc-65" },
+  {
+    activity: /^mechanical rough-in$/i,
+    text: /^upvc (drain|vent) pipe 50/i,
+    workType: "pipe-pvc-50",
+  },
+  { activity: /^mechanical rough-in$/i, text: /^upvc drain pipe 75/i, workType: "pipe-pvc-80" },
+  {
+    activity: /^mechanical rough-in$/i,
+    text: /^upvc (drain|rainwater) pipe 110/i,
+    workType: "pipe-pvc-110",
+  },
+  { activity: /^mechanical rough-in$/i, text: /^upvc drain pipe 160/i, workType: "pipe-pvc-160" },
+  { activity: /^mechanical rough-in$/i, text: /^floor drain/i, workType: "floor-drain" },
+  {
+    activity: /^mechanical rough-in$/i,
+    text: /^inspection chamber/i,
+    workType: "inspection-chamber",
+  },
+  { activity: /^mechanical rough-in$/i, text: /^gate valve 25/i, workType: "valve-25" },
+  { activity: /^mechanical rough-in$/i, text: /^gate valve 50/i, workType: "valve-50" },
+  { activity: /^mechanical rough-in$/i, text: /^insulation/i, workType: "pipe-insulation" },
+  { activity: /^mechanical rough-in$/i, text: /^roof water tank/i, workType: "tank-install" },
+  {
+    activity: /^mechanical rough-in$/i,
+    text: /^copper refrigerant/i,
+    workType: "pipe-refrigerant",
+  },
+  { activity: /^mechanical rough-in$/i, text: /^ac condensate/i, workType: "pipe-pvc-20" },
+  {
+    activity: /^mechanical rough-in$/i,
+    text: /^galvanised ventilation duct/i,
+    workType: "duct-galvanised",
+  },
+  { activity: /^mechanical rough-in$/i, text: /^pipe sleeves/i, workType: "pipe-sleeve" },
+  { activity: /^mechanical fittings$/i, text: /^water closet/i, workType: "wc" },
+  { activity: /^mechanical fittings$/i, text: /^wash basin/i, workType: "lavatory" },
+  { activity: /^mechanical fittings$/i, text: /^shower/i, workType: "shower-head" },
+  { activity: /^mechanical fittings$/i, text: /^bathtub/i, workType: "bathtub" },
+  { activity: /^mechanical fittings$/i, text: /^bidet/i, workType: "bidet" },
+  { activity: /^mechanical fittings$/i, text: /^kitchen sink/i, workType: "sink-kitchen" },
+  { activity: /^mechanical fittings$/i, text: /^urinal/i, workType: "urinal" },
+  { activity: /^mechanical fittings$/i, text: /^electric water heater/i, workType: "water-heater" },
+  {
+    activity: /^mechanical fittings$/i,
+    text: /^solar water heater/i,
+    workType: "water-heater-solar",
+  },
+  { activity: /^mechanical fittings$/i, text: /^booster pump/i, workType: "pump-booster" },
+  { activity: /^mechanical fittings$/i, text: /^submersible pump/i, workType: "pump-submersible" },
+  { activity: /^mechanical fittings$/i, text: /^split ac/i, workType: "ac-room" },
+  { activity: /^mechanical fittings$/i, text: /^inline exhaust/i, workType: "fan-axial" },
+  { activity: /^mechanical fittings$/i, text: /^garden tap/i, workType: "hose-bib" },
+  { activity: /^mechanical fittings$/i, text: /^angle valve/i, workType: "fixture-fittings" },
+  {
+    activity: /^fire protection rough-in$/i,
+    text: /^black steel fire pipe 50/i,
+    workType: "steel-pipe-50",
+  },
+  {
+    activity: /^fire protection rough-in$/i,
+    text: /^black steel fire pipe 100/i,
+    workType: "steel-pipe-100",
+  },
+  {
+    activity: /^fire protection rough-in$/i,
+    text: /^black steel fire riser 150/i,
+    workType: "steel-pipe-150",
+  },
+  {
+    activity: /^fire protection rough-in$/i,
+    text: /^sprinkler pipe 25/i,
+    workType: "steel-pipe-25",
+  },
+  {
+    activity: /^fire protection rough-in$/i,
+    text: /^fire alarm cable/i,
+    workType: "cable-low-voltage",
+  },
+  {
+    activity: /^fire protection rough-in$/i,
+    text: /^conduit for fire alarm/i,
+    workType: "conduit-pvc-small",
+  },
+  { activity: /^fire protection rough-in$/i, text: /^pipe supports/i, workType: "pipe-support" },
+  {
+    activity: /^fire protection fittings$/i,
+    text: /^smoke detector/i,
+    workType: "fire-smoke-detector",
+  },
+  {
+    activity: /^fire protection fittings$/i,
+    text: /^(heat detector|manual call point|alarm sounder)/i,
+    workType: "fire-alarm-device",
+  },
+  {
+    activity: /^fire protection fittings$/i,
+    text: /^fire alarm control panel/i,
+    workType: "fire-panel",
+  },
+  {
+    activity: /^fire protection fittings$/i,
+    text: /^fire hose cabinet/i,
+    workType: "fire-hose-cabinet",
+  },
+  {
+    activity: /^fire protection fittings$/i,
+    text: /^(landing valve|fire brigade inlet)/i,
+    workType: "fire-connection",
+  },
+  { activity: /^fire protection fittings$/i, text: /^sprinkler head/i, workType: "sprinkler-head" },
+  { activity: /^fire protection fittings$/i, text: /extinguisher/i, workType: "fire-extinguisher" },
+  { activity: /^fire protection fittings$/i, text: /^fire pump set/i, workType: "pump-fire" },
+  { activity: /^lift installation$/i, text: /^passenger lift/i, workType: "elevator-passenger" },
+];
+
+/** The work type id of every line that has one, by `activityId/lineId`. Lines with none are absent. */
+export function assignWorkTypes(sheet: Sheet): Map<string, WorkType> {
+  const found = new Map<string, WorkType>();
+  for (const activity of activitiesOf(sheet)) {
+    const name = withoutFloor(activity.name);
     for (const line of activity.lines) {
-      const key = lineKey(activity, line.id);
-      const ready = ofReadySheet.get(key);
-      const type = byNames.get(key) ?? (ready?.unit === line.unit ? ready : undefined);
-      if (type) found[key] = type.id;
+      if (line.unit === null) continue;
+      const rule = RULES.find((r) => r.activity.test(name) && r.text.test(line.text));
+      const type = rule ? workTypeById(rule.workType) : undefined;
+      if (type && type.unit === line.unit) found.set(lineKey(activity, line.id), type);
     }
+  }
   return found;
 }
+
+export const lineKey = (activity: SheetActivity, lineId: string) => `${activity.id}/${lineId}`;

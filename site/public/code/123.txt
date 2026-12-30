@@ -1,10 +1,67 @@
 import "server-only";
+import { ObjectId } from "mongodb";
+import { getDb, usersOf } from "./db";
+import { sessionUserId } from "./sessions";
+
+export type Permission =
+  | "account:self"
+  | "projects:read"
+  | "projects:write"
+  | "library:write"
+  | "productivity:write"
+  | "settings:write";
+
+export type Role = "owner" | "student";
+
+export interface SessionUser {
+  id: string;
+  role: Role;
+  /** An owner who has not yet set up the second factor may only set it up or sign out. */
+  mustSetUp: boolean;
+}
+
+export class AuthError extends Error {
+  constructor(readonly status: 401 | 403) {
+    super(status === 401 ? "unauthenticated" : "forbidden");
+  }
+}
+
+// every record is read by its user's id, so both roles work only on their own data
+const OWN_DATA: readonly Permission[] = [
+  "account:self",
+  "projects:read",
+  "projects:write",
+  "library:write",
+  "productivity:write",
+  "settings:write",
+];
+const PERMISSIONS: Record<Role, readonly Permission[]> = { owner: OWN_DATA, student: OWN_DATA };
+
+/** Development only, for trying screens: DEV_SKIP_LOGIN=1 signs in the old local user. */
+function devUser(): SessionUser | null {
+  if (process.env.NODE_ENV === "production" || process.env.DEV_SKIP_LOGIN !== "1") return null;
+  return { id: "local", role: "owner", mustSetUp: false };
+}
 
 /**
- * The caller's address, for the login limits. It is believed only when a proxy of ours sets it
- * (TRUST_PROXY=1, Nginx `real_ip`); otherwise a caller could write any address, so it is unknown (null).
+ * The one place that says who is calling. Every entry point calls it first. The user and the role
+ * are read from the database on every request.
  */
-export function clientIp(request: Request): string | null {
-  if (process.env.TRUST_PROXY !== "1") return null;
-  return request.headers.get("x-real-ip")?.slice(0, 64) || null;
+export async function requireUser(token: string | undefined): Promise<SessionUser> {
+  if (token) {
+    const id = await sessionUserId(token);
+    if (id && ObjectId.isValid(id)) {
+      const user = await usersOf(await getDb()).findOne({ _id: new ObjectId(id) });
+      if (user) return { id, role: user.role, mustSetUp: user.role === "owner" && !user.totp };
+    }
+  }
+  const dev = devUser();
+  if (dev) return dev;
+  throw new AuthError(401);
+}
+
+export function authorize(user: SessionUser, permission: Permission): void {
+  // an unknown role has no permissions
+  if (!PERMISSIONS[user.role]?.includes(permission)) throw new AuthError(403);
+  if (user.mustSetUp && permission !== "account:self") throw new AuthError(403);
 }

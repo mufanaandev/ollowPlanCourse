@@ -1,47 +1,142 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useEffect, useRef } from "react";
-import { askLeave } from "@/web/ui/Ask";
-import { Button } from "@/web/ui/Button";
-import { hasUnsaved } from "@/web/ui/useUnsavedGuard";
-import styles from "./noQuantities.module.css";
+import { createContext, type KeyboardEvent, useContext, useEffect, useRef, useState } from "react";
+import { afterClick } from "@/web/ui/afterClick";
+import styles from "./schedule.module.css";
 
-/** Says why Recommend had nothing to work from, and takes the user to where quantities are typed. */
-export function NoQuantities(props: { projectId: string; onClose: () => void }) {
-  const router = useRouter();
-  const box = useRef<HTMLDialogElement>(null);
+/** Says on the screen why a typed number was not kept; null takes the words away. */
+export const Refusals = createContext<(why: string | null) => void>(() => {});
 
+interface Props {
+  value: number | null;
+  min: number;
+  max: number;
+  /** An empty box gives null (a duration cleared); without it an empty box is refused. */
+  allowEmpty?: boolean;
+  label: string;
+  onCommit: (value: number | null) => void;
+  /** Enter, Tab and the arrows ask for the box under or over this one; true when the focus moved. */
+  onStep?: (step: "down" | "up") => boolean;
+  /** The place of the box in its column, so the next box can be found. */
+  slot?: string;
+  /** A class that rings the box: who filled the number. */
+  ring?: string;
+  /** A faint number shown while the box is empty. */
+  hint?: number;
+  /** Called when the box is left with a text that is not accepted (it goes back to the old number). */
+  onReject?: () => void;
+}
+
+/** The whole number in a text, or null for an empty text, or undefined when it is not a number in range. */
+export function parseWhole(text: string, min: number, max: number): number | null | undefined {
+  const t = text.trim();
+  if (t === "") return null;
+  if (!/^-?\d{1,5}$/.test(t)) return undefined;
+  const n = Number(t);
+  return n >= min && n <= max ? n : undefined;
+}
+
+/**
+ * A small box for a whole number. It keeps what is typed while the box is open and gives it to the
+ * screen when it is left; Enter and the arrows keep it and move on, Escape puts the old number back.
+ */
+export function IntBox({
+  value,
+  min,
+  max,
+  allowEmpty,
+  label,
+  onCommit,
+  onStep,
+  slot,
+  ring,
+  hint,
+  onReject,
+}: Props) {
+  const shown = value === null ? "" : String(value);
+  // what is being typed; null while the box shows the number of the screen
+  const [draft, setDraft] = useState<string | null>(null);
+  const [bad, setBad] = useState(false);
+  // a refused number: the box goes back to the old number and stays red for a moment, with the range as its hint
+  const [refused, setRefused] = useState(false);
   useEffect(() => {
-    if (!box.current?.open) box.current?.showModal();
-  }, []);
+    if (!refused) return;
+    const timer = setTimeout(() => setRefused(false), 3000);
+    return () => clearTimeout(timer);
+  }, [refused]);
+  const text = draft ?? shown;
+  const refuse = useContext(Refusals);
+  const why = `${label}: a whole number from ${min} to ${max}`;
+  // Escape leaves the box, and leaving must not keep what was typed
+  const escaped = useRef(false);
+  const setText = (next: string) => {
+    setDraft(next);
+    refuse(null);
+  };
+  const settle = () => {
+    setDraft(null);
+    setBad(false);
+  };
 
-  async function openBoq() {
-    props.onClose();
-    if (hasUnsaved() && !(await askLeave())) return;
-    router.push(`/projects/${props.projectId}`);
-  }
+  const commit = (): boolean => {
+    const parsed = parseWhole(text, min, max);
+    if (parsed === undefined || (parsed === null && !allowEmpty)) {
+      setBad(true);
+      return false;
+    }
+    settle();
+    if (parsed !== value) onCommit(parsed);
+    return true;
+  };
+
+  /** A key that keeps the number: a refused one is said at once. */
+  const keep = (): boolean => {
+    const kept = commit();
+    if (!kept) refuse(why);
+    return kept;
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Escape") {
+      escaped.current = true;
+      settle();
+      refuse(null);
+      e.currentTarget.blur();
+    } else if (e.key === "Tab" && onStep) {
+      // Tab goes to the box of the next activity, Shift+Tab to the one before; at the end it leaves as usual
+      if (!keep()) e.preventDefault();
+      else if (onStep(e.shiftKey ? "up" : "down")) e.preventDefault();
+    } else if (e.key === "Enter" || e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (keep()) onStep?.(e.key === "ArrowUp" ? "up" : "down");
+    }
+  };
 
   return (
-    <dialog
-      ref={box}
-      className={styles.box}
-      aria-labelledby="no-quantities"
-      onClose={props.onClose}
-    >
-      <span className={styles.icon} aria-hidden="true">
-        i
-      </span>
-      <h2 id="no-quantities">Nothing to recommend yet</h2>
-      <p>Enter the quantities in the BOQ first.</p>
-      <div className={styles.actions}>
-        <Button type="button" autoFocus onClick={props.onClose}>
-          Close
-        </Button>
-        <Button type="button" primary onClick={() => void openBoq()}>
-          Open BOQ
-        </Button>
-      </div>
-    </dialog>
+    <input
+      className={ring ? `${styles.box} ${ring}` : styles.box}
+      placeholder={hint === undefined ? undefined : String(hint)}
+      inputMode="numeric"
+      aria-label={label}
+      aria-invalid={bad || refused || undefined}
+      title={refused ? `A whole number from ${min} to ${max}` : undefined}
+      data-slot={slot}
+      value={text}
+      onFocus={(e) => e.currentTarget.select()}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => {
+        if (escaped.current) {
+          escaped.current = false;
+          return;
+        }
+        if (!commit()) {
+          settle();
+          setRefused(true);
+          onReject?.();
+          afterClick(() => refuse(why));
+        }
+      }}
+      onKeyDown={onKeyDown}
+    />
   );
 }

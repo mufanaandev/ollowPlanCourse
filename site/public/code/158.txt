@@ -1,78 +1,126 @@
-.card {
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+  align-content: start;
+  padding: var(--space-2) var(--gutter) var(--space-4);
+  overflow-y: auto;
+}
+
+/* the action stands at the foot of its card, so the buttons of two cards are on one line */
+.fillForm {
+  flex: 1;
+}
+
+.fillForm > button:first-of-type {
+  margin-top: auto;
+}
+
+.rules {
   display: flex;
-  flex-direction: column;
-  min-width: 0;
-  border: 1px solid var(--line);
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  color: var(--text-muted);
+  font-size: var(--type-m);
+}
+
+.badge {
+  padding: 0 var(--space-2);
   border-radius: var(--radius);
   background: var(--panel);
+  color: var(--text);
 }
 
-.title {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  min-height: 34px;
-  padding: 0 var(--space-2) 0 var(--space-3);
-  border-bottom: 1px solid var(--line);
-  background: var(--accent-fill);
-  color: var(--text-strong);
-}
-
-/* inside a card one blue thing is enough: its tables have plain titles */
-.card .body thead th {
-  background: var(--panel);
-  color: var(--text-muted);
-  border-bottom: 1px solid var(--line-strong);
-}
-
-/* the actions of a card are as wide as their words, at the right */
-.body > button,
-.body form > button,
-.body form > div > button {
-  align-self: flex-end;
-  min-width: 190px;
-}
-
-.body button:disabled {
-  border-color: var(--line);
-  background: var(--row-alt);
-  color: var(--text-muted);
-  opacity: 1;
-}
-
-.title h2 {
+.steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-1);
   margin: 0;
-  font-size: var(--type-m);
+  padding: 0;
+  list-style: none;
+}
+
+.steps li {
+  padding: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--text-muted);
+  font-size: var(--type-s);
   letter-spacing: 0.1em;
   text-transform: uppercase;
 }
 
-.body {
+.steps li[aria-current="step"] {
+  border-color: var(--accent);
+  background: var(--accent-fill);
+  color: var(--text-strong);
+}
+
+.scan {
   display: flex;
   flex: 1;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-3);
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: var(--space-4);
 }
 
-.status {
+.scan > div {
+  flex: 1 1 240px;
+}
+
+/* a scanner needs the dark marks on white, in either theme */
+.qr {
+  align-self: flex-start;
+  width: 220px;
+  height: 220px;
+  border: 1px solid var(--line);
+  background: white;
+}
+
+.secret,
+.codes {
+  font-family: var(--font-mono);
+}
+
+.secret {
+  margin: 0;
+  padding: var(--space-2);
+  border: 1px dashed var(--line-strong);
+  overflow-wrap: anywhere;
+}
+
+.codes {
+  columns: 2;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* the administrator's page stays still: the cards share the height */
+@media (min-width: 900px) {
+  .fill {
+    flex: 1;
+    min-height: 0;
+    grid-auto-rows: minmax(0, 1fr);
+    align-content: stretch;
+    overflow: hidden;
+  }
+}
+
+@media (max-width: 899px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.link {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
+  justify-content: center;
+  text-decoration: none;
 }
 
-.status::before {
-  content: "";
-  width: 8px;
-  height: 8px;
-  background: var(--tone, var(--typed));
-}
-
-.warn {
-  --tone: var(--warn);
-}
-
-.bad {
-  --tone: var(--danger);
+a.link {
+  align-self: flex-end;
+  min-width: 190px;
 }

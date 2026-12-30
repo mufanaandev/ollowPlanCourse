@@ -1,4 +1,242 @@
-export * from "./types";
-export * from "./ops";
-export * from "./floors";
-export * from "./search";
+import { CODE_STEP, idFromName, activitiesOf } from "./ops";
+import type { Sheet, SheetActivity, SheetGroup, SheetPart } from "./types";
+
+/** The two floors every building has; a user never counts them, only the floors between. */
+export const GROUND_FLOOR = "Ground floor";
+export const ROOF_FLOOR = "Roof floor";
+
+const ORDINALS = [
+  "First",
+  "Second",
+  "Third",
+  "Fourth",
+  "Fifth",
+  "Sixth",
+  "Seventh",
+  "Eighth",
+  "Ninth",
+  "Tenth",
+  "Eleventh",
+  "Twelfth",
+  "Thirteenth",
+  "Fourteenth",
+  "Fifteenth",
+  "Sixteenth",
+  "Seventeenth",
+  "Eighteenth",
+  "Nineteenth",
+  "Twentieth",
+  "Twenty-first",
+  "Twenty-second",
+  "Twenty-third",
+  "Twenty-fourth",
+  "Twenty-fifth",
+  "Twenty-sixth",
+  "Twenty-seventh",
+  "Twenty-eighth",
+  "Twenty-ninth",
+  "Thirtieth",
+] as const;
+
+/** The most floors between Ground and Roof: a sheet holds at most 200 parts, six groups use one per floor. */
+export const MAX_MIDDLE_FLOORS = ORDINALS.length;
+
+/** "First floor", "Second floor", ... for the floor number n (1 is the first above the ground). */
+export function middleFloorName(n: number): string {
+  const word = ORDINALS[n - 1];
+  if (word === undefined) throw new RangeError("No such floor");
+  return `${word} floor`;
+}
+
+/** The names of the floors from the ground up, for a line of text: "Ground floor, First floor to Eighth floor, Roof floor". */
+export function floorsText(middleFloors: number): string {
+  if (middleFloors <= 0) return `${GROUND_FLOOR}, ${ROOF_FLOOR}`;
+  const middle =
+    middleFloors === 1
+      ? middleFloorName(1)
+      : `${middleFloorName(1)} to ${middleFloorName(middleFloors)}`;
+  return `${GROUND_FLOOR}, ${middle}, ${ROOF_FLOOR}`;
+}
+
+/** "G + 7": the Ground floor and the floors above it. The Roof is not counted: it comes with the building. */
+export function groundPlus(floorsAbove: number): string {
+  return floorsAbove <= 0 ? "G" : `G + ${floorsAbove}`;
+}
+
+/** What "G + 7" means, in words, for the New project form. */
+export function groundPlusSentence(floorsAbove: number): string {
+  const above =
+    floorsAbove <= 0
+      ? "Ground floor only"
+      : `Ground floor and ${floorsAbove} ${floorsAbove === 1 ? "floor" : "floors"} above it`;
+  return `${groundPlus(floorsAbove)} · ${above}. The roof is added automatically.`;
+}
+
+/** A group that is written floor by floor: it has a Ground floor and, after it, a Roof floor. */
+function floorSpan(group: SheetGroup): { ground: number; roof: number } | null {
+  const ground = group.parts.findIndex((p) => p.name === GROUND_FLOOR);
+  const roof = group.parts.findIndex((p) => p.name === ROOF_FLOOR);
+  return ground >= 0 && roof > ground ? { ground, roof } : null;
+}
+
+/** How many floors lie between Ground and Roof (the most of any group), or null when no group has floors. */
+export function middleFloorCount(sheet: Sheet): number | null {
+  const counts = sheet.groups.flatMap((g) => {
+    const span = floorSpan(g);
+    return span ? [span.roof - span.ground - 1] : [];
+  });
+  return counts.length === 0 ? null : Math.max(...counts);
+}
+
+interface Fresh {
+  partIds: string[];
+  activityIds: string[];
+  nextCode: number;
+}
+
+function unused(taken: readonly string[], wanted: string): string {
+  if (!taken.includes(wanted)) return wanted;
+  for (let n = 2; ; n++) if (!taken.includes(`${wanted}-${n}`)) return `${wanted}-${n}`;
+}
+
+/** "First Floor Columns" for the third floor becomes "Third Floor Columns"; a name without a floor word stays. */
+function renameForFloor(activityName: string, from: string, to: string): string {
+  const escaped = from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(`\\b${escaped}\\s+floor\\b`, "i");
+  return activityName.replace(pattern, `${to} Floor`);
+}
+
+/** A new floor: the template floor with its activities written again, new ids and codes, no quantities. */
+function newFloor(template: SheetPart, group: SheetGroup, number: number, fresh: Fresh): SheetPart {
+  const name = middleFloorName(number);
+  const from = (template.name ?? "").replace(/\s+floor$/i, "");
+  const to = name.replace(/\s+floor$/, "");
+  const id = unused(fresh.partIds, `${group.id}-${idFromName(name)}`);
+  fresh.partIds.push(id);
+  const activities = template.activities.map((a): SheetActivity => {
+    const activityName = renameForFloor(a.name, from, to);
+    const activityId = unused(fresh.activityIds, idFromName(activityName));
+    fresh.activityIds.push(activityId);
+    const code = fresh.nextCode;
+    fresh.nextCode += CODE_STEP;
+    return {
+      id: activityId,
+      code,
+      name: activityName,
+      lines: a.lines.map((l) => ({ ...l, qty: 0 })),
+    };
+  });
+  return { id, name, activities };
+}
+
+/** The floor the added floors are copies of: the first above the ground, else the ground floor. */
+function templateFloor(group: SheetGroup): SheetPart | null {
+  const span = floorSpan(group);
+  if (!span) return null;
+  return group.parts.slice(span.ground + 1, span.roof)[0] ?? group.parts[span.ground]!;
+}
+
+/** For every activity of a floor that `after` added to `before`, the activity it is a copy of. */
+export function copiedActivities(before: Sheet, after: Sheet): Map<string, string> {
+  const copies = new Map<string, string>();
+  for (const group of after.groups) {
+    const was = before.groups.find((g) => g.id === group.id);
+    const template = was && templateFloor(was);
+    if (!was || !template) continue;
+    for (const part of group.parts) {
+      if (was.parts.some((p) => p.id === part.id)) continue;
+      part.activities.forEach((activity, i) => {
+        const from = template.activities[i];
+        if (from) copies.set(activity.id, from.id);
+      });
+    }
+  }
+  return copies;
+}
+
+/**
+ * The sheet with `count` floors between Ground and Roof in every group that is written floor by floor.
+ * More floors are copies of the first floor above the ground, put before the Roof, with no quantities;
+ * fewer floors drop the last ones between. Ground, Roof and every other group stay as they are.
+ */
+export function withMiddleFloors(sheet: Sheet, count: number): Sheet {
+  if (!Number.isInteger(count) || count < 0 || count > MAX_MIDDLE_FLOORS)
+    throw new RangeError(`From 0 to ${MAX_MIDDLE_FLOORS} floors between Ground and Roof`);
+  const fresh: Fresh = {
+    partIds: sheet.groups.flatMap((g) => g.parts.map((p) => p.id)),
+    activityIds: activitiesOf(sheet).map((a) => a.id),
+    nextCode: sheet.nextCode,
+  };
+  const groups = sheet.groups.map((group) => {
+    const span = floorSpan(group);
+    if (!span) return group;
+    const middle = group.parts.slice(span.ground + 1, span.roof);
+    if (count === middle.length) return group;
+    let kept = middle.slice(0, count);
+    const template = templateFloor(group)!;
+    for (let n = kept.length + 1; n <= count; n++)
+      kept = [...kept, newFloor(template, group, n, fresh)];
+    return {
+      ...group,
+      parts: [...group.parts.slice(0, span.ground + 1), ...kept, ...group.parts.slice(span.roof)],
+    };
+  });
+  return { ...sheet, groups, nextCode: fresh.nextCode };
+}
+
+/** The names of the floors the user can copy between: a part name that more than one group has. */
+export function floorNames(sheet: Sheet): string[] {
+  const seen = new Map<string, number>();
+  for (const group of sheet.groups)
+    for (const name of new Set(group.parts.flatMap((p) => (p.name === null ? [] : [p.name]))))
+      seen.set(name, (seen.get(name) ?? 0) + 1);
+  return [...seen].filter(([, groups]) => groups > 1).map(([name]) => name);
+}
+
+export interface FloorCopy {
+  sheet: Sheet;
+  /** Lines that got a quantity (the source line has one). */
+  copied: number;
+  /** Lines of the target floor that the source floor has no matching line for (left as they were). */
+  unmatched: number;
+}
+
+/**
+ * Copies the quantities of one floor onto others, in every group that has them: the first activity
+ * to the first activity and each line to the line in the same place, when its text and unit are the same.
+ * A source line with no quantity says nothing: what is typed on the target stays.
+ */
+export function copyFloorQuantities(sheet: Sheet, from: string, to: readonly string[]): FloorCopy {
+  let copied = 0;
+  let unmatched = 0;
+  const groups = sheet.groups.map((group) => {
+    const source = group.parts.find((p) => p.name === from);
+    if (!source) return group;
+    return {
+      ...group,
+      parts: group.parts.map((part) => {
+        if (part.name === null || part === source || !to.includes(part.name)) return part;
+        return {
+          ...part,
+          activities: part.activities.map((activity, i) => {
+            const mine = source.activities[i];
+            return {
+              ...activity,
+              lines: activity.lines.map((line, j) => {
+                const other = mine?.lines[j];
+                if (!other || other.text !== line.text || other.unit !== line.unit) {
+                  if (line.unit !== null) unmatched++;
+                  return line;
+                }
+                if (line.unit === null || other.qty === 0) return line;
+                copied++;
+                return { ...line, qty: other.qty };
+              }),
+            };
+          }),
+        };
+      }),
+    };
+  });
+  return { sheet: { ...sheet, groups }, copied, unmatched };
+}

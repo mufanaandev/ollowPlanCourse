@@ -2,33 +2,30 @@ import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { requirePageUser } from "@/server/page-auth";
 import { NotFoundError } from "@/server/errors";
-import { getProject } from "@/server/projects";
-import { listWorkers } from "@/server/workers";
-import { WorkersProvider } from "@/web/ui/WorkersContext";
-import { ResourceScreen } from "@/web/screens/resources/ResourceScreen";
+import { reportCards } from "@/server/reports";
+import { ReportsScreen } from "@/web/screens/reports/ReportsScreen";
 
-export default async function ResourceLoadingPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ReportsPage({ params }: { params: Promise<{ id: string }> }) {
   await connection(); // the project changes per request: never prerender it
   const { id } = await params;
-  const user = await requirePageUser(`/projects/${id}/resources`);
-  const project = await getProject(user.id, id).catch((error) => {
+  const user = await requirePageUser(`/projects/${id}/reports`);
+  const { project, cards, statusDate } = await reportCards(user.id, id).catch((error) => {
     if (error instanceof NotFoundError) notFound();
     throw error;
   });
 
-  // a saved change brings a new revision: the screen starts again from what the server holds
   return (
-    <WorkersProvider workers={await listWorkers(user.id)}>
-      <ResourceScreen
-        key={project.revision}
-        saved={{
-          id: project.id,
-          name: project.name,
-          revision: project.revision,
-          sheet: project.sheet,
-          productivity: project.productivity,
-        }}
-      />
-    </WorkersProvider>
+    <ReportsScreen
+      projectId={project.id}
+      name={project.name}
+      header={{
+        companyName: project.companyName,
+        preparedBy: project.preparedBy,
+        client: project.client,
+        location: project.location,
+        statusDate,
+      }}
+      cards={cards}
+    />
   );
 }

@@ -1,4 +1,45 @@
-export * from "./names";
-export * from "./settings";
-export * from "./status";
-export * from "./summary";
+import type { Unit } from "@/core/library";
+import type { ResolvedWorkType } from "./merge";
+
+const words = (text: string): string[] =>
+  text
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w.length > 1);
+
+/**
+ * Work types for a line, best first. Only a work type of the line's unit is offered. A work type
+ * scores one point for each word of the text it shares (the name counts twice the note), so the
+ * order is the same every time. With `query` empty, only types that share a word are listed; with a
+ * query, every type of the unit that holds all its words is listed.
+ */
+export function suggestWorkTypes(
+  types: readonly ResolvedWorkType[],
+  text: string,
+  unit: Unit,
+  query = "",
+  limit = 12,
+): ResolvedWorkType[] {
+  const same = types.filter((t) => t.unit === unit);
+  const typed = words(query);
+  if (typed.length > 0)
+    return same
+      .filter((t) => {
+        const haystack = `${t.name} ${t.note}`.toLowerCase();
+        return typed.every((w) => haystack.includes(w));
+      })
+      .slice(0, limit);
+  const wanted = new Set(words(text));
+  return same
+    .map((type) => {
+      const name = new Set(words(type.name));
+      const note = new Set(words(type.note));
+      let score = 0;
+      for (const w of wanted) score += (name.has(w) ? 2 : 0) + (note.has(w) ? 1 : 0);
+      return { type, score };
+    })
+    .filter((s) => s.score > 0)
+    .sort((a, b) => b.score - a.score || a.type.name.localeCompare(b.type.name))
+    .slice(0, limit)
+    .map((s) => s.type);
+}

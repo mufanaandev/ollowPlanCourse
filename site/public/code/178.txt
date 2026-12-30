@@ -1,72 +1,42 @@
-/* One sheet of 1456 by 827, scaled to the window; it follows the app's light and dark themes. */
-.page {
-  position: fixed;
-  inset: 0;
-  overflow: hidden;
-  background: var(--bg);
-}
+"use client";
 
-.stage {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 1456px;
-  height: 827px;
-  transform: translate(-50%, -50%);
-}
+import { Barlow_Semi_Condensed } from "next/font/google";
+import { useState } from "react";
+import { SignInDialog } from "@/web/screens/login/SignInDialog";
+import { ThemeSwitch } from "@/web/ui/ThemeSwitch";
+import { HEIGHT, WIDTH } from "./picture/pen";
+import { usePicture } from "./usePicture";
+import styles from "./landing.module.css";
 
-.scene,
-.sheet {
-  position: absolute;
-  left: 0;
-  width: 1456px;
-}
+// the drawn text uses real bold weights, which the rest of the app does not load
+const sans = Barlow_Semi_Condensed({ subsets: ["latin"], weight: ["400", "600", "700"] });
 
-/* the sky shows where the browser cannot draw in 3D */
-.scene {
-  top: 84px;
-  height: 482px;
-  background: linear-gradient(#3b5a86, #f2c58a);
-}
+/** The page before sign in: a site being built as the figures follow it, and the way in. */
+export function LandingScreen({ next, askNow }: { next: string; askNow: boolean }) {
+  const [signingIn, setSigningIn] = useState(askNow);
+  const { stage, scene, sheet } = usePicture(sans.style.fontFamily);
 
-.sheet {
-  top: 0;
-  height: 827px;
-}
-
-.open {
-  position: absolute;
-  top: 8px;
-  right: 14px;
-  height: 29px;
-  padding: 0 22px;
-  border: 1px solid var(--accent);
-  border-radius: 2px;
-  background: var(--accent);
-  color: var(--bg);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
-  cursor: pointer;
-}
-
-.open:hover {
-  filter: brightness(1.12);
-}
-
-.theme {
-  position: absolute;
-  top: 8px;
-  right: 136px;
-}
-
-.hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
+  return (
+    <main className={`${styles.page} ${sans.className}`}>
+      <h1 className={styles.hidden}>Ollow Plan: scope, time and cost</h1>
+      <div ref={stage} className={styles.stage}>
+        <canvas ref={scene} className={styles.scene} width={2184} height={723} aria-hidden="true" />
+        <canvas
+          ref={sheet}
+          className={styles.sheet}
+          width={WIDTH * 1.5}
+          height={HEIGHT * 1.5}
+          role="img"
+          aria-label="A sample project: its schedule, budget and earned value as it is built"
+        />
+        <div className={styles.theme}>
+          <ThemeSwitch />
+        </div>
+        <button type="button" className={styles.open} onClick={() => setSigningIn(true)}>
+          Sign in
+        </button>
+      </div>
+      {signingIn ? <SignInDialog next={next} onClose={() => setSigningIn(false)} /> : null}
+    </main>
+  );
 }

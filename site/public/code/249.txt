@@ -1,150 +1,439 @@
-.shell {
-  min-height: 100vh;
-  display: flex;
-  flex-direction: column;
+/* name, figures and Save in one row; with the side panel open the room is tight, so the gaps are
+   smaller than in a list and the project name gives way before anything else */
+div.figures {
+  column-gap: var(--space-3);
+  /* the row of names and figures spans the same width as the table under it, from the rail to the edge (owner, 2026-12-20) */
+  padding-inline: 0;
 }
 
-.bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-4);
-  padding: var(--space-1) var(--gutter);
-  border-bottom: 1px solid var(--line);
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--accent);
-  font-size: var(--type-l);
-  letter-spacing: 0.3em;
-  text-transform: uppercase;
-}
-
-.mark {
+/* "Not saved" as a dot: a word would push Cancel and Save onto a second row */
+.unsavedDot {
   flex: none;
-  width: 22px;
-  height: 22px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warn);
 }
 
-.tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
+/* the name and "Add group" stay at the left; only Cancel and Save are pushed to the right end */
+div.figures > .lead {
+  flex-wrap: nowrap;
+  min-width: 0;
+  margin-left: 0;
 }
 
-.tools {
-  display: flex;
-  flex: 1 1 0;
-  min-width: 120px;
+/* the project name is one line; a long one is cut, the full name is in its tooltip */
+.projectName {
+  flex: 0 1 260px;
+  min-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.tools input {
-  flex: 1;
-  max-width: none;
+.problem {
+  padding: var(--space-2) var(--gutter);
 }
 
-.theme {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  margin-left: auto;
+/* the sheet is wide, like the one it follows; it scrolls inside its frame. The minimum leaves room
+   for the side panel beside it on a laptop screen (1366 px: a frame of 966 px) */
+.table {
+  min-width: 960px;
 }
 
-.tab {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--control-min);
-  padding: 0 var(--space-4);
-  border: 1px solid var(--line);
-  background: var(--panel);
-  color: var(--text);
-  /* Sign out is a button, which does not take the page's font by itself */
-  font-family: inherit;
-  cursor: pointer;
+.refCol {
+  width: 56px;
+}
+
+.tradeCol {
+  width: 150px;
+}
+
+.codeCol {
+  width: 56px;
+}
+
+.nameCol {
+  width: 240px;
+}
+
+.qtyCol {
+  width: 96px;
+}
+
+.unitCol {
+  width: 64px;
+}
+
+.rateCol {
+  width: 110px;
+}
+
+.amountCol {
+  width: 130px;
+}
+
+/* the levels of the work breakdown; `table.table` wins over the stripes and hover of a list */
+table.table tbody tr.group td {
+  background: var(--wbs-1);
+  color: var(--wbs-1-text);
   font-size: var(--type-s);
-  letter-spacing: 0.14em;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
-  text-decoration: none;
+  cursor: pointer;
 }
 
-.tab[aria-current="page"] {
-  border-color: var(--accent);
-  background: var(--accent-fill);
+table.table tbody tr.part td {
+  background: var(--wbs-mid);
   color: var(--text-strong);
+  cursor: pointer;
 }
 
-.tab:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+table.table tbody tr.activity td {
+  background: var(--wbs-2);
+  color: var(--text-strong);
+  cursor: pointer;
 }
 
-.main {
-  flex: 1;
-  min-width: 0;
+table.table tbody tr.group td span,
+table.table tbody tr.group td button {
+  color: inherit;
 }
 
-.content {
-  min-width: 0;
+.heading {
+  color: var(--text-muted);
 }
 
-/* the pages of a project stand down the left, from the top bar to the foot (decision 142) */
-@media (min-width: 600px) {
-  .withRail {
-    position: relative;
-  }
-
-  .rail {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    width: 44px;
-  }
-
-  .content {
-    /* as tall as the window, so a long table scrolls inside its own frame, under its sticky titles */
-    height: 100%;
-    margin-left: 44px;
-    border-left: 1px solid var(--line);
-  }
+/* a name over several columns is cut at the edge of those columns, never over the next one */
+table.table tbody td.spanName {
+  max-width: 0;
 }
 
-/* A phone: the screens take their own row, four tabs across 360 px. */
-@media (max-width: 899px) {
-  .tabs {
-    order: 1;
-    width: 100%;
-  }
-
-  .tools {
-    order: 2;
-    flex-basis: 100%;
-  }
-
-  .tab {
-    padding: 0 var(--space-2);
-    letter-spacing: 0.08em;
-  }
+/* the quantity is typed in the table like a spreadsheet cell: the shown number is a button that
+   fills the cell, the open cell is an input with the accent border */
+table.table tbody td.qtyCell {
+  padding: 0;
 }
 
+.qtyShow,
+.qtyInput {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--control-min);
+  margin: 0;
+  padding: 0 var(--space-2);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: right;
+}
+
+.qtyShow {
+  cursor: text;
+}
+
+.qtyShow:hover {
+  background: var(--accent-fill);
+}
+
+.qtyInput {
+  border: 2px solid var(--accent);
+  background: var(--panel);
+  color: var(--text-strong);
+  outline: none;
+  /* the sticky header must not cover the cell when it is scrolled into view */
+  scroll-margin: 40px 0;
+}
+
+.qtyInput[aria-invalid="true"] {
+  border-color: var(--danger-text);
+}
+
+/* a computer: rows are as dense as a spreadsheet, so is the cell (a phone keeps the touch size) */
 @media (min-width: 900px) {
-  .tab {
-    min-height: 28px;
-  }
-
-  .tools input {
-    height: 28px;
-  }
-
-  .shell {
-    height: 100vh;
-  }
-
-  .main {
+  .qtyShow,
+  .qtyInput {
     min-height: 0;
-    overflow-y: auto;
+    height: 23px;
+    line-height: 1;
   }
+}
+
+/* a phone: Save and Cancel stay in reach while there are changes, and a refusal is seen */
+@media (max-width: 899px) {
+  .figures > div.saveBar {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 11;
+    justify-content: flex-end;
+    align-items: center;
+    padding: var(--space-2) var(--gutter);
+    background: var(--panel);
+    border-top: 1px solid var(--line-strong);
+  }
+
+  .barred {
+    padding-bottom: calc(var(--control-min) + 2 * var(--space-2));
+  }
+
+  div.barred > aside {
+    bottom: calc(var(--control-min) + 2 * var(--space-2) + 1px);
+    max-height: 60dvh;
+  }
+
+  p.problem {
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 11;
+    background: var(--panel);
+  }
+}
+
+/*
+ * A project's BOQ on a phone (decision 128): Ref, Description, Qty and Unit fill the window, Rate and
+ * Amount are slid to while Ref and Description stay. The three columns in between take no width; an
+ * activity shows its ID under Ref.
+ */
+.phoneHead,
+.phoneCode {
+  display: none;
+}
+
+@media (max-width: 599px) {
+  .projectFrame {
+    container-type: inline-size;
+  }
+
+  .project,
+  .phoneHead {
+    --w-ref: 44px;
+    --w-qty: 92px;
+    --w-unit: 44px;
+    --w-rate: 104px;
+    --w-amount: 130px;
+  }
+
+  /* what is left of the window beside Ref, Qty and Unit is the Description's */
+  table.table.project {
+    table-layout: fixed;
+    width: calc(100cqw + var(--w-rate) + var(--w-amount));
+    min-width: 0;
+    /* a sticky cell keeps its borders only when they are its own */
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+
+  .project .refCol {
+    width: var(--w-ref);
+  }
+
+  .project .tradeCol,
+  .project .codeCol,
+  .project .nameCol {
+    width: 0;
+  }
+
+  .project .qtyCol {
+    width: var(--w-qty);
+  }
+
+  .project .unitCol {
+    width: var(--w-unit);
+  }
+
+  .project .rateCol {
+    width: var(--w-rate);
+  }
+
+  .project .amountCol {
+    width: var(--w-amount);
+  }
+
+  table.table.project thead th {
+    height: 0;
+    padding: 0;
+    border: 0;
+    font-size: 0;
+    line-height: 0;
+  }
+
+  table.table.project tbody td.off {
+    padding: 0;
+    border: 0;
+    visibility: hidden;
+  }
+
+  table.table.project tbody td.stickRef,
+  table.table.project tbody td.stickText {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+  }
+
+  table.table.project tbody td.stickRef {
+    padding: 0 6px;
+  }
+
+  table.table.project tbody td.stickText {
+    left: var(--w-ref);
+    max-width: none;
+    padding-block: var(--space-2);
+    line-height: 1.25;
+  }
+
+  /* what slides past underneath must not show through */
+  table.table.project tbody tr.line td.stickRef,
+  table.table.project tbody tr.line td.stickText {
+    background: var(--panel);
+  }
+
+  table.table.project tbody tr.line:hover td,
+  table.table.project tbody tr.line.picked td {
+    background: var(--accent-fill);
+  }
+
+  .phoneCode {
+    display: inline;
+    font-family: var(--font-mono);
+    font-size: var(--type-s);
+  }
+
+  /* a name is read whole, on as many lines as it takes */
+  .project .stickText span,
+  .project .spanName span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  /* the name of a level stays in sight while Rate and Amount are slid to */
+  table.table.project tbody td.spanName > span {
+    position: sticky;
+    left: var(--space-2);
+    display: inline-flex;
+    max-width: calc(100cqw - var(--w-ref) - var(--space-4));
+    padding-block: var(--space-1);
+  }
+
+  table.table.project tbody tr.activity td.spanName > span {
+    left: calc(var(--w-ref) + var(--space-2));
+  }
+
+  table.table.project tbody tr.activity td.stickRef {
+    background: var(--wbs-2);
+  }
+
+  /* a cell the keys move to stays clear of the titles, the Save bar and the two sticky columns */
+  .project .qtyInput {
+    scroll-margin: 40px 0 72px calc(100cqw - var(--w-qty) - var(--w-unit));
+  }
+
+  .phoneHead {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    height: 30px;
+    overflow: hidden;
+    background: var(--table-head);
+    color: var(--table-head-text);
+    font-size: var(--type-s);
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .phoneHead span {
+    box-sizing: border-box;
+    flex: none;
+    padding: 0 var(--space-2);
+  }
+
+  .headRef {
+    width: var(--w-ref);
+  }
+
+  .headText {
+    width: calc(100% - var(--w-ref) - var(--w-qty) - var(--w-unit));
+  }
+
+  .headMoving {
+    width: calc(var(--w-qty) + var(--w-unit));
+    overflow: hidden;
+  }
+
+  .headTrack {
+    display: flex;
+    width: max-content;
+  }
+
+  .headQty {
+    width: var(--w-qty);
+    text-align: right;
+  }
+
+  .headUnit {
+    width: var(--w-unit);
+  }
+
+  .headRate {
+    width: var(--w-rate);
+    text-align: right;
+  }
+
+  .headAmount {
+    width: var(--w-amount);
+    text-align: right;
+  }
+
+  /* the counts in one row that slides sideways, the total under them across the window */
+  div.figures.strip > dl {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: max-content;
+    overflow-x: auto;
+    scrollbar-width: none;
+    container-type: inline-size;
+  }
+
+  div.figures.strip > dl > div {
+    grid-row: 1;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-width: 64px;
+    padding: var(--space-1) 0;
+  }
+
+  div.figures.strip > dl > div dt {
+    flex: none;
+    justify-content: center;
+    padding: 0 var(--space-2);
+    font-size: var(--type-s);
+  }
+
+  div.figures.strip > dl > div dd {
+    border-left: 0;
+    font-size: var(--type-l);
+  }
+
+  div.figures.strip > dl > div:last-child {
+    position: sticky;
+    left: 0;
+    grid-row: 2;
+    grid-column: 1 / span 5;
+    flex-direction: row;
+    justify-content: space-between;
+    box-sizing: border-box;
+    width: 100cqw;
+  }
+}
+
+/* a hidden copy of the row with the widest figure: it takes no height, but its width keeps the
+   columns from changing as the rows in sight change */
+table.table tbody tr.pinned {
+  visibility: collapse;
 }

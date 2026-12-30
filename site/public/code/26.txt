@@ -1,13 +1,6 @@
-import { idParam, protectedRoute } from "@/server/http";
-import { limitReports } from "@/server/rate-limit";
-import { exportReport } from "@/server/reports";
+import { protectedRoute, readJson } from "@/server/http";
+import { createWorkType } from "@/server/productivity";
 
-export const GET = protectedRoute("projects:read", async ({ request, user, params }) => {
-  await limitReports(user.id);
-  return exportReport(
-    user.id,
-    idParam(params),
-    params.report,
-    new URL(request.url).searchParams.get("format"),
-  );
-});
+export const POST = protectedRoute("productivity:write", async ({ request, user }) =>
+  createWorkType(user.id, await readJson(request)),
+);

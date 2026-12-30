@@ -5,12 +5,12 @@ import { NotFoundError } from "@/server/errors";
 import { getProject } from "@/server/projects";
 import { listWorkers } from "@/server/workers";
 import { WorkersProvider } from "@/web/ui/WorkersContext";
-import { ScheduleScreen } from "@/web/screens/schedule/ScheduleScreen";
+import { ResourceScreen } from "@/web/screens/resources/ResourceScreen";
 
-export default async function SchedulePage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ResourceLoadingPage({ params }: { params: Promise<{ id: string }> }) {
   await connection(); // the project changes per request: never prerender it
   const { id } = await params;
-  const user = await requirePageUser(`/projects/${id}/schedule`);
+  const user = await requirePageUser(`/projects/${id}/resources`);
   const project = await getProject(user.id, id).catch((error) => {
     if (error instanceof NotFoundError) notFound();
     throw error;
@@ -19,7 +19,7 @@ export default async function SchedulePage({ params }: { params: Promise<{ id: s
   // a saved change brings a new revision: the screen starts again from what the server holds
   return (
     <WorkersProvider workers={await listWorkers(user.id)}>
-      <ScheduleScreen
+      <ResourceScreen
         key={project.revision}
         saved={{
           id: project.id,
@@ -27,8 +27,6 @@ export default async function SchedulePage({ params }: { params: Promise<{ id: s
           revision: project.revision,
           sheet: project.sheet,
           productivity: project.productivity,
-          schedule: project.schedule,
-          settings: project.settings,
         }}
       />
     </WorkersProvider>

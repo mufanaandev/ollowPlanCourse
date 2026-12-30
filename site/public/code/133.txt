@@ -1,19 +1,120 @@
 import "server-only";
-import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
-import { AuthError, requireUser, type SessionUser } from "./auth";
-import { cookieName } from "./sessions";
+import { createHash } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
+import { z } from "zod";
+import { AuthError } from "./auth";
+import { hashPassword, normalizeEmail, PASSWORD_MAX, verifyPassword } from "./credentials";
+import { getDb, usersOf, type UserDoc } from "./db";
+import { InvalidInputError, TooManyAttemptsError } from "./errors";
+import { clearAttempts, countAttempt, uncountAttempt } from "./rate-limit";
+import { open } from "./secret-box";
+import { recordEvent } from "./security-log";
+import { createSession } from "./sessions";
+import { matchStep, recoveryHash } from "./totp";
 
-/** For a page: the signed-in user, or a move to the login page that comes back here. */
-export async function requirePageUser(
-  path: string,
-  { duringSetUp = false } = {},
-): Promise<SessionUser> {
-  const token = (await cookies()).get(cookieName())?.value;
-  const user = await requireUser(token).catch((error) => {
-    if (error instanceof AuthError) redirect(`/login?next=${encodeURIComponent(path)}`);
-    throw error;
-  });
-  if (user.mustSetUp && !duringSetUp) redirect("/two-factor");
-  return user;
+const PER_ACCOUNT_AND_IP = 10;
+const PER_IP = 30;
+// only someone who already has the password reaches this one, so a stranger cannot use it to lock out
+const WRONG_CODES = 10;
+const FREE_TRIES = 5;
+const MAX_DELAY_MS = 5000;
+/** Each hash holds 19 MB, so only this many sign ins are checked at once; more are told to wait. */
+export const HASHES_AT_ONCE = 8;
+let hashing = 0;
+
+async function checkPassword(password: string, stored: string | undefined): Promise<boolean> {
+  if (hashing >= HASHES_AT_ONCE) throw new TooManyAttemptsError();
+  hashing++;
+  try {
+    return await verifyPassword(password, stored ?? (await dummyHash()));
+  } finally {
+    hashing--;
+  }
+}
+
+export const loginSchema = z.strictObject({
+  email: z.string().max(254),
+  password: z.string().min(1).max(PASSWORD_MAX),
+  code: z.string().max(32).optional(),
+});
+
+export type LoginResult = { needsCode: true } | { token: string; setupTwoFactor: boolean };
+
+// an unknown e-mail costs the same time as a wrong password
+let dummy: Promise<string> | undefined;
+const dummyHash = () => (dummy ??= hashPassword("no account has this password"));
+
+/** Too many tries slow an account down but never lock it, so nobody can shut another person out. */
+export const delayFor = (tries: number): number =>
+  tries <= FREE_TRIES ? 0 : Math.min(MAX_DELAY_MS, 250 * 2 ** (tries - FREE_TRIES - 1));
+
+async function spendSecondFactor(user: UserDoc, code: string): Promise<boolean> {
+  const users = usersOf(await getDb());
+  const step = matchStep(open(user.totp!.secret), code.replace(/\s/g, ""));
+  if (step !== null) {
+    // a code works once: the step must be later than the last one used
+    const used = await users.updateOne(
+      { _id: user._id, "totp.lastStep": { $lt: step } },
+      { $set: { "totp.lastStep": step } },
+    );
+    return used.modifiedCount === 1;
+  }
+  const hash = recoveryHash(code);
+  const spent = await users.updateOne(
+    { _id: user._id, "totp.recovery": hash },
+    { $pull: { "totp.recovery": hash } },
+  );
+  return spent.modifiedCount === 1;
+}
+
+export async function logIn(
+  input: unknown,
+  ip: string | null,
+  device?: string,
+): Promise<LoginResult> {
+  const parsed = loginSchema.safeParse(input);
+  if (!parsed.success) throw new InvalidInputError("Invalid request");
+  const { password, code } = parsed.data;
+  const email = normalizeEmail(parsed.data.email);
+
+  // counted before anything is checked, so refused tries count too
+  const who = createHash("sha256").update(email).digest("hex");
+  const accountKey = `account:${who}`;
+  const codeKey = `code:${who}`;
+  // without a believable address there is nothing to limit by it: one caller would shut out all
+  const ipKey = ip && `ip:${ip}`;
+  const pairKey = ip && `pair:${ip}:${who}`;
+  const [perIp, perPair, perAccount] = await Promise.all([
+    ipKey ? countAttempt(ipKey) : 0,
+    pairKey ? countAttempt(pairKey) : 0,
+    countAttempt(accountKey),
+  ]);
+  const event = { emailHash: who, ip };
+  const limited = async () => {
+    await recordEvent("sign_in_limited", event);
+    return new TooManyAttemptsError();
+  };
+  const refused = async () => {
+    await recordEvent("sign_in_refused", event);
+    return new AuthError(401);
+  };
+  if (perIp > PER_IP || perPair > PER_ACCOUNT_AND_IP) throw await limited();
+  await sleep(delayFor(perAccount));
+
+  const user = await usersOf(await getDb()).findOne({ email });
+  const right = await checkPassword(password, user?.passwordHash);
+  if (!user || !right) throw await refused();
+  if (user.totp) {
+    if (!code) return { needsCode: true };
+    // counted before the code is checked, so codes sent at the same moment are all counted
+    if ((await countAttempt(codeKey)) > WRONG_CODES) throw await limited();
+    if (!(await spendSecondFactor(user, code))) throw await refused();
+  }
+  await clearAttempts(accountKey, codeKey, ...(pairKey ? [pairKey] : []));
+  if (ipKey) await uncountAttempt(ipKey);
+  await recordEvent("signed_in", { userId: user._id.toHexString(), ip });
+  return {
+    token: await createSession(user._id.toHexString(), device),
+    setupTwoFactor: user.role === "owner" && !user.totp,
+  };
 }

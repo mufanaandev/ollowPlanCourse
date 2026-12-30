@@ -3,22 +3,14 @@ import { connection } from "next/server";
 import { requirePageUser } from "@/server/page-auth";
 import { NotFoundError } from "@/server/errors";
 import { getProject } from "@/server/projects";
-import { getSettings } from "@/server/workers";
-import { allUnits } from "@/core/library/units";
-import { UnitsProvider } from "@/web/ui/UnitsContext";
-import { SheetScreen } from "@/web/screens/sheet/SheetScreen";
+import { listWorkers } from "@/server/workers";
+import { WorkersProvider } from "@/web/ui/WorkersContext";
+import { ManpowerScreen } from "@/web/screens/manpower/ManpowerScreen";
 
-export default async function ProjectPage({
-  params,
-  searchParams,
-}: {
-  params: Promise<{ id: string }>;
-  searchParams: Promise<{ details?: string }>;
-}) {
+export default async function ManpowerPage({ params }: { params: Promise<{ id: string }> }) {
   await connection(); // the project changes per request: never prerender it
   const { id } = await params;
-  const user = await requirePageUser(`/projects/${id}`);
-  const { details } = await searchParams;
+  const user = await requirePageUser(`/projects/${id}/manpower`);
   const project = await getProject(user.id, id).catch((error) => {
     if (error instanceof NotFoundError) notFound();
     throw error;
@@ -26,23 +18,19 @@ export default async function ProjectPage({
 
   // a saved change brings a new revision: the screen starts again from what the server holds
   return (
-    <UnitsProvider units={allUnits((await getSettings(user.id)).units)}>
-      <SheetScreen
+    <WorkersProvider workers={await listWorkers(user.id)}>
+      <ManpowerScreen
         key={project.revision}
-        saved={project}
-        endpoint={`/api/projects/${project.id}`}
-        active="projects"
-        projectId={project.id}
-        openDetails={details === "1"}
-        project={{
+        saved={{
+          id: project.id,
           name: project.name,
-          client: project.client,
-          location: project.location,
-          companyName: project.companyName,
-          preparedBy: project.preparedBy,
-          status: project.status,
+          revision: project.revision,
+          sheet: project.sheet,
+          productivity: project.productivity,
+          schedule: project.schedule,
+          settings: project.settings,
         }}
       />
-    </UnitsProvider>
+    </WorkersProvider>
   );
 }

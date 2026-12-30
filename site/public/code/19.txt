@@ -1,6 +1,10 @@
-import { turnOffTwoFactor } from "@/server/account";
-import { protectedRoute, readJson } from "@/server/http";
+import { deviceName } from "@/core/account/device";
+import { protectedRoute, readJson, Reply } from "@/server/http";
+import { sessionCookie } from "@/server/sessions";
+import { confirmTwoFactor } from "@/server/two-factor";
 
-export const POST = protectedRoute("account:self", async ({ request, user }) =>
-  turnOffTwoFactor(user.id, user.role, await readJson(request)),
-);
+export const POST = protectedRoute("account:self", async ({ request, user }) => {
+  const device = deviceName(request.headers.get("user-agent"));
+  const { recovery, token } = await confirmTwoFactor(user.id, await readJson(request), device);
+  return new Reply({ recovery }, sessionCookie(token));
+});

@@ -1,46 +1,58 @@
-// The left panel: the activities, how much of each is done, and their bars against the status date.
-import { ACTIVITIES, date, span, type Activity } from "./sample";
-import { COLOR, type Pen } from "./pen";
+// The made-up project the landing page plays through: no figure here comes from anybody's data.
+import type { Stages } from "../scene/tower";
 
-const BARS_X = 310;
-const BARS_WIDTH = 254;
-const ROW = 37.5;
-const at = (t: number) => BARS_X + t * BARS_WIDTH;
+export const BAC = 250000;
+const START = Date.UTC(2026, 3, 22);
+const DAY = 864e5;
 
-function row(pen: Pen, { id, name, start, finish, cost }: Activity, i: number, p: number) {
-  const { box, rim, line, ring, text } = pen;
-  const y = 596 + i * ROW;
-  const middle = y + 19.5;
-  const done = span(p, start, finish);
-  const color = done >= 1 ? COLOR.good : COLOR.accent;
-  if (i % 2) box(7, y, 562, ROW, COLOR.stripe);
-  line(7, y + ROW, 569, y + ROW, COLOR.line);
-  ring(20, y + 19, 6.5, done, color, 3);
-  text(id, 34, middle, { color: COLOR.muted, size: 12, mono: true, middle: true });
-  text(name, 60, middle, { color: COLOR.ink, size: 14, middle: true });
-  const number = { size: 12, mono: true, align: "right", middle: true } as const;
-  text(cost.toLocaleString("en-US"), 248, middle, number);
-  box(258, y + 10, 42, 19, COLOR.panel);
-  rim(258, y + 10, 42, 19, done ? COLOR.good : COLOR.gold);
-  text(String(Math.round(done * 100)), 295, y + 20, { ...number, color: COLOR.ink });
-  box(at(start), y + 13, (finish - start) * BARS_WIDTH, 12, COLOR.part);
-  box(at(start), y + 13, (finish - start) * BARS_WIDTH * done, 12, color);
+export const clamp = (v: number, low = 0, high = 1) => Math.max(low, Math.min(high, v));
+/** How far `p` has gone from `a` to `b`, between 0 and 1. */
+export const span = (p: number, a: number, b: number) => clamp((p - a) / (b - a));
+
+export const planned = (t: number) => (BAC * (1 / (1 + Math.exp(-9 * (t - 0.5))) - 0.011)) / 0.978;
+export const earned = (t: number) =>
+  planned(clamp(t - 0.05 * Math.sin(Math.PI * t) + 0.025 * Math.sin(3 * Math.PI * t) * (1 - t)));
+export const actual = (t: number) => earned(t) * (1 + 0.08 * Math.sin(Math.PI * t * 0.9));
+
+export const money = (v: number) => "$" + Math.round(v).toLocaleString("en-US");
+export const date = (t: number, year = true) =>
+  new Date(START + Math.round(t * 364) * DAY).toLocaleDateString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    ...(year && { year: "numeric" }),
+    timeZone: "UTC",
+  });
+
+export interface Activity {
+  id: string;
+  name: string;
+  start: number;
+  finish: number;
+  cost: number;
 }
 
-export function drawSchedule(pen: Pen, p: number) {
-  const { g, line, text, panel } = pen;
-  panel(6, 564, "SCHEDULE");
-  const head = { color: COLOR.headText, size: 12, weight: 600 };
-  text("Budget", 248, 587, { ...head, align: "right" });
-  text("Done %", 300, 587, { ...head, align: "right" });
-  for (let m = 0; m < 12; m += 2)
-    text(date(m / 12, false).slice(3), at(m / 12) + 3, 587, { ...head, weight: 400 });
-  ACTIVITIES.forEach((activity, i) => row(pen, activity, i, p));
-  line(at(p), 595, at(p), 821, COLOR.gold, 2);
-  g.fillStyle = COLOR.gold;
-  g.beginPath();
-  g.moveTo(at(p) - 5, 595);
-  g.lineTo(at(p) + 5, 595);
-  g.lineTo(at(p), 603);
-  g.fill();
-}
+const activity = (id: string, name: string, start: number, finish: number, cost: number) => ({
+  id,
+  name,
+  start,
+  finish,
+  cost,
+});
+
+export const ACTIVITIES: Activity[] = [
+  activity("10", "Mobilization", 0, 0.12, 530),
+  activity("20", "Substructure", 0.07, 0.22, 9800),
+  activity("30", "Superstructure", 0.18, 0.66, 96400),
+  activity("40", "Finishes", 0.34, 0.8, 48200),
+  activity("50", "Electrical", 0.5, 0.9, 57100),
+  activity("60", "Mechanical", 0.74, 1, 37970),
+];
+
+/** The shares of the frame, the block walls and the face that stand at this date. */
+export const stagesAt =
+  (p: number) =>
+  (lag: number): Stages => ({
+    frame: span(p, 0.18 + lag, 0.62 + lag),
+    walls: span(p, 0.34 + lag, 0.76 + lag),
+    face: span(p, 0.5 + lag, 0.88 + lag),
+  });

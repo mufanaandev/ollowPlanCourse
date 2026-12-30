@@ -1,144 +1,305 @@
-import type { Cents, CashMonth } from "@/core/engine";
-import { niceStep, tick } from "../budget/Bars";
-import styles from "../manpower/manpower.module.css";
+"use client";
 
-/** The chart is laid out for this many months, so a short project does not stretch its few columns. */
-export const MONTHS_SHOWN = 10;
-const TOP = 34;
-const BOTTOM = 14;
-const BAR = 54;
-/** Space between a month edge and its bars, and between the two bars of a month. */
-const EDGE = 8;
-const GAP = 2;
-const LEGEND = ["Cost out", "Received", "Balance to date"] as const;
-
-/** The scale of the chart: round lines from below the lowest balance to above the highest figure. */
-export function cashScale(months: readonly CashMonth[], height: number) {
-  const high = Math.max(
-    0,
-    ...months.flatMap((m) => [m.costCents, m.receivedCents, m.balanceCents]),
-  );
-  const low = Math.min(0, ...months.map((m) => m.balanceCents));
-  const step = niceStep(high - low);
-  const min = Math.floor(low / step) * step;
-  const max = Math.max(step, Math.ceil((high + 1) / step) * step);
-  const y = (value: number) =>
-    height - BOTTOM - ((value - min) / (max - min)) * (height - TOP - BOTTOM);
-  const ticks: number[] = [];
-  for (let v = min; v <= max; v += step) ticks.push(v);
-  return { min, max, y, ticks, height };
-}
+import { useMemo, useState } from "react";
+import { explainCash } from "@/core/cashflow";
+import { cashFlow, DEFAULT_TERMS, type Cents, type PaymentTerms } from "@/core/engine";
+import { TOO_MUCH_HELD } from "@/core/engine/cashflow";
+import { Dialog } from "@/web/ui/Dialog";
+import { SelectField } from "@/web/ui/fields";
+import { IntBox, Refusals } from "../schedule/IntBox";
+import scheduleStyles from "../schedule/schedule.module.css";
+import styles from "./calculator.module.css";
 
 interface Props {
-  months: readonly CashMonth[];
-  column: number;
-  scale: ReturnType<typeof cashScale>;
-  label: (cents: Cents) => string;
+  costs: readonly { month: string; costCents: Cents }[];
+  /** The terms of the screen now: the calculator starts from them and never changes them. */
+  terms: PaymentTerms;
+  onClose: () => void;
+  /** "$1,234" for cents. */
+  money: (cents: Cents) => string;
+  /** "Jan 2027" for "2027-01". */
+  month: (month: string) => string;
 }
 
-/** Money out and money in for every month as two bars, and the balance to date as a line. */
-export function CashChart({ months, column, scale, label }: Props) {
-  // the chart is at least as wide as the months it is laid out for, so the lines and the legend fill the frame
-  const width = Math.max(months.length, MONTHS_SHOWN) * column;
-  const lowest = Math.min(0, ...months.map((m) => m.balanceCents));
-  const points = months.map((m, i) => [i * column + column / 2, scale.y(m.balanceCents)] as const);
-  // the two bars of a month fit inside its column, so each month reads as one pair
-  const bar = Math.max(6, Math.min(BAR, Math.floor((column - 2 * EDGE - GAP) / 2)));
-  const signed = (cents: Cents) => (cents < 0 ? `-${label(-cents)}` : label(cents));
+const FIELDS: ReadonlyArray<{ label: string; key: keyof PaymentTerms; max: number }> = [
+  { label: "Overhead %", key: "overheadPercent", max: 100 },
+  { label: "Profit %", key: "profitPercent", max: 100 },
+  { label: "Advance %", key: "advancePercent", max: 100 },
+  { label: "Retention %", key: "retentionPercent", max: 100 },
+  { label: "Paid after (months)", key: "payDelayMonths", max: 24 },
+  { label: "Retention back after (months)", key: "retentionMonths", max: 24 },
+];
+
+const CHART = { width: 372, height: 170, pad: 14 };
+
+/** Every figure of the Cash flow worked out in front of the user, with the terms free to change before they are applied. */
+export function Calculator({ costs, terms, onClose, money: plainMoney, month }: Props) {
+  // a minus sign goes in front of the dollar sign
+  const money = (cents: Cents) => (cents < 0 ? `-${plainMoney(-cents)}` : plainMoney(cents));
+  const [draft, setDraft] = useState<PaymentTerms>(terms);
+  const [chosen, setChosen] = useState(0);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  const now = useMemo(() => explainCash(costs, terms, chosen), [costs, terms, chosen]);
+  const trial = useMemo(() => explainCash(costs, draft, chosen), [costs, draft, chosen]);
+  const flowNow = useMemo(() => cashFlow(costs, terms), [costs, terms]);
+  const flowTrial = useMemo(() => cashFlow(costs, draft), [costs, draft]);
+  const t = trial.month;
+  const n = now.month;
+  const lastPaid = (flow: typeof flowNow) =>
+    [...flow.months].reverse().find((m) => m.receivedCents > 0)?.month;
+
+  /** A figure that moved: the new one, with the old one struck through beside it. */
+  const row = (
+    sign: string,
+    label: string,
+    value: Cents | string,
+    was: Cents | string | undefined,
+    total = false,
+  ) => {
+    const text = (v: Cents | string) => (typeof v === "string" ? v : money(v));
+    const moved = was !== undefined && was !== value;
+    return (
+      <div className={`${styles.row} ${total ? styles.sum : ""}`}>
+        <span className={styles.sign}>{sign}</span>
+        <span>{label}</span>
+        <span className={styles.was}>{moved ? text(was) : ""}</span>
+        <span className={`${styles.value} ${moved ? styles.moved : ""}`}>{text(value)}</span>
+      </div>
+    );
+  };
+
+  const lines = useMemo(() => {
+    const all = [...flowNow.months, ...flowTrial.months];
+    const low = Math.min(0, ...all.map((m) => m.balanceCents));
+    const high = Math.max(0, ...all.map((m) => m.balanceCents));
+    const long = Math.max(flowNow.months.length, flowTrial.months.length);
+    const x = (i: number) =>
+      CHART.pad + (i * (CHART.width - 2 * CHART.pad)) / Math.max(1, long - 1);
+    const y = (v: number) =>
+      CHART.pad + ((high - v) / Math.max(1, high - low)) * (CHART.height - 2 * CHART.pad);
+    const path = (months: typeof flowNow.months) =>
+      months.map((m, i) => `${x(i)},${y(m.balanceCents)}`).join(" ");
+    // a project with nothing priced has no months: there is no lowest one
+    const lowest = (months: typeof flowNow.months) =>
+      months.reduce<(typeof months)[number] | undefined>(
+        (a, b) => (a === undefined || b.balanceCents < a.balanceCents ? b : a),
+        undefined,
+      );
+    return { x, y, path, lowest, zero: y(0) };
+  }, [flowNow, flowTrial]);
+
+  const monthOptions = costs.map((c, i) => ({ value: String(i), label: month(c.month) }));
+
   return (
-    <svg
-      className={styles.histogram}
-      width={width}
-      height={scale.height}
-      role="img"
-      aria-label="Money out, money in and the balance of each month"
-    >
-      {Array.from({ length: Math.max(months.length, MONTHS_SHOWN) }, (_, i) => (
-        <g key={i}>
-          {i % 2 === 1 ? (
-            <rect
-              x={i * column}
-              y={0}
-              width={column}
-              height={scale.height}
-              className={styles.monthBand}
-            />
-          ) : null}
-        </g>
-      ))}
-      {scale.ticks.map((v) => (
-        <g key={v}>
-          <line
-            x1={0}
-            x2={width}
-            y1={scale.y(v)}
-            y2={scale.y(v)}
-            className={v === 0 ? styles.zeroLine : styles.gridline}
-          />
-          {v !== 0 ? (
-            <text x={6} y={scale.y(v) - 4} className={styles.axis}>
-              {v < 0 ? "-" : ""}
-              {tick(Math.abs(v))}
-            </text>
-          ) : null}
-        </g>
-      ))}
-      {months.map((m, i) => {
-        const centre = i * column + column / 2;
-        const pair = (cents: Cents, x: number, colour: number) =>
-          cents > 0 ? (
-            <g>
-              <rect
-                x={x}
-                y={scale.y(cents)}
-                width={bar}
-                height={scale.y(0) - scale.y(cents)}
-                style={{ fill: `var(--trade-${colour})` }}
+    <Dialog title="Cash flow calculator" onClose={onClose}>
+      <Refusals.Provider value={setProblem}>
+        <div className={styles.column} style={{ width: 300 }}>
+          <h4>Payment terms</h4>
+          {FIELDS.map(({ label, key, max }) => (
+            <label key={key} className={styles.term}>
+              {label}
+              <IntBox
+                value={draft[key]}
+                min={0}
+                max={max}
+                label={label}
+                allowEmpty
+                ring={
+                  draft[key] !== terms[key]
+                    ? scheduleStyles.ringUser
+                    : draft[key] === DEFAULT_TERMS[key]
+                      ? scheduleStyles.ringSystem
+                      : undefined
+                }
+                onCommit={(v) => {
+                  const next = { ...draft, [key]: v ?? 0 };
+                  if (next.advancePercent + next.retentionPercent > 100) {
+                    setProblem(TOO_MUCH_HELD);
+                    return;
+                  }
+                  setProblem(null);
+                  setDraft(next);
+                }}
               />
-              <text
-                x={x + bar / 2}
-                y={scale.y(cents) - 5}
-                textAnchor="middle"
-                className={styles.barValue}
-              >
-                {label(cents)}
-              </text>
-            </g>
-          ) : null;
-        return (
-          <g key={m.month}>
-            {pair(m.costCents, centre - bar - GAP / 2, 4)}
-            {pair(m.receivedCents, centre + GAP / 2, 5)}
-          </g>
-        );
-      })}
-      <polyline points={points.map((p) => p.join(",")).join(" ")} className={styles.balanceLine} />
-      {months.map((m, i) => {
-        const [x, y] = points[i]!;
-        const low = lowest < 0 && m.balanceCents === lowest;
-        return (
-          <g key={m.month}>
-            <circle cx={x} cy={y} r={5} className={low ? styles.lowDot : styles.balanceDot} />
-            <text x={x + 10} y={y + 18} className={low ? styles.lowText : styles.balanceText}>
-              {signed(m.balanceCents)}
-            </text>
-          </g>
-        );
-      })}
-      <g>
-        {LEGEND.map((name, i) => (
-          <g key={name} transform={`translate(${width - (LEGEND.length - i) * 130}, 6)`}>
-            {i < 2 ? (
-              <rect width={10} height={10} rx={2} style={{ fill: `var(--trade-${4 + i})` }} />
-            ) : (
-              <line x1={0} x2={14} y1={5} y2={5} className={styles.balanceLine} />
+              <small className={styles.wasTerm}>
+                {draft[key] !== terms[key] ? `was ${terms[key]}` : ""}
+              </small>
+            </label>
+          ))}
+          {problem ? (
+            <p className={styles.problem} role="alert">
+              {problem}
+            </p>
+          ) : null}
+        </div>
+
+        <div className={styles.column} style={{ flex: 1 }}>
+          <section className={styles.tape}>
+            <header>Price</header>
+            {row("", "Cost", trial.price.costCents, now.price.costCents)}
+            {row(
+              "+",
+              `Overhead ${draft.overheadPercent}%`,
+              trial.price.overheadCents,
+              now.price.overheadCents,
             )}
-            <text x={20} y={9} className={styles.legendText}>
-              {name}
-            </text>
-          </g>
-        ))}
-      </g>
-    </svg>
+            {row(
+              "+",
+              `Profit ${draft.profitPercent}%`,
+              trial.price.profitCents,
+              now.price.profitCents,
+            )}
+            {row("=", "Price", trial.price.priceCents, now.price.priceCents, true)}
+          </section>
+
+          {t && n ? (
+            <section className={styles.tape}>
+              <header>
+                <span>One month</span>
+                <div className={styles.pick}>
+                  <SelectField
+                    label="Month"
+                    value={String(chosen)}
+                    options={monthOptions}
+                    onChange={(v) => setChosen(Number(v))}
+                  />
+                </div>
+              </header>
+              {row("", "Cost out", t.costCents, n.costCents)}
+              {row(
+                "",
+                "Certified (Cost with Overhead and Profit)",
+                t.certifiedCents,
+                n.certifiedCents,
+              )}
+              {row(
+                "−",
+                `Retention ${draft.retentionPercent}% of Certified`,
+                t.retentionCents,
+                n.retentionCents,
+              )}
+              {row(
+                "−",
+                `Advance recovered ${draft.advancePercent}% of Certified`,
+                t.recoveryCents,
+                n.recoveryCents,
+              )}
+              {row(
+                "=",
+                `Paid in ${month(t.paidIn)} (${draft.payDelayMonths} ${draft.payDelayMonths === 1 ? "month" : "months"} after the work)`,
+                t.paidCents,
+                n.paidCents,
+                true,
+              )}
+            </section>
+          ) : null}
+
+          <section className={styles.tape}>
+            <header>Once in the project</header>
+            {row(
+              "",
+              `Advance ${draft.advancePercent}% of Price, paid in ${month(costs[0]?.month ?? "")}`,
+              trial.project.advanceCents,
+              now.project.advanceCents,
+            )}
+            {row(
+              "",
+              "Retention held, all months",
+              trial.project.retentionCents,
+              now.project.retentionCents,
+            )}
+            {trial.project.retentionBackIn
+              ? row(
+                  "",
+                  // the old amount is struck through beside the new one; a moved month is named in the label
+                  `Retention paid back in ${month(trial.project.retentionBackIn)}${
+                    now.project.retentionBackIn &&
+                    now.project.retentionBackIn !== trial.project.retentionBackIn
+                      ? ` (was ${month(now.project.retentionBackIn)})`
+                      : ""
+                  }`,
+                  trial.project.retentionCents,
+                  now.project.retentionCents,
+                )
+              : null}
+          </section>
+        </div>
+
+        <div className={styles.column} style={{ width: 420 }}>
+          <h4>What changes</h4>
+          <div className={styles.compare}>
+            <span />
+            <b>Now</b>
+            <b>With the trial</b>
+            {[
+              ["Price", money(flowNow.priceCents), money(flowTrial.priceCents)],
+              ["Cost", money(now.price.costCents), money(trial.price.costCents)],
+              ["Most to carry", money(flowNow.neededCents), money(flowTrial.neededCents)],
+              [
+                "Short in",
+                flowNow.neededMonth ? month(flowNow.neededMonth) : "Never",
+                flowTrial.neededMonth ? month(flowTrial.neededMonth) : "Never",
+              ],
+              ["Last payment", month(lastPaid(flowNow) ?? ""), month(lastPaid(flowTrial) ?? "")],
+              [
+                "Final balance",
+                money(flowNow.months[flowNow.months.length - 1]?.balanceCents ?? 0),
+                money(flowTrial.months[flowTrial.months.length - 1]?.balanceCents ?? 0),
+              ],
+            ].map(([name, a, b]) => (
+              <div key={name} className={styles.compareRow}>
+                <span>{name}</span>
+                <span>{a}</span>
+                <span className={a !== b ? styles.moved : undefined}>{b}</span>
+              </div>
+            ))}
+          </div>
+          <h4>Balance to date</h4>
+          <svg
+            className={styles.chart}
+            width={CHART.width}
+            height={CHART.height}
+            viewBox={`0 0 ${CHART.width} ${CHART.height}`}
+            role="img"
+            aria-label="Balance to date, now and with the trial"
+          >
+            <line x1="0" x2={CHART.width} y1={lines.zero} y2={lines.zero} className={styles.zero} />
+            <polyline points={lines.path(flowNow.months)} className={styles.lineNow} />
+            <polyline points={lines.path(flowTrial.months)} className={styles.lineTrial} />
+            {[flowNow, flowTrial].map((flow, k) => {
+              const low = lines.lowest(flow.months);
+              if (!low || low.balanceCents >= 0) return null;
+              const i = flow.months.indexOf(low);
+              return (
+                <g key={k}>
+                  <circle
+                    cx={lines.x(i)}
+                    cy={lines.y(low.balanceCents)}
+                    r="3.5"
+                    className={styles.low}
+                  />
+                  <text
+                    x={lines.x(i) + 8}
+                    y={lines.y(low.balanceCents) + 4}
+                    className={styles.lowText}
+                  >
+                    {money(low.balanceCents)}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+          <div className={styles.legend}>
+            <span>
+              <i className={styles.keyNow} /> Now
+            </span>
+            <span>
+              <i className={styles.keyTrial} /> With the trial
+            </span>
+          </div>
+        </div>
+      </Refusals.Provider>
+    </Dialog>
   );
 }

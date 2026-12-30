@@ -1,79 +1,90 @@
-import { monthlyCosts, budgetByDay, budgetByPeriod } from "@/core/budget";
-import { cashFlow } from "@/core/engine";
-import { formatNumber } from "@/core/format";
+import { formatDate, formatNumber, shortDates } from "@/core/format";
+import { activityByPeriod, budgetByDay, budgetByPeriod, budgetFigures } from "@/core/budget";
 import { dollars, monthName } from "./format";
-import { leftOutNotes, planOf, scheduledCosts } from "./plan";
-import { REPORT_INFO, type Cell, type ReportData, type ReportInput } from "./types";
+import { leftOutNotes, periodOf, planOf, scheduledCosts } from "./plan";
+import { REPORT_INFO, type ReportData, type ReportInput } from "./types";
 
-/** Cash flow: what the work costs each month, what the client pays and when, and the money the contractor carries. */
-export function cashflowReport(input: ReportInput): ReportData {
+/** Budget: what the BOQ says each activity costs, spread over the days it is scheduled, added up by week or month. */
+export function budgetReport(input: ReportInput): ReportData {
   const plan = planOf(input);
   const { items, skipped } = scheduledCosts(input.sheet, plan);
-  const costs = monthlyCosts(budgetByPeriod(budgetByDay(plan.axis, items), "month"));
-  const terms = input.payment;
-  const flow = cashFlow(costs, terms);
-  const months = flow.months;
-  const costTotal = costs.reduce((s, c) => s + c.costCents, 0);
-  const lastPaid = [...months].reverse().find((m) => m.receivedCents > 0);
+  const days = budgetByDay(plan.axis, items);
+  const period = periodOf(plan.axis);
+  const periods = budgetByPeriod(days, period);
+  const figs = budgetFigures(days, periods);
+  const day = shortDates(plan.axis[0], plan.axis.at(-1));
+  const label = (from: string) => (period === "week" ? day(from) : monthName(from));
 
-  const line = (
-    label: string,
-    pick: (m: (typeof months)[number]) => number,
-    style: "plain" | "total" = "plain",
-  ) => {
-    const values = months.map(pick);
-    const sum = values.reduce((a, b) => a + b, 0);
-    const cells: Cell[] = [
-      label,
-      style === "total" ? null : sum,
-      ...values.map((v) => (v === 0 && style === "plain" ? null : v)),
-    ];
-    return { style, cells };
-  };
-  const plural = (n: number, word: string) => `${formatNumber(n, 0)} ${word}${n === 1 ? "" : "s"}`;
+  let running = 0;
+  const toDate = periods.map((p) => {
+    running += p.total;
+    return figs.total === 0 ? 0 : running / figs.total;
+  });
+  const first = (dates: readonly string[]) => dates[0] ?? null;
 
   return {
-    kind: "cashflow",
-    title: REPORT_INFO.cashflow.title,
-    landscape: REPORT_INFO.cashflow.landscape,
+    kind: "budget",
+    title: `${REPORT_INFO.budget.title} (per ${period})`,
+    landscape: REPORT_INFO.budget.landscape,
     statusDate: null,
     figures: [
-      { label: "Price", value: dollars(flow.priceCents) },
-      { label: "Cost", value: dollars(costTotal) },
-      { label: "Most to carry", value: dollars(flow.neededCents) },
-      { label: "Short in", value: flow.neededMonth ? monthName(flow.neededMonth) : "Never" },
-      { label: "Last payment", value: lastPaid ? monthName(lastPaid.month) : "" },
-      { label: "Paid after", value: plural(terms.payDelayMonths, "month") },
+      { label: "Total budget", value: dollars(figs.total) },
+      { label: `Peak ${period}`, value: dollars(figs.peak?.total ?? 0) },
+      { label: "Peak starts", value: figs.peak ? formatDate(figs.peak.from) : "" },
+      { label: "Average per day", value: dollars(figs.averagePerDay) },
+      { label: "Duration", value: `${formatNumber(days.length, 0)} days` },
+      { label: `${period === "week" ? "Weeks" : "Months"}`, value: String(periods.length) },
     ],
     chart:
-      months.length === 0
+      periods.length === 0
         ? null
         : {
-            kind: "cash",
-            labels: months.map((m) => monthName(m.month)),
-            cost: months.map((m) => m.costCents / 100),
-            received: months.map((m) => m.receivedCents / 100),
-            balance: months.map((m) => m.balanceCents / 100),
+            kind: "bars",
+            labels: periods.map((p) => label(p.from)),
+            series: [{ name: `Budget per ${period}`, values: periods.map((p) => p.total / 100) }],
+            stacked: false,
+            unit: "dollars",
+            line: { name: "Budget to date", values: toDate },
           },
-    notes: [
-      ...leftOutNotes(skipped),
-      `Overhead ${terms.overheadPercent}%   Profit ${terms.profitPercent}%   Advance ${terms.advancePercent}%`,
-      `Retention ${terms.retentionPercent}%   Paid after ${plural(terms.payDelayMonths, "month")}   Retention back after ${plural(terms.retentionMonths, "month")}`,
-    ],
+    notes: leftOutNotes(skipped),
     table: {
       fixed: 1,
       columns: [
-        { label: "Item", kind: "text", weight: 20 },
-        { label: "Total", kind: "dollars", weight: 9 },
-        ...months.map((m) => ({ label: monthName(m.month), kind: "dollars" as const, weight: 8 })),
+        { label: "Activity", kind: "text", weight: 16 },
+        { label: "Budget", kind: "dollars", weight: 9 },
+        { label: "Share", kind: "percent", weight: 7 },
+        { label: "From", kind: "date", weight: 12 },
+        { label: "To", kind: "date", weight: 12 },
+        ...periods.map((p) => ({ label: label(p.from), kind: "dollars" as const, weight: 8 })),
       ],
       rows: [
-        line("Cost out", (m) => m.costCents),
-        line("Certified (price of the work)", (m) => m.certifiedCents),
-        line("Retention held", (m) => m.retentionCents),
-        line("Advance recovered", (m) => m.recoveryCents),
-        line("Received", (m) => m.receivedCents),
-        line("Balance to date", (m) => m.balanceCents, "total"),
+        ...items.map((a) => ({
+          style: "plain" as const,
+          cells: [
+            a.name,
+            a.cents,
+            figs.total === 0 ? 0 : a.cents / figs.total,
+            first(a.dates),
+            a.dates[a.dates.length - 1] ?? null,
+            ...activityByPeriod(a, periods).map((c) => (c === 0 ? null : c)),
+          ],
+        })),
+        {
+          style: "total" as const,
+          cells: [
+            "Total",
+            figs.total,
+            figs.total === 0 ? 0 : 1,
+            days[0]?.date ?? null,
+            days[days.length - 1]?.date ?? null,
+            ...periods.map((p) => p.total),
+          ],
+        },
+        {
+          style: "sub" as const,
+          kind: "percent" as const,
+          cells: ["To date", null, null, null, null, ...toDate],
+        },
       ],
     },
   };

@@ -1,29 +1,26 @@
-"use client";
+import type { ReactNode, Ref } from "react";
+import list from "./list.module.css";
 
-import { ask } from "./Ask";
-import { hasUnsaved, setLeaving } from "./useUnsavedGuard";
+interface Props {
+  /** Shut until a row or an "Add" button asks for it. */
+  open: boolean;
+  onClose: () => void;
+  ref?: Ref<HTMLElement>;
+  className?: string;
+  children: ReactNode;
+}
 
-export function SignOutButton({ className }: { className?: string }) {
-  async function signOut() {
-    // unsaved work is named before the session ends, not after
-    const question = hasUnsaved() ? "Sign out without saving?" : "Do you want to sign out?";
-    if (!(await ask(question, { yes: "Sign out", no: "Cancel" }))) return;
-    const response = await fetch("/api/auth/logout", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: "{}",
-    }).catch(() => null);
-    // a full load, so nothing of the signed-in screens stays in memory
-    if (response?.ok || response?.status === 401) {
-      setLeaving(true);
-      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-      window.location.assign("/login");
-    }
-  }
-
+/**
+ * The detail panel beside a list. It stays mounted while shut, so what was typed in it is still
+ * there when it is opened again.
+ */
+export function SidePanel({ open, onClose, ref, className, children }: Props) {
   return (
-    <button type="button" className={className} onClick={signOut}>
-      Sign out
-    </button>
+    <aside className={`${className ?? list.side} ${list.aside}`} ref={ref} hidden={!open}>
+      <button type="button" className={`${list.chip} ${list.close}`} onClick={onClose}>
+        Close
+      </button>
+      {children}
+    </aside>
   );
 }

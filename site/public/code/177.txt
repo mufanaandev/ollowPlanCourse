@@ -1,42 +1,318 @@
-"use client";
+/* the colours of the three curves: planned navy, earned the accent, actual orange */
+.plannedKey {
+  fill: var(--plan);
+}
 
-import { Barlow_Semi_Condensed } from "next/font/google";
-import { useState } from "react";
-import { SignInDialog } from "@/web/screens/login/SignInDialog";
-import { ThemeSwitch } from "@/web/ui/ThemeSwitch";
-import { HEIGHT, WIDTH } from "./picture/pen";
-import { usePicture } from "./usePicture";
-import styles from "./landing.module.css";
+.earnedKey {
+  fill: var(--accent);
+}
 
-// the drawn text uses real bold weights, which the rest of the app does not load
-const sans = Barlow_Semi_Condensed({ subsets: ["latin"], weight: ["400", "600", "700"] });
+.actualKey {
+  fill: var(--trade-4);
+}
 
-/** The page before sign in: a site being built as the figures follow it, and the way in. */
-export function LandingScreen({ next, askNow }: { next: string; askNow: boolean }) {
-  const [signingIn, setSigningIn] = useState(askNow);
-  const { stage, scene, sheet } = usePicture(sans.style.fontFamily);
+/* the lines of what was recorded: earned the accent, actual orange; the lines alone, no dots */
+.earnedLine,
+.actualLine {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
 
-  return (
-    <main className={`${styles.page} ${sans.className}`}>
-      <h1 className={styles.hidden}>Ollow Plan: scope, time and cost</h1>
-      <div ref={stage} className={styles.stage}>
-        <canvas ref={scene} className={styles.scene} width={2184} height={723} aria-hidden="true" />
-        <canvas
-          ref={sheet}
-          className={styles.sheet}
-          width={WIDTH * 1.5}
-          height={HEIGHT * 1.5}
-          role="img"
-          aria-label="A sample project: its schedule, budget and earned value as it is built"
-        />
-        <div className={styles.theme}>
-          <ThemeSwitch />
-        </div>
-        <button type="button" className={styles.open} onClick={() => setSigningIn(true)}>
-          Sign in
-        </button>
-      </div>
-      {signingIn ? <SignInDialog next={next} onClose={() => setSigningIn(false)} /> : null}
-    </main>
-  );
+.earnedLine {
+  stroke: var(--accent);
+}
+
+.actualLine {
+  stroke: var(--trade-4);
+  /* wider and under the earned line, so both show when they lie on each other */
+  stroke-width: 3.5;
+}
+
+.small {
+  min-height: 24px;
+  padding: 0 var(--space-3);
+  font-size: var(--type-s);
+}
+
+
+.plannedText {
+  fill: var(--plan);
+}
+
+.earnedText {
+  fill: var(--accent);
+}
+
+.actualText {
+  fill: var(--trade-4);
+}
+
+.forecastLine {
+  stroke: var(--trade-4);
+  stroke-width: 2;
+  stroke-dasharray: 6 5;
+}
+
+.forecastText {
+  fill: var(--trade-4);
+  font-size: 11.5px;
+  font-weight: 700;
+  paint-order: stroke;
+  stroke: var(--panel);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+
+/* the left block: the status date, the two variances, the progress bars and the forecast */
+.left {
+  display: flex;
+  flex-direction: column;
+  font-size: var(--type-s);
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-top: 1px solid var(--line);
+}
+
+.pair .variance + .variance {
+  border-left: 1px solid var(--line);
+}
+
+.variance {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: var(--space-2) var(--space-4) var(--space-3);
+  border-left: 3px solid var(--danger-mark);
+}
+
+.variance.good {
+  border-left-color: var(--typed);
+}
+
+.varianceHead {
+  color: var(--text-strong);
+  font-weight: 700;
+}
+
+.figure {
+  margin-top: var(--space-2);
+  color: var(--danger-mark);
+  font-family: var(--font-mono);
+  font-size: var(--type-xl);
+  line-height: 1.2;
+}
+
+.word {
+  color: var(--danger-mark);
+  font-size: var(--type-s);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.good .figure,
+.good .word,
+.goodText {
+  color: var(--typed);
+}
+
+.fact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 20px;
+}
+
+.fact span:last-child {
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+
+.bad {
+  color: var(--danger-mark);
+}
+
+.block {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: var(--space-2) var(--space-4) var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.blockHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  color: var(--text-strong);
+  font-weight: 700;
+}
+
+.hint {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+/* a bar of the progress: how much of the budget is planned, earned and spent */
+.bar {
+  display: grid;
+  grid-template-columns: 56px 1fr 52px;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--text-muted);
+}
+
+.track {
+  height: 12px;
+  background: var(--row-alt);
+}
+
+.track i {
+  display: block;
+  height: 100%;
+}
+
+.bar b {
+  color: var(--text-strong);
+  font-family: var(--font-mono);
+  text-align: right;
+}
+
+/* the table: the typed boxes sit in their cells, the variances turn red under zero */
+table td.cellBox {
+  padding: 2px 4px;
+}
+
+/* the box is as wide as its biggest number (--box-chars figures), the same in every row, and sits in the middle of the column */
+table td.cellBox input {
+  display: block;
+  box-sizing: border-box;
+  width: calc(var(--box-chars) * 1ch + 20px);
+  max-width: 100%;
+  margin: 0 auto;
+  height: 22px;
+  padding: 0 6px;
+  text-align: right;
+  font-weight: 400;
+}
+
+/* the title, the box and the total of a typed column are centred */
+table th.mid.mid,
+table td.mid.mid {
+  text-align: center;
+}
+
+table td.neg {
+  color: var(--danger-mark);
+  font-weight: 700;
+}
+
+/* a negative figure in the dark total row */
+table td.negOnDark {
+  color: var(--danger-on-dark);
+  font-weight: 700;
+}
+
+.idle .figure,
+.idle .word {
+  color: var(--text-muted);
+}
+
+.variance.idle {
+  border-left-color: var(--line-strong);
+}
+
+/* the status date: one thin line in the text colour, no band and no yellow */
+.statusLine {
+  stroke: var(--text-muted);
+  stroke-width: 1;
+}
+
+/* the status date box matches the line: plain border, no yellow */
+.left select.plainBox {
+  border: 1px solid var(--line-strong);
+}
+
+/* the weeks: a faint grey row over the activities that start in it, its date is the heading */
+table tr.groupRow td {
+  background: var(--row-alt);
+  color: var(--text-strong);
+  font-weight: 700;
+}
+
+table tr.groupRow td:first-child {
+  background: var(--row-alt);
+}
+
+/* the activities sit a little in from the week heading */
+table td.indent {
+  padding-left: 22px;
+}
+
+table td.code {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+
+/* one size for the whole table: the titles small, every figure and name the same */
+table.evm thead th {
+  font-size: var(--type-xs);
+}
+
+table.evm tbody td,
+table.evm tbody td input {
+  font-size: var(--type-m);
+}
+
+/* close rows: a figure and a box fit in 24 px, so more activities show without scrolling */
+table.evm tbody td {
+  height: 24px;
+}
+
+table.evm td.cellBox {
+  padding-top: 1px;
+  padding-bottom: 1px;
+}
+
+table.evm td.cellBox input {
+  height: 20px;
+}
+
+/* the table scrolls inside its own box; the titles stay at its top and the Total row at its foot */
+.tableScroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* with few rows an empty one takes the height left, so the Total stands at the foot */
+.tableScroll table.evm {
+  height: 100%;
+}
+
+table.evm tr.filler td {
+  height: 100%;
+  padding-block: 0;
+}
+
+table.evm thead th {
+  top: -1px;
+  height: 22px;
+  box-sizing: border-box;
+}
+
+table.evm tr.totalRow td {
+  position: sticky;
+  /* a pixel over the edge: the collapsed borders leave a seam where the rows show through */
+  bottom: -1px;
+  z-index: 2;
+}
+
+table.evm tr.totalRow td:first-child {
+  z-index: 3;
 }

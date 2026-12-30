@@ -1,35 +1,11 @@
-.group {
-  display: flex;
-  align-items: center;
+export const NOTIFY_EVENT = "ollow:notify";
+
+export interface Notice {
+  text: string;
+  failed: boolean;
 }
 
-.button {
-  min-height: var(--field-height);
-  padding: 0 var(--space-3);
-  margin-left: -1px;
-  border: 1px solid var(--accent);
-  border-radius: 0;
-  background: var(--panel);
-  color: var(--accent);
-  font: inherit;
-  font-size: var(--type-s);
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  cursor: pointer;
-}
-
-.button:first-child {
-  margin-left: 0;
-}
-
-.button[aria-pressed="true"] {
-  background: var(--accent);
-  color: var(--bg);
-}
-
-.button:focus-visible {
-  position: relative;
-  outline: 2px solid var(--text-strong);
-  outline-offset: 2px;
+/** Says in one short line that an action worked, or did not. */
+export function notify(text: string, failed = false): void {
+  window.dispatchEvent(new CustomEvent<Notice>(NOTIFY_EVENT, { detail: { text, failed } }));
 }

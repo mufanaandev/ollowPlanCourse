@@ -1,6 +1,11 @@
-import { MAX_SHEET_BYTES, protectedRoute, readJson } from "@/server/http";
-import { saveLibrary } from "@/server/library";
+import { getDb } from "@/server/db";
+import { publicRoute } from "@/server/http";
 
-export const PATCH = protectedRoute("library:write", async ({ request, user }) =>
-  saveLibrary(user.id, await readJson(request, MAX_SHEET_BYTES)),
-);
+// asked by the deploy script before a release is kept, so it must run each time
+export const dynamic = "force-dynamic";
+
+/** Says only that the app is up: its settings are accepted and the database answers. */
+export const GET = publicRoute(async () => {
+  await (await getDb()).command({ ping: 1 });
+  return { ok: true };
+});

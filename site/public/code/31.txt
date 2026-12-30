@@ -1,6 +1,11 @@
-import { protectedRoute, readJson } from "@/server/http";
-import { createWorker } from "@/server/workers";
+import { idParam, protectedRoute, readJson } from "@/server/http";
+import { deleteWorker } from "@/server/worker-use";
+import { renameWorker } from "@/server/workers";
 
-export const POST = protectedRoute("settings:write", async ({ request, user }) =>
-  createWorker(user.id, await readJson(request)),
+export const PATCH = protectedRoute("settings:write", async ({ request, user, params }) =>
+  renameWorker(user.id, idParam(params), await readJson(request)),
+);
+
+export const DELETE = protectedRoute("settings:write", async ({ request, user, params }) =>
+  deleteWorker(user.id, idParam(params), await readJson(request)),
 );

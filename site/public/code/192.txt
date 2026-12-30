@@ -1,108 +1,165 @@
-import { useEffect, useRef } from "react";
-import { parseTheme } from "@/web/ui/theme";
-import { drawBudget } from "./picture/budget";
-import { drawCurves } from "./picture/curves";
-import { drawHeader } from "./picture/header";
-import { COLOR, createPen, HEIGHT, useColors as paintIn, WIDTH, type Fonts } from "./picture/pen";
-import { clamp, stagesAt } from "./picture/sample";
-import { drawSchedule } from "./picture/schedule";
-import { createRenderer } from "./scene/renderer";
+// A tower: its plan seen from above, and what stands of it at a date of the sample project.
+import { MATERIAL as M } from "./materials";
+import { normalize, type Mesh, type V2, type V3 } from "./mesh";
 
-/** The panels are drawn this far in from the sides of the sheet, then spread to reach them. */
-const PANEL_INSET = 6;
-/** The thin line left between the sheet and each side of the window, in pixels. */
-const EDGE = 6;
-/** How far one side may be stretched past the other before a wider margin is better. */
-const MOST_STRETCH = 1.12;
+const STOREY = 3.3;
+const PODIUM = 6.5;
 
-/** Seconds for one whole project; it starts again at once. */
-const BUILD = 26;
-/** Half the screen's usual pace: enough for this motion and easier on a weak computer. */
-const FRAME_MS = 1000 / 31;
-/** The date shown to somebody who asked the computer for less motion. */
-const STILL = 0.62;
+export interface Stages {
+  /** The shares (0 to 1) of the frame, the block walls and the face that stand. */
+  frame: number;
+  walls: number;
+  face: number;
+}
 
-/** Plays the sample project on the two canvases: the site in 3D, and the figures over and under it. */
-export function usePicture(sans: string) {
-  const stage = useRef<HTMLDivElement>(null);
-  const scene = useRef<HTMLCanvasElement>(null);
-  const sheet = useRef<HTMLCanvasElement>(null);
+export interface Tower {
+  x: number;
+  z: number;
+  w: number;
+  floors: number;
+  face: number;
+  /** How much later than the first tower it is built, as a share of the project. */
+  lag: number;
+  foot: Foot;
+}
 
-  useEffect(() => {
-    const box = stage.current;
-    const canvas = sheet.current;
-    const g = canvas?.getContext("2d");
-    if (!box || !scene.current || !canvas || !g) return;
+interface Foot {
+  points: V2[];
+  /** The number of pieces of the curved front; 0 for a flat building. */
+  curve: number;
+}
 
-    // the sheet reaches the walls but for a thin line: it may stretch a little one way to do so
-    const fit = () => {
-      const across = (window.innerWidth - 2 * EDGE) / WIDTH;
-      const down = window.innerHeight / HEIGHT;
-      const most = Math.min(across, down) * MOST_STRETCH;
-      box.style.transform = `translate(-50%, -50%) scale(${Math.min(across, most)}, ${Math.min(down, most)})`;
-    };
-    fit();
-    window.addEventListener("resize", fit);
+/** The outline of a building: a rectangle, its front bulging out when `bulge` is above 0. */
+export function plan(
+  x: number,
+  z: number,
+  w: number,
+  d: number,
+  bulge: number,
+  turn: number,
+): Foot {
+  const points: V2[] = [];
+  const pieces = bulge ? 22 : 1;
+  for (let i = 0; i <= pieces; i++) {
+    const t = i / pieces;
+    points.push([-w / 2 + w * t, d / 2 + bulge * (1 - (2 * t - 1) ** 2)]);
+  }
+  points.push([w / 2, -d / 2], [-w / 2, -d / 2]);
+  const c = Math.cos(turn);
+  const s = Math.sin(turn);
+  return {
+    points: points.map(([px, pz]): V2 => [x + px * c + pz * s, z - px * s + pz * c]),
+    curve: bulge ? pieces : 0,
+  };
+}
 
-    const mono = getComputedStyle(document.documentElement)
-      .getPropertyValue("--font-jetbrains")
-      .trim();
-    const fonts: Fonts = { sans, mono: mono || "monospace" };
-    g.setTransform(canvas.width / WIDTH, 0, 0, canvas.width / WIDTH, 0, 0);
-    const pen = createPen(g, fonts);
-    const render = createRenderer(scene.current);
-    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const outward = (a: V2, b: V2): V3 => normalize([-(b[1] - a[1]), 0, b[0] - a[0]]);
+const next = (foot: Foot, i: number): V2 => foot.points[(i + 1) % foot.points.length]!;
 
-    const draw = (p: number, time: number) => {
-      const theme = parseTheme(document.documentElement.dataset.theme);
-      paintIn(theme);
-      render?.(p, time, stagesAt(p), theme === "dark");
-      g.clearRect(0, 0, WIDTH, HEIGHT);
-      // the strip behind the panels; the 3D site shows between it and the header
-      pen.box(0, 566, WIDTH, HEIGHT - 566, COLOR.bg);
-      drawHeader(pen, p);
-      // the panels end where the 3D picture above them ends
-      const spread = WIDTH / (WIDTH - 2 * PANEL_INSET);
-      g.save();
-      g.transform(spread, 0, 0, 1, -PANEL_INSET * spread, 0);
-      drawSchedule(pen, p);
-      drawBudget(pen, p);
-      drawCurves(pen, p);
-      g.restore();
-    };
+function floorPlate(mesh: Mesh, foot: Foot, y: number, material: number) {
+  const n = foot.points.length;
+  const mid = foot.points.reduce<V2>((s, p) => [s[0] + p[0] / n, s[1] + p[1] / n], [0, 0]);
+  foot.points.forEach((a, i) => {
+    const b = next(foot, i);
+    const centre: V3 = [mid[0], y, mid[1]];
+    mesh.quad([centre, [a[0], y, a[1]], [b[0], y, b[1]], centre], material);
+  });
+}
 
-    let frame = 0;
-    let last = 0;
-    let stopped = false;
-    const start = performance.now();
-    const tick = (now: number) => {
-      frame = requestAnimationFrame(tick);
-      if (now - last < FRAME_MS) return;
-      last = now;
-      const time = (now - start) / 1000 + 3;
-      draw(clamp((time % BUILD) / BUILD), time);
-    };
-    const begin = () => {
-      if (stopped) return;
-      if (still) draw(STILL, 13);
-      else frame = requestAnimationFrame(tick);
-    };
-    // a still picture is drawn again when the theme is switched; a moving one follows by itself
-    const theme = new MutationObserver(() => still && !stopped && draw(STILL, 13));
-    theme.observe(document.documentElement, { attributeFilter: ["data-theme"] });
+/** The walls between two heights; `share` puts up only the first part of the way round. */
+function skin(mesh: Mesh, foot: Foot, low: number, high: number, material: number, share = 1) {
+  const p = foot.points;
+  const count = Math.ceil(p.length * share);
+  let along = 0;
+  p.forEach((a, i) => {
+    const b = next(foot, i);
+    if (i < count) {
+      const round = i < foot.curve;
+      mesh.wall(
+        a,
+        b,
+        low,
+        high,
+        material,
+        along,
+        round
+          ? [outward(p[Math.max(0, i - 1)]!, b), outward(a, p[Math.min(foot.curve, i + 2)]!)]
+          : undefined,
+      );
+    }
+    along += Math.hypot(b[0] - a[0], b[1] - a[1]);
+  });
+}
 
-    Promise.all([
-      document.fonts.load(`16px ${fonts.sans}`),
-      document.fonts.load(`16px ${fonts.mono}`),
-    ]).then(begin, begin);
+function columns(mesh: Mesh, foot: Foot, low: number, high: number, size: number) {
+  foot.points.forEach((a, i) => {
+    const b = next(foot, i);
+    if (i < foot.curve) {
+      if (i % 4 === 0) mesh.box(a[0], low, a[1] - 0.5, size, high - low, size, M.CONCRETE);
+      return;
+    }
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    for (let k = 0; k <= length / 5.5; k++) {
+      const t = Math.min(1, (k * 5.5) / length);
+      const x = a[0] + (b[0] - a[0]) * t;
+      const z = a[1] + (b[1] - a[1]) * t;
+      mesh.box(x, low, z, size, high - low, size, M.CONCRETE);
+    }
+  });
+}
 
-    return () => {
-      stopped = true;
-      cancelAnimationFrame(frame);
-      theme.disconnect();
-      window.removeEventListener("resize", fit);
-    };
-  }, [sans]);
+/** The lift core rising ahead of the floors, with its yellow climbing form and starter posts. */
+function core(mesh: Mesh, tower: Tower, top: number) {
+  const { x, z, w } = tower;
+  mesh.box(x, top - 1, z - 2, w * 0.3, 8, 7, M.CONCRETE);
+  for (let k = 0; k < 3; k++)
+    mesh.box(x, top + 1.4 + k * 2.2, z - 2, w * 0.3 + 0.8, 0.35, 7.8, M.PAINT);
+  tower.foot.points.forEach((p, i) => {
+    if (i % 2 === 0) mesh.box(p[0], top, p[1], 0.25, 1.5, 0.25, M.PAINT);
+  });
+}
 
-  return { stage, scene, sheet };
+/** The open lattice on top of a finished tower. */
+function crown(mesh: Mesh, foot: Foot, y: number) {
+  foot.points.forEach((a, i) => {
+    const b = next(foot, i);
+    mesh.box(a[0], y, a[1], 0.28, 3.4, 0.28, M.METAL);
+    for (const h of [1.6, 3.3]) mesh.beam([a[0], y + h, a[1]], [b[0], y + h, b[1]], 0.14, M.METAL);
+  });
+}
+
+/** Adds what stands of the tower and returns the height it has reached. */
+export function addTower(mesh: Mesh, tower: Tower, stages: Stages): number {
+  const foot = tower.foot;
+  const frame = stages.frame * tower.floors;
+  const face = stages.face * tower.floors;
+  const podium = Math.min(1, frame);
+  if (podium <= 0) return 0;
+  columns(mesh, foot, 0, PODIUM * podium, 0.9);
+  if (face > 0)
+    skin(
+      mesh,
+      foot,
+      0,
+      PODIUM * 0.94,
+      tower.face === M.STONE ? M.DARK : M.GLASS,
+      Math.min(1, face),
+    );
+  for (let i = 0; i < Math.ceil(frame); i++) {
+    const y = PODIUM + i * STOREY;
+    const part = Math.min(1, frame - i);
+    const clad = Math.max(0, Math.min(1, face - i));
+    const block = Math.max(0, Math.min(1, stages.walls * tower.floors - i));
+    if (clad < 1) columns(mesh, foot, y, y + STOREY * Math.min(1, part * 2), 0.55);
+    if (part > 0.5) {
+      skin(mesh, foot, y + STOREY - 0.45, y + STOREY, clad >= 1 ? M.METAL : M.CONCRETE);
+      floorPlate(mesh, foot, y + STOREY, M.CONCRETE);
+    }
+    if (clad < 1 && block > 0) skin(mesh, foot, y, y + STOREY - 0.45, M.BRICK, block);
+    if (clad > 0) skin(mesh, foot, y, y + STOREY, tower.face, clad);
+  }
+  const top = PODIUM + Math.min(tower.floors, frame) * STOREY;
+  if (stages.frame > 0 && stages.frame < 1) core(mesh, tower, top);
+  if (stages.face >= 1) crown(mesh, foot, PODIUM + tower.floors * STOREY);
+  return top;
 }

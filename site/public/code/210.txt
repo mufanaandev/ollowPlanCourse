@@ -1,33 +1,305 @@
-.form {
+.bar {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  padding: var(--space-3) var(--gutter) var(--space-6);
-}
-
-.title {
-  margin: 0;
-  color: var(--accent);
-  font-size: var(--type-l);
-  font-weight: 400;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-}
-
-.hint {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: var(--type-m);
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--gutter);
+  border-bottom: 1px solid var(--line);
 }
 
 .actions {
-  display: grid;
-  grid-template-columns: 1fr 1.6fr;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-2);
 }
 
-.failed {
+/* Fixed layout: every column has the width written here and a long name is cut inside its cell,
+   so no text runs into the next column. The table is as wide as its columns and scrolls inside
+   its frame when the screen is narrower. */
+.table,
+.workTypes {
+  table-layout: fixed;
+}
+
+/* refCol + descCol + unitCol + typeCol, then one column per worker */
+.table {
+  min-width: calc(840px + var(--workers) * 80px);
+}
+
+/* noCol + typeCol + unitCol + sourceCol + usedCol, then one column per worker */
+.workTypes {
+  min-width: calc(640px + var(--workers) * 80px);
+}
+
+.noCol {
+  width: 48px;
+}
+
+.refCol {
+  width: 56px;
+}
+
+.descCol {
+  width: 420px;
+}
+
+.unitCol {
+  width: 64px;
+}
+
+.typeCol {
+  width: 300px;
+}
+
+.tradeCol {
+  width: 80px;
+}
+
+.sourceCol {
+  width: 130px;
+}
+
+.usedCol {
+  width: 96px;
+}
+
+/* a cell that holds a cut name: it must not let the name push into the next column */
+table td.clipCell {
+  overflow: hidden;
+}
+
+/* the long trade names go over two or three lines; `table th` of the list is more specific than a plain class */
+table th.tradeHead {
+  padding: var(--space-1);
+  line-height: 1.2;
+  letter-spacing: 0.04em;
+  vertical-align: middle;
+  white-space: normal;
+}
+
+/* the levels of the work breakdown, as in the Library */
+table.table tbody tr.group td {
+  background: var(--wbs-1);
+  color: var(--wbs-1-text);
+  font-size: var(--type-s);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+table.table tbody tr.part td {
+  background: var(--wbs-mid);
+  color: var(--text-strong);
+}
+
+table.table tbody tr.activity td {
+  background: var(--wbs-2);
+  color: var(--text-strong);
+}
+
+.heading {
+  color: var(--text-muted);
+}
+
+/* the second line of a trade head and of a figure: what the number counts */
+.perWorker {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--type-s);
+  letter-spacing: 0;
+  text-transform: none;
+  opacity: 0.8;
+}
+
+.perDay {
+  display: block;
+  margin-top: 1px;
+  color: var(--text-muted);
+  font-family: var(--font-sans, inherit);
+  font-size: var(--type-s);
+  line-height: 1;
+}
+
+/* The first columns stay in place while the trades scroll sideways. Lines: Ref, Description, Unit,
+   Work type (offsets are the widths above: 56, 56+420, 56+420+64). Work types: No., Name, Unit. */
+td.s1,
+td.s2,
+td.s3,
+td.s4,
+td.t0,
+td.t1,
+td.t2 {
+  position: sticky;
+  z-index: 1;
+  /* a cell that stays must cover what scrolls under it; the level rows set their own colour */
+  background-color: var(--panel);
+}
+
+table th.s1,
+table th.s2,
+table th.s3,
+table th.s4,
+table th.t0,
+table th.t1,
+table th.t2 {
+  position: sticky;
+  z-index: 3;
+}
+
+.s1 {
+  left: 0;
+}
+.s2 {
+  left: 56px;
+}
+.s3 {
+  left: 476px;
+}
+.s4 {
+  left: 540px;
+}
+.t0 {
+  left: 0;
+}
+.t1 {
+  left: 48px;
+}
+.t2 {
+  left: 348px;
+}
+
+/* a line under the last fixed column, so the edge of the scrolling part is clear */
+.edge {
+  box-shadow: 1px 0 0 var(--line-strong);
+}
+
+/* the row under the mouse: the tint goes over the panel colour, never see-through */
+table.table tbody tr:not(.group, .part, .activity):hover td.s1,
+table.table tbody tr:not(.group, .part, .activity):hover td.s2,
+table.table tbody tr:not(.group, .part, .activity):hover td.s3,
+table.table tbody tr:not(.group, .part, .activity):hover td.s4,
+table.workTypes tbody tr:hover td.t0,
+table.workTypes tbody tr:hover td.t1,
+table.workTypes tbody tr:hover td.t2 {
+  background: linear-gradient(var(--accent-fill), var(--accent-fill)), var(--panel);
+}
+
+/* a small mark where the user changed a figure or the work type of a line */
+.dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: var(--space-1);
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
+}
+
+/* the same mark in front of a cut name: it stays on the name's line and never shrinks */
+.dotBefore {
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
+  width: 6px;
+  height: 6px;
+  margin-right: var(--space-1);
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+/* the trades of the figure fields: two columns where there is room, one on a phone */
+.figures {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  min-width: 0;
   margin: 0;
-  color: var(--danger-text);
+  padding: 0;
+  border: 0;
+}
+
+.figures > legend {
+  grid-column: 1 / -1;
+  padding: 0;
+  margin-bottom: var(--space-1);
   font-size: var(--type-m);
+}
+
+.figures > p {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+@media (max-width: 480px) {
+  .figures {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.figureList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.figureList li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--type-m);
+}
+
+.searchLabel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+/* the shared search field grows in a row; in this column it keeps one line and the full width */
+.searchLabel > input {
+  flex: none;
+  max-width: none;
+}
+
+.suggestions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* a whole row is the button; 44 px high so a thumb can hit it */
+.suggestion {
+  width: 100%;
+  min-height: 44px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.suggestion:hover:not(:disabled),
+.suggestion:focus-visible {
+  border-color: var(--accent);
+  background: var(--accent-fill);
+}
+
+.suggestion:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* a unit keeps its own letters inside an upper case button */
+.unitText {
+  text-transform: none;
 }

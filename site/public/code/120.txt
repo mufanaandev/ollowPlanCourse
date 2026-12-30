@@ -1,51 +1,17 @@
-import "server-only";
-import { createHash } from "node:crypto";
-import { ObjectId } from "mongodb";
-import type { AccountView } from "@/core/account/types";
-import type { SessionUser } from "./auth";
-import { PASSWORD_MIN } from "./credentials";
-import { getDb, securityEventsOf, usersOf } from "./db";
-import { listSessions } from "./sessions";
+import { type NextRequest, NextResponse } from "next/server";
+import { contentSecurityPolicy } from "@/server/csp";
+import { isAllowedHost } from "@/server/hosts";
 
-const SHOWN = 8;
-
-export async function accountView(
-  session: SessionUser,
-  token: string | undefined,
-): Promise<AccountView> {
-  const db = await getDb();
-  // the development user has no account record
-  const user = ObjectId.isValid(session.id)
-    ? await usersOf(db).findOne({ _id: new ObjectId(session.id) })
-    : null;
-  const events = securityEventsOf(db);
-  // a refused sign in knows only the hash of the address that was typed
-  const mine = user
-    ? {
-        $or: [
-          { userId: session.id },
-          { emailHash: createHash("sha256").update(user.email).digest("hex") },
-        ],
-      }
-    : { userId: session.id };
-  const newest = (filter: object) => events.find(filter).sort({ at: -1 }).limit(1).next();
-  const [devices, activity, changed, signIn] = await Promise.all([
-    listSessions(session.id, token),
-    events.find(mine).sort({ at: -1 }).limit(SHOWN).toArray(),
-    newest({ userId: session.id, type: { $in: ["password_changed", "password_reset"] } }),
-    newest({ userId: session.id, type: "signed_in" }),
-  ]);
-  return {
-    twoFactor: Boolean(user?.totp),
-    required: session.role === "owner",
-    passwordMin: PASSWORD_MIN,
-    passwordChangedAt: (changed?.at ?? user?.createdAt)?.toISOString() ?? null,
-    lastSignIn: signIn?.at.toISOString() ?? null,
-    devices,
-    activity: activity.map((e) => ({
-      id: e._id.toHexString(),
-      at: e.at.toISOString(),
-      type: e.type,
-    })),
-  };
+/** Runs before every page and API call. */
+export function proxy(request: NextRequest) {
+  if (!isAllowedHost(request.headers.get("host")))
+    return new NextResponse("Forbidden", { status: 403 });
+  const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
+  const policy = contentSecurityPolicy(nonce, process.env.NODE_ENV === "development");
+  // Next reads the nonce from the request and puts it on its own scripts
+  const headers = new Headers(request.headers);
+  headers.set("Content-Security-Policy", policy);
+  const response = NextResponse.next({ request: { headers } });
+  response.headers.set("Content-Security-Policy", policy);
+  return response;
 }

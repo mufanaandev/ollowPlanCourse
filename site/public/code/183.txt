@@ -1,58 +1,134 @@
-// The made-up project the landing page plays through: no figure here comes from anybody's data.
-import type { Stages } from "../scene/tower";
+// The few strokes the flat part of the picture is made of, on a 1456 by 827 sheet.
+export const WIDTH = 1456;
+export const HEIGHT = 827;
 
-export const BAC = 250000;
-const START = Date.UTC(2026, 3, 22);
-const DAY = 864e5;
+const LIGHT = {
+  bg: "#f5f7f9",
+  panel: "#fff",
+  stripe: "#f6f8fa",
+  alt: "#eef2f5",
+  line: "#dbe3e8",
+  strong: "#b7c6ce",
+  text: "#2b3b44",
+  ink: "#0d181e",
+  muted: "#5a6d77",
+  accent: "#0b6e8a",
+  accentFill: "#d9eef5",
+  head: "#12708a",
+  headText: "#f2fbfd",
+  plan: "#24465f",
+  part: "#9dc0e6",
+  actual: "#d97a1e",
+  good: "#1e8e4e",
+  bad: "#b3303e",
+  gold: "#d9a400",
+  brandGold: "#f2c14e",
+  badArc: "#efc9cd",
+  goodArc: "#bfe0cc",
+};
 
-export const clamp = (v: number, low = 0, high = 1) => Math.max(low, Math.min(high, v));
-/** How far `p` has gone from `a` to `b`, between 0 and 1. */
-export const span = (p: number, a: number, b: number) => clamp((p - a) / (b - a));
+// the app's dark tokens (globals.css)
+const DARK: typeof LIGHT = {
+  bg: "#04070a",
+  panel: "#070d12",
+  stripe: "#0b141a",
+  alt: "#0f1c25",
+  line: "#1b2a33",
+  strong: "#2a3f4b",
+  text: "#c9d5dc",
+  ink: "#e8f1f5",
+  muted: "#8499a4",
+  accent: "#27c0e4",
+  accentFill: "#0c2a34",
+  head: "#12708a",
+  headText: "#eaf8fc",
+  plan: "#8fb7d4",
+  part: "#1e4a80",
+  actual: "#d9822b",
+  good: "#3fbf74",
+  bad: "#e8858e",
+  gold: "#f2c230",
+  brandGold: "#f2c14e",
+  badArc: "#4a2228",
+  goodArc: "#173d2a",
+};
 
-export const planned = (t: number) => (BAC * (1 / (1 + Math.exp(-9 * (t - 0.5))) - 0.011)) / 0.978;
-export const earned = (t: number) =>
-  planned(clamp(t - 0.05 * Math.sin(Math.PI * t) + 0.025 * Math.sin(3 * Math.PI * t) * (1 - t)));
-export const actual = (t: number) => earned(t) * (1 + 0.08 * Math.sin(Math.PI * t * 0.9));
+/** The colors the next strokes are drawn in. */
+export const COLOR = { ...LIGHT };
 
-export const money = (v: number) => "$" + Math.round(v).toLocaleString("en-US");
-export const date = (t: number, year = true) =>
-  new Date(START + Math.round(t * 364) * DAY).toLocaleDateString("en-GB", {
-    day: "2-digit",
-    month: "short",
-    ...(year && { year: "numeric" }),
-    timeZone: "UTC",
-  });
+export const useColors = (theme: "light" | "dark") => {
+  Object.assign(COLOR, theme === "dark" ? DARK : LIGHT);
+};
 
-export interface Activity {
-  id: string;
-  name: string;
-  start: number;
-  finish: number;
-  cost: number;
+export interface Fonts {
+  sans: string;
+  mono: string;
 }
 
-const activity = (id: string, name: string, start: number, finish: number, cost: number) => ({
-  id,
-  name,
-  start,
-  finish,
-  cost,
-});
+interface TextStyle {
+  color?: string;
+  size?: number;
+  align?: CanvasTextAlign;
+  weight?: number;
+  mono?: boolean;
+  space?: number;
+  middle?: boolean;
+}
 
-export const ACTIVITIES: Activity[] = [
-  activity("10", "Mobilization", 0, 0.12, 530),
-  activity("20", "Substructure", 0.07, 0.22, 9800),
-  activity("30", "Superstructure", 0.18, 0.66, 96400),
-  activity("40", "Finishes", 0.34, 0.8, 48200),
-  activity("50", "Electrical", 0.5, 0.9, 57100),
-  activity("60", "Mechanical", 0.74, 1, 37970),
-];
+export function createPen(g: CanvasRenderingContext2D, fonts: Fonts) {
+  const box = (x: number, y: number, w: number, h: number, color: string) => {
+    g.fillStyle = color;
+    g.fillRect(x, y, w, h);
+  };
+  const rim = (x: number, y: number, w: number, h: number, color: string = COLOR.line) => {
+    g.strokeStyle = color;
+    g.lineWidth = 1;
+    g.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+  };
+  const line = (x1: number, y1: number, x2: number, y2: number, color: string, width = 1) => {
+    g.strokeStyle = color;
+    g.lineWidth = width;
+    g.beginPath();
+    g.moveTo(x1, y1);
+    g.lineTo(x2, y2);
+    g.stroke();
+  };
+  const dot = (x: number, y: number, r: number, color: string) => {
+    g.fillStyle = color;
+    g.beginPath();
+    g.arc(x, y, r, 0, 7);
+    g.fill();
+  };
+  const text = (value: string, x: number, y: number, style: TextStyle = {}) => {
+    const { color = COLOR.text, size = 13, align = "left", weight = 400, space = 0 } = style;
+    g.fillStyle = color;
+    g.font = `${weight} ${size}px ${style.mono ? fonts.mono : fonts.sans}`;
+    g.textAlign = align;
+    g.textBaseline = style.middle ? "middle" : "alphabetic";
+    g.letterSpacing = `${space}px`;
+    g.fillText(value, x, y);
+    g.letterSpacing = "0px";
+  };
+  /** A circle filled clockwise from the top up to `share`. */
+  const ring = (x: number, y: number, r: number, share: number, color: string, width: number) => {
+    const stroke = (to: number, strokeColor: string) => {
+      g.strokeStyle = strokeColor;
+      g.lineWidth = width;
+      g.beginPath();
+      g.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + to * Math.PI * 2);
+      g.stroke();
+    };
+    stroke(1, COLOR.alt);
+    if (share > 0) stroke(share, color);
+  };
+  /** A square panel with the app's teal head. */
+  const panel = (x: number, w: number, title: string) => {
+    box(x, 570, w, 253, COLOR.panel);
+    rim(x, 570, w, 253, COLOR.strong);
+    box(x + 1, 571, w - 2, 24, COLOR.head);
+    text(title, x + 10, 587, { color: COLOR.headText, size: 13, weight: 600, space: 2 });
+  };
+  return { g, box, rim, line, dot, text, ring, panel };
+}
 
-/** The shares of the frame, the block walls and the face that stand at this date. */
-export const stagesAt =
-  (p: number) =>
-  (lag: number): Stages => ({
-    frame: span(p, 0.18 + lag, 0.62 + lag),
-    walls: span(p, 0.34 + lag, 0.76 + lag),
-    face: span(p, 0.5 + lag, 0.88 + lag),
-  });
+export type Pen = ReturnType<typeof createPen>;

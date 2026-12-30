@@ -1,42 +1,43 @@
-// Gives the records made before login (userId "local") to an account. Writes a backup first.
-//   npm run claim-local-data               shows what would move
-//   npm run claim-local-data -- --apply    moves it
-import { mkdirSync, writeFileSync } from "node:fs";
-import { BSON } from "mongodb";
-import { normalizeEmail } from "../src/server/credentials.ts";
-import { ask, connect } from "./account.mjs";
+// Writes the database to one encrypted file, then proves the file: it is restored into a new
+// database and compared, and that database is removed again. The newest 30 files are kept.
+//   npm run backup
+//   npm run backup -- --out E:\backups     another folder, for example another disk (or BACKUP_DIR)
+import { randomBytes } from "node:crypto";
+import { appendFileSync, mkdirSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { connect } from "./account.mjs";
+import { differences, prune, readBackup, restoreBackup, writeBackup } from "./backup-lib.mjs";
 
-const COLLECTIONS = ["projects", "library_sheets", "productivity", "settings"];
-const apply = process.argv.includes("--apply");
+const KEEP = 30;
+const at = process.argv.indexOf("--out");
+const folder = resolve(at > 0 ? process.argv[at + 1] : process.env.BACKUP_DIR || "backups");
+
+// the key of the backup files: made once, never shown, and to be kept somewhere else too
+let key = process.env.BACKUP_KEY;
+if (!key) {
+  key = randomBytes(32).toString("base64");
+  appendFileSync(".env.local", `\nBACKUP_KEY=${key}\n`);
+  console.log("BACKUP_KEY added to .env.local: keep a copy of it away from this computer");
+}
 
 const { client, db } = await connect();
 try {
-  const email = normalizeEmail(await ask("Account email: "));
-  const user = await db.collection("users").findOne({ email });
-  if (!user) throw new Error("No account has that email: run create-admin first");
-  const userId = user._id.toHexString();
+  mkdirSync(folder, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const file = join(folder, `${db.databaseName}-${stamp}.json.gz.enc`);
+  console.log(await writeBackup(db, file, key));
 
-  const backup = {};
-  for (const name of COLLECTIONS) {
-    backup[name] = await db.collection(name).find({ userId: "local" }).toArray();
-    console.log(`${name}: ${backup[name].length}`);
-    // projects are one per name; the others are one record per user
-    const clash =
-      name === "projects" ? { nameKey: { $in: backup[name].map((record) => record.nameKey) } } : {};
-    if (backup[name].length && (await db.collection(name).countDocuments({ userId, ...clash })))
-      throw new Error(`The account already has its own ${name}: nothing was moved`);
+  const check = client.db(`${db.databaseName}_restorecheck`);
+  const backup = readBackup(file, key);
+  await restoreBackup(check, backup);
+  try {
+    const wrong = await differences(backup, check);
+    if (wrong.length > 0) throw new Error(`The restored copy differs: ${wrong.join(", ")}`);
+  } finally {
+    await check.dropDatabase();
   }
-
-  if (!apply) console.log("Nothing changed. Add -- --apply to move them.");
-  else {
-    mkdirSync("backups", { recursive: true });
-    const file = `backups/local-data-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
-    writeFileSync(file, BSON.EJSON.stringify(backup, { relaxed: false }));
-    console.log(`Backup: ${file}`);
-    for (const name of COLLECTIONS)
-      await db.collection(name).updateMany({ userId: "local" }, { $set: { userId } });
-    console.log("Moved");
-  }
+  prune(folder, db.databaseName, KEEP);
+  console.log(`Backup written and restored without a difference: ${file}`);
 } finally {
   await client.close();
 }

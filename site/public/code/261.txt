@@ -1,35 +1,58 @@
-import type { ReactNode } from "react";
-import styles from "./EmptyNote.module.css";
-
-interface Props {
-  /** One short line that says what is missing or what to do. */
-  title: string;
-  /** A second line, only when the user needs to be told how to go on. */
-  hint?: string;
-  /** "small" for a result of a search or a filter, "large" for a screen with nothing in it yet. */
-  size?: "large" | "small";
-  /** A button that starts the work, shown under the lines. */
-  children?: ReactNode;
+/* what a screen says when there is nothing to show: one clear line, in the middle of the page */
+.note {
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--space-6) var(--space-4);
+  text-align: center;
+  /* the page is one colour: the note stands in the middle of what is left under the toolbar */
+  min-height: calc(100vh - 14rem);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
 }
 
-/** What a screen says when there is nothing to show: a clear line in the accent colour, centred. */
-export function EmptyNote({ title, hint, size = "large", children }: Props) {
-  return (
-    <div className={`${styles.note} ${size === "small" ? styles.small : ""}`}>
-      <p className={styles.title}>{title}</p>
-      {hint ? <p className={styles.hint}>{hint}</p> : null}
-      {children}
-    </div>
-  );
+/* a result of a search or a filter, or a small card: only as high as its words */
+.small {
+  min-height: 0;
+  padding: var(--space-4);
 }
 
-/** The same note as one row of a table, across all its columns. */
-export function EmptyRow({ span, ...note }: Props & { span: number }) {
-  return (
-    <tr>
-      <td colSpan={span} className={styles.cell}>
-        <EmptyNote {...note} />
-      </td>
-    </tr>
-  );
+.title {
+  margin: 0;
+  color: var(--accent);
+  font-size: var(--type-xl);
+  letter-spacing: 0.04em;
+}
+
+.small .title {
+  font-size: var(--type-l);
+}
+
+.hint {
+  margin: var(--space-2) 0 0;
+  color: var(--text-muted);
+  font-size: var(--type-s);
+}
+
+.note button {
+  margin-top: var(--space-3);
+}
+
+/* the cell of a table row: as high as the page, the colour of the page, the note in its middle */
+td.cell {
+  height: calc(100vh - 18rem);
+  padding: 0;
+  background: var(--bg);
+  border-bottom: 0;
+  text-align: center;
+  vertical-align: middle;
+}
+
+/* the note of a row fills the cell; in a table wider than the screen it stays in view */
+td.cell .note {
+  min-height: 0;
+  position: sticky;
+  left: 0;
+  width: min(100%, calc(100vw - 6rem));
 }

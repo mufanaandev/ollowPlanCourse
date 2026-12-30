@@ -1,305 +1,451 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { explainCash } from "@/core/cashflow";
-import { cashFlow, DEFAULT_TERMS, type Cents, type PaymentTerms } from "@/core/engine";
-import { TOO_MUCH_HELD } from "@/core/engine/cashflow";
-import { Dialog } from "@/web/ui/Dialog";
-import { SelectField } from "@/web/ui/fields";
-import { IntBox, Refusals } from "../schedule/IntBox";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  activityByPeriod,
+  budgetByDay,
+  budgetByPeriod,
+  budgetFigures,
+  type BudgetActivity,
+} from "@/core/budget";
+import type { Cents } from "@/core/engine";
+import { createCalendar, workingDaysBetween } from "@/core/engine/calendar";
+import { nearestDay, type Period } from "@/core/manpower";
+import type { ProjectSettings } from "@/core/project";
+import { calculate, type ProjectSchedule } from "@/core/schedule";
+import { activityAmount, type Sheet } from "@/core/sheet";
+import { AppShell } from "@/web/ui/AppShell";
+import { CURRENCY_SIGN, formatNumber, formatPercent, shortDates } from "@/core/format";
+import { Kpis } from "@/web/ui/Kpis";
+import list from "@/web/ui/list.module.css";
+import { PeriodSwitch, periodName } from "@/web/ui/PeriodSwitch";
+import { usePhone } from "@/web/ui/usePhone";
+import { useToday } from "@/web/ui/useToday";
+import { ProjectTabs } from "../sheet/ProjectTabs";
+import sheetStyles from "../sheet/sheet.module.css";
 import scheduleStyles from "../schedule/schedule.module.css";
-import styles from "./calculator.module.css";
+import styles from "../manpower/manpower.module.css";
+import { periodColumns } from "../manpower/columns";
+import { ChartFrame } from "../manpower/ChartFrame";
+import { ToDate } from "../manpower/ToDate";
+import { Bars, moneyScale } from "./Bars";
+import { EmptyNote } from "@/web/ui/EmptyNote";
 
 interface Props {
-  costs: readonly { month: string; costCents: Cents }[];
-  /** The terms of the screen now: the calculator starts from them and never changes them. */
-  terms: PaymentTerms;
-  onClose: () => void;
-  /** "$1,234" for cents. */
-  money: (cents: Cents) => string;
-  /** "Jan 2027" for "2027-01". */
-  month: (month: string) => string;
+  saved: {
+    id: string;
+    name: string;
+    revision: number;
+    sheet: Sheet;
+    schedule: ProjectSchedule;
+    settings: ProjectSettings;
+  };
 }
 
-const FIELDS: ReadonlyArray<{ label: string; key: keyof PaymentTerms; max: number }> = [
-  { label: "Overhead %", key: "overheadPercent", max: 100 },
-  { label: "Profit %", key: "profitPercent", max: 100 },
-  { label: "Advance %", key: "advancePercent", max: 100 },
-  { label: "Retention %", key: "retentionPercent", max: 100 },
-  { label: "Paid after (months)", key: "payDelayMonths", max: 24 },
-  { label: "Retention back after (months)", key: "retentionMonths", max: 24 },
-];
+// the columns that stay in place while the periods scroll
+const LEFT = [
+  ["Activity", 250],
+  ["Budget", 110],
+  ["Share", 70],
+  ["From", 92],
+  ["To", 92],
+] as const;
+/** The name column of a phone: it alone stays while the rest slides (decision 135). */
+const PHONE_NAME = 120;
+/** The places and widths of the left columns; a phone gives the name less room. */
+function leftColumns(phone: boolean) {
+  const widths: number[] = LEFT.map(([, w]) => w);
+  if (phone) widths[0] = PHONE_NAME;
+  const offsets = widths.reduce<number[]>((all, w, i) => [...all, (all[i] ?? 0) + w], [0]);
+  return { widths, offsets, total: offsets[widths.length] ?? 0 };
+}
+const COLUMN = { day: 60, week: 76, month: 96 } as const;
 
-const CHART = { width: 372, height: 170, pad: 14 };
+/** Whole dollars for a cell of the chart or the table. */
+const whole = (cents: Cents) => formatNumber(Math.round(cents / 100), 0);
+const dollars = (cents: Cents) => `${CURRENCY_SIGN}${whole(cents)}`;
 
-/** Every figure of the Cash flow worked out in front of the user, with the terms free to change before they are applied. */
-export function Calculator({ costs, terms, onClose, money: plainMoney, month }: Props) {
-  // a minus sign goes in front of the dollar sign
-  const money = (cents: Cents) => (cents < 0 ? `-${plainMoney(-cents)}` : plainMoney(cents));
-  const [draft, setDraft] = useState<PaymentTerms>(terms);
-  const [chosen, setChosen] = useState(0);
+/** Budget: what the BOQ says each activity costs, spread over the days it is scheduled. Read only. */
+export function BudgetScreen({ saved }: Props) {
+  const { sheet, settings } = saved;
+  const [period, setPeriod] = useState<Period>("week");
+  // the day to look at: the one the user picked, otherwise today (or the nearest day of the project)
+  const [picked, setPicked] = useState<string | null>(null);
+  const today = useToday();
   const [problem, setProblem] = useState<string | null>(null);
+  // the chart takes 55% of the frame, the table 45%
+  const [chartHeight, setChartHeight] = useState(240);
 
-  const now = useMemo(() => explainCash(costs, terms, chosen), [costs, terms, chosen]);
-  const trial = useMemo(() => explainCash(costs, draft, chosen), [costs, draft, chosen]);
-  const flowNow = useMemo(() => cashFlow(costs, terms), [costs, terms]);
-  const flowTrial = useMemo(() => cashFlow(costs, draft), [costs, draft]);
-  const t = trial.month;
-  const n = now.month;
-  const lastPaid = (flow: typeof flowNow) =>
-    [...flow.months].reverse().find((m) => m.receivedCents > 0)?.month;
+  const calendar = useMemo(
+    () =>
+      createCalendar({
+        workingWeekdays: settings.workingWeekdays,
+        holidays: (settings.holidays ?? []).map((h) => h.date),
+      }),
+    [settings],
+  );
+  const calculated = useMemo(
+    () => calculate(calendar, settings.startDate, saved.schedule.durations, saved.schedule.links),
+    [calendar, settings.startDate, saved.schedule.durations, saved.schedule.links],
+  );
+  const { rows, groups, skipped, leftOut } = useMemo(() => {
+    const found: Array<BudgetActivity & { id: string; name: string }> = [];
+    const used = new Set<string>();
+    let none = 0;
+    let missing = 0;
+    for (const group of sheet.groups) {
+      for (const part of group.parts) {
+        for (const activity of part.activities) {
+          const cents = activityAmount(activity);
+          if (cents <= 0) continue;
+          const placed = calculated.placed.get(activity.id);
+          if (!placed) {
+            none += 1;
+            missing += cents;
+            continue;
+          }
+          used.add(group.id);
+          found.push({
+            id: activity.id,
+            name: activity.name,
+            cents,
+            group: group.id,
+            dates: workingDaysBetween(calendar, placed.start, placed.finish),
+          });
+        }
+      }
+    }
+    return {
+      rows: found,
+      groups: sheet.groups.filter((g) => used.has(g.id)).map((g) => ({ id: g.id, name: g.name })),
+      skipped: none,
+      leftOut: missing,
+    };
+  }, [sheet, calculated, calendar]);
+  const days = useMemo(() => {
+    const axis =
+      calculated.start && calculated.finish
+        ? workingDaysBetween(calendar, calculated.start, calculated.finish)
+        : [];
+    return budgetByDay(axis, rows);
+  }, [calculated, calendar, rows]);
+  const periods = useMemo(() => budgetByPeriod(days, period), [days, period]);
+  const figures = useMemo(() => budgetFigures(days, periods), [days, periods]);
+  const chosen = picked ?? nearestDay(days, today) ?? days[0]?.date ?? "";
+  const shortDate = shortDates(days[0]?.date, days.at(-1)?.date);
+  const marked = periods.findIndex((p) => p.from <= chosen && chosen <= p.to);
+  const cells = useMemo(() => rows.map((r) => activityByPeriod(r, periods)), [rows, periods]);
 
-  /** A figure that moved: the new one, with the old one struck through beside it. */
-  const row = (
-    sign: string,
-    label: string,
-    value: Cents | string,
-    was: Cents | string | undefined,
-    total = false,
-  ) => {
-    const text = (v: Cents | string) => (typeof v === "string" ? v : money(v));
-    const moved = was !== undefined && was !== value;
-    return (
-      <div className={`${styles.row} ${total ? styles.sum : ""}`}>
-        <span className={styles.sign}>{sign}</span>
-        <span>{label}</span>
-        <span className={styles.was}>{moved ? text(was) : ""}</span>
-        <span className={`${styles.value} ${moved ? styles.moved : ""}`}>{text(value)}</span>
-      </div>
-    );
-  };
+  const highest = Math.max(0, ...periods.map((p) => p.total));
+  const scale = moneyScale(highest, chartHeight);
+  const phone = usePhone();
+  const { widths, offsets, total: leftWidth } = leftColumns(phone);
+  const [frameWidth, setFrameWidth] = useState(360);
+  const nameWidth = widths[0]!;
+  const room = frameWidth - (phone ? nameWidth : leftWidth);
+  const columns = useMemo(
+    () => periodColumns(periods, period, calendar, COLUMN[period], room),
+    [periods, period, calendar, room],
+  );
+  const column = columns.width;
+  const width = leftWidth + columns.all.length * column;
+  const emptyCells = columns.empty.map((p, k) => (
+    <td
+      key={p.from}
+      className={`${styles.cell} ${columns.tinted[periods.length + k] ? styles.cellTint : ""}`}
+    />
+  ));
+  const left = (i: number) => ({
+    // on a phone only the first column stays; the others slide with the days
+    left: phone && i > 0 ? "auto" : offsets[i],
+    width: widths[i],
+    minWidth: widths[i],
+  });
+  const periodWord = periodName(period);
 
-  const lines = useMemo(() => {
-    const all = [...flowNow.months, ...flowTrial.months];
-    const low = Math.min(0, ...all.map((m) => m.balanceCents));
-    const high = Math.max(0, ...all.map((m) => m.balanceCents));
-    const long = Math.max(flowNow.months.length, flowTrial.months.length);
-    const x = (i: number) =>
-      CHART.pad + (i * (CHART.width - 2 * CHART.pad)) / Math.max(1, long - 1);
-    const y = (v: number) =>
-      CHART.pad + ((high - v) / Math.max(1, high - low)) * (CHART.height - 2 * CHART.pad);
-    const path = (months: typeof flowNow.months) =>
-      months.map((m, i) => `${x(i)},${y(m.balanceCents)}`).join(" ");
-    // a project with nothing priced has no months: there is no lowest one
-    const lowest = (months: typeof flowNow.months) =>
-      months.reduce<(typeof months)[number] | undefined>(
-        (a, b) => (a === undefined || b.balanceCents < a.balanceCents ? b : a),
-        undefined,
-      );
-    return { x, y, path, lowest, zero: y(0) };
-  }, [flowNow, flowTrial]);
+  // the cumulative share at the end of each period
+  const toDate = useMemo(() => {
+    const shares: number[] = [];
+    let running = 0;
+    for (const p of periods) {
+      running += p.total;
+      shares.push(figures.total === 0 ? 0 : running / figures.total);
+    }
+    return shares;
+  }, [periods, figures.total]);
 
-  const monthOptions = costs.map((c, i) => ({ value: String(i), label: month(c.month) }));
+  const work = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const measured = useCallback((room: number, height: number) => {
+    setFrameWidth(room);
+    setChartHeight(height);
+  }, []);
+  // the chart and the table follow the day the user looks at: it is brought to the middle of what is visible
+  useEffect(() => {
+    const el = scroller.current;
+    // on a phone the page opens on the names; it moves only to a day the user picked
+    if (!el || marked < 0) return;
+    // the first drawing does not know the window yet and may have moved the frame
+    if (phone && picked === null) {
+      // a phone opens on the days, the name beside them; the other columns are slid back to.
+      // (Newer browsers give a promise here, which an effect must not return.)
+      void el.scrollTo({ left: leftWidth - nameWidth });
+      return;
+    }
+    const fixed = phone ? nameWidth : leftWidth;
+    const room = frameWidth - fixed;
+    // not measured yet
+    if (room <= 0) return;
+    el.scrollTo({
+      left: leftWidth - fixed + marked * column + column / 2 - room / 2,
+      behavior: "smooth",
+    });
+  }, [marked, column, phone, nameWidth, leftWidth, frameWidth, picked]);
+  useEffect(() => {
+    const fit = () => {
+      const el = work.current;
+      if (!el) return;
+      const height = Math.max(420, window.innerHeight - el.getBoundingClientRect().top - 12);
+      el.style.height = `${height}px`;
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [skipped]);
 
   return (
-    <Dialog title="Cash flow calculator" onClose={onClose}>
-      <Refusals.Provider value={setProblem}>
-        <div className={styles.column} style={{ width: 300 }}>
-          <h4>Payment terms</h4>
-          {FIELDS.map(({ label, key, max }) => (
-            <label key={key} className={styles.term}>
-              {label}
-              <IntBox
-                value={draft[key]}
-                min={0}
-                max={max}
-                label={label}
-                allowEmpty
-                ring={
-                  draft[key] !== terms[key]
-                    ? scheduleStyles.ringUser
-                    : draft[key] === DEFAULT_TERMS[key]
-                      ? scheduleStyles.ringSystem
-                      : undefined
-                }
-                onCommit={(v) => {
-                  const next = { ...draft, [key]: v ?? 0 };
-                  if (next.advancePercent + next.retentionPercent > 100) {
-                    setProblem(TOO_MUCH_HELD);
-                    return;
-                  }
-                  setProblem(null);
-                  setDraft(next);
-                }}
-              />
-              <small className={styles.wasTerm}>
-                {draft[key] !== terms[key] ? `was ${terms[key]}` : ""}
-              </small>
-            </label>
-          ))}
+    <AppShell
+      active="projects"
+      rail={
+        <ProjectTabs
+          projectId={saved.id}
+          active="budget"
+          locked={false}
+          onLocked={() => setProblem("Save or Cancel your changes before you leave Budget")}
+        />
+      }
+    >
+      <div className={`${list.layout} ${list.closed}`}>
+        <div className={list.main}>
+          <div className={`${list.head} ${sheetStyles.figures} ${sheetStyles.strip}`}>
+            <div className={`${list.toolbar} ${sheetStyles.lead}`}>
+              <span className={scheduleStyles.projectName} title={saved.name}>
+                {saved.name}
+              </span>
+            </div>
+            <Kpis
+              items={[
+                { label: "Total budget", value: dollars(figures.total) },
+                { label: `Peak ${periodWord}`, value: dollars(figures.peak?.total ?? 0) },
+                { label: "Peak starts", value: figures.peak ? shortDate(figures.peak.from) : "" },
+                { label: "Average per day", value: dollars(figures.averagePerDay) },
+                { label: "Duration", value: `${formatNumber(days.length, 0)} days` },
+              ]}
+            />
+            <PeriodSwitch period={period} onChange={setPeriod} />
+          </div>
+          {skipped > 0 ? (
+            <p className={`${list.note} ${sheetStyles.problem}`} role="status">
+              {skipped} {skipped === 1 ? "activity has" : "activities have"} no Duration and
+              {skipped === 1 ? " is" : " are"} not counted: {dollars(leftOut)}.
+            </p>
+          ) : null}
           {problem ? (
-            <p className={styles.problem} role="alert">
+            <p className={`${list.failed} ${sheetStyles.problem}`} role="alert">
               {problem}
             </p>
           ) : null}
-        </div>
-
-        <div className={styles.column} style={{ flex: 1 }}>
-          <section className={styles.tape}>
-            <header>Price</header>
-            {row("", "Cost", trial.price.costCents, now.price.costCents)}
-            {row(
-              "+",
-              `Overhead ${draft.overheadPercent}%`,
-              trial.price.overheadCents,
-              now.price.overheadCents,
-            )}
-            {row(
-              "+",
-              `Profit ${draft.profitPercent}%`,
-              trial.price.profitCents,
-              now.price.profitCents,
-            )}
-            {row("=", "Price", trial.price.priceCents, now.price.priceCents, true)}
-          </section>
-
-          {t && n ? (
-            <section className={styles.tape}>
-              <header>
-                <span>One month</span>
-                <div className={styles.pick}>
-                  <SelectField
-                    label="Month"
-                    value={String(chosen)}
-                    options={monthOptions}
-                    onChange={(v) => setChosen(Number(v))}
+          <div className={styles.work} ref={work}>
+            {days.length === 0 ? (
+              <EmptyNote
+                title="Nothing is scheduled yet"
+                hint="Give the activities a Duration in Schedule and their budget appears here"
+              />
+            ) : (
+              <ChartFrame
+                phone={phone}
+                width={width}
+                leftWidth={leftWidth}
+                scroller={scroller}
+                onMeasure={measured}
+              >
+                <div
+                  className={`${styles.chartRow} ${phone ? styles.stacked : ""}`}
+                  style={
+                    phone
+                      ? ({ "--left-width": `${leftWidth}px` } as React.CSSProperties)
+                      : { height: chartHeight }
+                  }
+                >
+                  <ToDate
+                    days={days}
+                    title="Budget to date"
+                    pickLabel="Budget on"
+                    format={dollars}
+                    lines={(now) => [
+                      `${dollars(now.used)} to date · ${Math.round(now.share * 100)}%`,
+                      `${dollars(now.today)} budgeted this day`,
+                    ]}
+                    chosen={chosen}
+                    onChoose={setPicked}
+                    onToday={() => setPicked(null)}
+                    width={phone ? frameWidth : leftWidth}
+                    height={chartHeight}
+                  />
+                  <Bars
+                    periods={periods}
+                    groups={groups}
+                    column={column}
+                    peak={highest}
+                    scale={scale}
+                    marked={marked}
+                    tinted={columns.tinted}
+                    label={whole}
                   />
                 </div>
-              </header>
-              {row("", "Cost out", t.costCents, n.costCents)}
-              {row(
-                "",
-                "Certified (Cost with Overhead and Profit)",
-                t.certifiedCents,
-                n.certifiedCents,
-              )}
-              {row(
-                "−",
-                `Retention ${draft.retentionPercent}% of Certified`,
-                t.retentionCents,
-                n.retentionCents,
-              )}
-              {row(
-                "−",
-                `Advance recovered ${draft.advancePercent}% of Certified`,
-                t.recoveryCents,
-                n.recoveryCents,
-              )}
-              {row(
-                "=",
-                `Paid in ${month(t.paidIn)} (${draft.payDelayMonths} ${draft.payDelayMonths === 1 ? "month" : "months"} after the work)`,
-                t.paidCents,
-                n.paidCents,
-                true,
-              )}
-            </section>
-          ) : null}
-
-          <section className={styles.tape}>
-            <header>Once in the project</header>
-            {row(
-              "",
-              `Advance ${draft.advancePercent}% of Price, paid in ${month(costs[0]?.month ?? "")}`,
-              trial.project.advanceCents,
-              now.project.advanceCents,
+                <table
+                  className={`${scheduleStyles.paneTable} ${styles.table} ${phone ? styles.phoneTable : ""}`}
+                  style={{ width }}
+                >
+                  <thead>
+                    <tr>
+                      {LEFT.map(([name], i) => (
+                        <th
+                          key={name}
+                          rowSpan={2}
+                          className={`${styles.stick} ${i === 0 || i >= 3 ? "" : scheduleStyles.num}`}
+                          style={left(i)}
+                        >
+                          {name}
+                        </th>
+                      ))}
+                      {columns.all.map((p, i) => (
+                        <th
+                          key={p.from}
+                          className={`${styles.periodHead} ${i === marked ? styles.markCol : ""}`}
+                          style={{ width: column }}
+                        >
+                          {columns.tops[i]}
+                        </th>
+                      ))}
+                    </tr>
+                    <tr className={styles.bandRow}>
+                      {columns.bands.map((band, i) => (
+                        <th key={i} colSpan={band.span} className={styles.band}>
+                          {/* stays at the left while its columns pass, until the next one pushes it out */}
+                            <span
+                              className={styles.bandName}
+                              style={{ left: (phone ? widths[0]! : leftWidth) + 8 }}
+                            >
+                              {band.span * column >= 64 ? band.label : band.label.slice(0, 3)}
+                            </span>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((row, r) => (
+                      <tr key={row.id}>
+                        <td className={styles.stick} style={left(0)}>
+                          {row.name}
+                        </td>
+                        <td className={`${styles.stick} ${scheduleStyles.num}`} style={left(1)}>
+                          {whole(row.cents)}
+                        </td>
+                        <td className={`${styles.stick} ${scheduleStyles.num}`} style={left(2)}>
+                          {formatPercent(figures.total === 0 ? 0 : row.cents / figures.total)}
+                        </td>
+                        <td className={styles.stick} style={left(3)}>
+                          {shortDate(row.dates[0]!)}
+                        </td>
+                        <td className={styles.stick} style={left(4)}>
+                          {shortDate(row.dates[row.dates.length - 1]!)}
+                        </td>
+                        {periods.map((p, pi) => {
+                          const cents = cells[r]![pi] ?? 0;
+                          return (
+                            <td
+                              key={p.from}
+                              className={`${styles.cell} ${
+                                cents > 0
+                                  ? styles.cellOn
+                                  : columns.tinted[pi]
+                                    ? styles.cellTint
+                                    : ""
+                              } ${pi === marked ? styles.markCol : ""}`}
+                            >
+                              {cents > 0 ? whole(cents) : ""}
+                            </td>
+                          );
+                        })}
+                        {emptyCells}
+                      </tr>
+                    ))}
+                    {phone ? null : (
+                      <tr className={styles.filler}>
+                        {LEFT.map(([name], i) => (
+                          <td key={name} className={styles.stick} style={left(i)} />
+                        ))}
+                        {columns.all.map((p, i) => (
+                          <td
+                            key={p.from}
+                            className={`${styles.cell} ${columns.tinted[i] ? styles.cellTint : ""} ${i === marked ? styles.markCol : ""}`}
+                          />
+                        ))}
+                      </tr>
+                    )}
+                    <tr className={`${scheduleStyles.paneTotal} ${styles.total}`}>
+                      <td className={styles.stick} style={left(0)}>
+                        Total
+                      </td>
+                      <td className={`${styles.stick} ${scheduleStyles.num}`} style={left(1)}>
+                        {whole(figures.total)}
+                      </td>
+                      <td className={`${styles.stick} ${scheduleStyles.num}`} style={left(2)}>
+                        {formatPercent(figures.total === 0 ? 0 : 1)}
+                      </td>
+                      <td className={styles.stick} style={left(3)}>
+                        {shortDate(days[0]!.date)}
+                      </td>
+                      <td className={styles.stick} style={left(4)}>
+                        {shortDate(days[days.length - 1]!.date)}
+                      </td>
+                      {periods.map((p, pi) => (
+                        <td
+                          key={p.from}
+                          className={`${styles.cell} ${whole(p.total) === whole(highest) ? styles.peakCell : ""} ${
+                            pi === marked ? styles.markCol : ""
+                          }`}
+                        >
+                          {whole(p.total)}
+                        </td>
+                      ))}
+                      {emptyCells}
+                    </tr>
+                    <tr className={styles.spare}>
+                      <td className={styles.stick} style={left(0)}>
+                        To date
+                      </td>
+                      {[1, 2, 3, 4].map((i) => (
+                        <td key={i} className={styles.stick} style={left(i)} />
+                      ))}
+                      {periods.map((p, pi) => (
+                        <td
+                          key={p.from}
+                          className={`${styles.cell} ${columns.tinted[pi] ? styles.cellTint : ""} ${pi === marked ? styles.markCol : ""}`}
+                        >
+                          {Math.round(toDate[pi]! * 100)}%
+                        </td>
+                      ))}
+                      {emptyCells}
+                    </tr>
+                  </tbody>
+                </table>
+              </ChartFrame>
             )}
-            {row(
-              "",
-              "Retention held, all months",
-              trial.project.retentionCents,
-              now.project.retentionCents,
-            )}
-            {trial.project.retentionBackIn
-              ? row(
-                  "",
-                  // the old amount is struck through beside the new one; a moved month is named in the label
-                  `Retention paid back in ${month(trial.project.retentionBackIn)}${
-                    now.project.retentionBackIn &&
-                    now.project.retentionBackIn !== trial.project.retentionBackIn
-                      ? ` (was ${month(now.project.retentionBackIn)})`
-                      : ""
-                  }`,
-                  trial.project.retentionCents,
-                  now.project.retentionCents,
-                )
-              : null}
-          </section>
-        </div>
-
-        <div className={styles.column} style={{ width: 420 }}>
-          <h4>What changes</h4>
-          <div className={styles.compare}>
-            <span />
-            <b>Now</b>
-            <b>With the trial</b>
-            {[
-              ["Price", money(flowNow.priceCents), money(flowTrial.priceCents)],
-              ["Cost", money(now.price.costCents), money(trial.price.costCents)],
-              ["Most to carry", money(flowNow.neededCents), money(flowTrial.neededCents)],
-              [
-                "Short in",
-                flowNow.neededMonth ? month(flowNow.neededMonth) : "Never",
-                flowTrial.neededMonth ? month(flowTrial.neededMonth) : "Never",
-              ],
-              ["Last payment", month(lastPaid(flowNow) ?? ""), month(lastPaid(flowTrial) ?? "")],
-              [
-                "Final balance",
-                money(flowNow.months[flowNow.months.length - 1]?.balanceCents ?? 0),
-                money(flowTrial.months[flowTrial.months.length - 1]?.balanceCents ?? 0),
-              ],
-            ].map(([name, a, b]) => (
-              <div key={name} className={styles.compareRow}>
-                <span>{name}</span>
-                <span>{a}</span>
-                <span className={a !== b ? styles.moved : undefined}>{b}</span>
-              </div>
-            ))}
-          </div>
-          <h4>Balance to date</h4>
-          <svg
-            className={styles.chart}
-            width={CHART.width}
-            height={CHART.height}
-            viewBox={`0 0 ${CHART.width} ${CHART.height}`}
-            role="img"
-            aria-label="Balance to date, now and with the trial"
-          >
-            <line x1="0" x2={CHART.width} y1={lines.zero} y2={lines.zero} className={styles.zero} />
-            <polyline points={lines.path(flowNow.months)} className={styles.lineNow} />
-            <polyline points={lines.path(flowTrial.months)} className={styles.lineTrial} />
-            {[flowNow, flowTrial].map((flow, k) => {
-              const low = lines.lowest(flow.months);
-              if (!low || low.balanceCents >= 0) return null;
-              const i = flow.months.indexOf(low);
-              return (
-                <g key={k}>
-                  <circle
-                    cx={lines.x(i)}
-                    cy={lines.y(low.balanceCents)}
-                    r="3.5"
-                    className={styles.low}
-                  />
-                  <text
-                    x={lines.x(i) + 8}
-                    y={lines.y(low.balanceCents) + 4}
-                    className={styles.lowText}
-                  >
-                    {money(low.balanceCents)}
-                  </text>
-                </g>
-              );
-            })}
-          </svg>
-          <div className={styles.legend}>
-            <span>
-              <i className={styles.keyNow} /> Now
-            </span>
-            <span>
-              <i className={styles.keyTrial} /> With the trial
-            </span>
           </div>
         </div>
-      </Refusals.Provider>
-    </Dialog>
+      </div>
+    </AppShell>
   );
 }

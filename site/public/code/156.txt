@@ -1,161 +1,25 @@
-"use client";
+import { Field } from "@/web/ui/fields";
+import fields from "@/web/ui/fields.module.css";
 
-import Link from "next/link";
-import { useState, type FormEvent } from "react";
-import { ask } from "@/web/ui/Ask";
-import { Button } from "@/web/ui/Button";
-import buttons from "@/web/ui/Button.module.css";
-import { TextField } from "@/web/ui/fields";
-import list from "@/web/ui/list.module.css";
-import { Card, State } from "./parts";
-import { PasswordInput } from "./PasswordInput";
-import { failure, send } from "./send";
-import styles from "./account.module.css";
-
-const STEPS = ["Password", "Scan", "Code"];
-
-interface Setup {
-  secret: string;
-  qr: string;
-}
-
-export function TwoFactorCard({ on, required }: { on: boolean; required: boolean }) {
-  const [password, setPassword] = useState("");
-  const [code, setCode] = useState("");
-  const [setup, setSetup] = useState<Setup | null>(null);
-  const [recovery, setRecovery] = useState<string[] | null>(null);
-  // one request at a time: a second press must not put an error over the recovery codes
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function run<T>(url: string, body: unknown, wrong: string): Promise<T | null> {
-    if (sending) return null;
-    setSending(true);
-    setError(null);
-    const result = await send<T>(url, "POST", body);
-    setSending(false);
-    if (result.ok) return result.data;
-    setError(result.status === 400 ? wrong : failure(result.status));
-    return null;
-  }
-
-  async function start(event: FormEvent) {
-    event.preventDefault();
-    const made = await run<Setup>("/api/auth/two-factor/start", { password }, "Wrong password");
-    if (made) setSetup(made);
-  }
-
-  async function confirm(event: FormEvent) {
-    event.preventDefault();
-    const url = "/api/auth/two-factor/confirm";
-    const made = await run<{ recovery: string[] }>(url, { code }, "The code is not right");
-    if (made) setRecovery(made.recovery);
-  }
-
-  async function turnOff(event: FormEvent) {
-    event.preventDefault();
-    if (!(await ask("Turn two factor off?", { yes: "Turn off", no: "Cancel" }))) return;
-    if (await run("/api/auth/two-factor/off", { password }, "Wrong password"))
-      window.location.reload();
-  }
-
-  const state = on || recovery ? "On" : required ? "Required" : "Off";
-  const step = setup ? 1 : 0;
-
-  function body() {
-    if (recovery)
-      return (
-        <>
-          <p>Keep these recovery codes. Each works once and they are not shown again.</p>
-          <ul className={styles.codes}>
-            {recovery.map((item) => (
-              <li key={item}>{item}</li>
-            ))}
-          </ul>
-          <Link className={`${buttons.button} ${buttons.primary} ${styles.link}`} href="/">
-            Continue
-          </Link>
-        </>
-      );
-    if (on)
-      return required ? (
-        <p>A code from your phone is asked at every sign in.</p>
-      ) : (
-        <form className={`${list.form} ${styles.fillForm}`} onSubmit={turnOff} noValidate>
-          <p>A code from your phone is asked at every sign in.</p>
-          <PasswordInput
-            label="Password"
-            complete="current-password"
-            value={password}
-            onChange={setPassword}
-            error={error ?? undefined}
-          />
-          <Button type="submit" disabled={sending || !password}>
-            Turn two factor off
-          </Button>
-        </form>
-      );
-    return (
-      <>
-        <ol className={styles.steps}>
-          {STEPS.map((name, i) => (
-            <li key={name} aria-current={i === step ? "step" : undefined}>
-              {i + 1} {name}
-            </li>
-          ))}
-        </ol>
-        {setup ? (
-          <form className={styles.scan} onSubmit={confirm} noValidate>
-            {/* eslint-disable-next-line @next/next/no-img-element -- a data URL made on the server */}
-            <img className={styles.qr} src={setup.qr} alt="QR code for the authenticator app" />
-            <div className={`${list.form} ${styles.fillForm}`}>
-              <p>Scan with an authenticator app, or type this key.</p>
-              <p className={styles.secret}>{setup.secret}</p>
-              <TextField
-                label="Code from the app"
-                value={code}
-                onChange={setCode}
-                maxLength={16}
-                error={error ?? undefined}
-                autoFocus
-              />
-              <Button primary type="submit" disabled={sending || !code}>
-                Turn on
-              </Button>
-              <Button type="button" onClick={() => setSetup(null)}>
-                Back
-              </Button>
-            </div>
-          </form>
-        ) : (
-          <form className={`${list.form} ${styles.fillForm}`} onSubmit={start} noValidate>
-            <p>A code from your phone at every sign in: a stolen password is then not enough.</p>
-            <PasswordInput
-              label="Password"
-              complete="current-password"
-              value={password}
-              onChange={setPassword}
-              error={error ?? undefined}
-            />
-            <Button primary type="submit" disabled={sending || !password}>
-              Set up
-            </Button>
-          </form>
-        )}
-      </>
-    );
-  }
-
+export function PasswordInput(props: {
+  label: string;
+  value: string;
+  /** "new-password" keeps the browser from filling in the current one. */
+  complete: "current-password" | "new-password";
+  error?: string;
+  onChange: (value: string) => void;
+}) {
   return (
-    <Card
-      title="Two factor"
-      action={
-        <span className={styles.badge}>
-          <State level={state === "On" ? "good" : state === "Off" ? "warn" : "bad"}>{state}</State>
-        </span>
-      }
-    >
-      {body()}
-    </Card>
+    <Field label={props.label} error={props.error}>
+      <input
+        className={fields.input}
+        type="password"
+        autoComplete={props.complete}
+        value={props.value}
+        maxLength={128}
+        aria-invalid={props.error ? true : undefined}
+        onChange={(e) => props.onChange(e.target.value)}
+      />
+    </Field>
   );
 }

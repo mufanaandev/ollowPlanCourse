@@ -1,76 +1,37 @@
-"use client";
-
-import { useRouter } from "next/navigation";
-import { useState } from "react";
-import type { Device } from "@/core/account/types";
-import { ask } from "@/web/ui/Ask";
-import { Button } from "@/web/ui/Button";
+import type { Activity } from "@/core/account/types";
+import { EmptyRow } from "@/web/ui/EmptyNote";
 import list from "@/web/ui/list.module.css";
-import { Card, State } from "./parts";
-import { failure, send } from "./send";
+import { Card } from "./parts";
 import { when } from "./when";
 
-export function DevicesCard({ devices }: { devices: Device[] }) {
-  const router = useRouter();
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+const words = (type: string) => {
+  const text = type.replaceAll("_", " ");
+  return text[0]!.toUpperCase() + text.slice(1);
+};
 
-  async function end(url: string, question: string) {
-    if (!(await ask(question, { yes: "Sign out", no: "Cancel" }))) return;
-    setSending(true);
-    const result = await send(url, "DELETE");
-    setSending(false);
-    setError(result.ok ? null : failure(result.status));
-    router.refresh();
-  }
-
+/** What happened on this account, wrong tries included. */
+export function ActivityCard({ activity }: { activity: Activity[] }) {
   return (
-    <Card title="Signed in devices">
+    <Card title="Recent activity">
       <div className={list.frame}>
         <table className={list.table}>
           <thead>
             <tr>
-              <th>Device</th>
-              <th>Last active</th>
-              <th />
+              <th>Time</th>
+              <th>What happened</th>
             </tr>
           </thead>
           <tbody>
-            {devices.map((d) => (
-              <tr key={d.id}>
-                <td>{d.name}</td>
-                <td className={list.mono}>{d.current ? "Now" : when(d.lastSeenAt)}</td>
-                <td>
-                  {d.current ? (
-                    <State level="good">This device</State>
-                  ) : (
-                    <button
-                      type="button"
-                      className={list.chip}
-                      disabled={sending}
-                      onClick={() => end(`/api/account/sessions/${d.id}`, `Sign out ${d.name}?`)}
-                    >
-                      Sign out
-                    </button>
-                  )}
-                </td>
+            {activity.map((a) => (
+              <tr key={a.id}>
+                <td className={list.mono}>{when(a.at)}</td>
+                <td>{words(a.type)}</td>
               </tr>
             ))}
+            {activity.length === 0 ? <EmptyRow span={2} size="small" title="Nothing yet" /> : null}
           </tbody>
         </table>
       </div>
-      <Button
-        type="button"
-        disabled={sending || devices.length < 2}
-        onClick={() => end("/api/account/sessions", "Sign out on other devices?")}
-      >
-        Sign out all other devices
-      </Button>
-      {error ? (
-        <p className={list.failed} role="alert">
-          {error}
-        </p>
-      ) : null}
     </Card>
   );
 }

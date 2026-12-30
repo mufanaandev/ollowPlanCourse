@@ -1,225 +1,219 @@
-import { sortWorkers, type WorkerId } from "@/core/library/workers";
-import { MAX_WORKERS, type CrewEdits } from "./types";
+import {
+  type Calendar,
+  type IsoDate,
+  isWorkingDay,
+  addCalendarDays,
+  workingDayOnOrAfter,
+} from "@/core/engine/calendar";
+import type { Link } from "./types";
 
-/**
- * The stage of each trade in an activity: stage 1 works first, then 2, then 3. A trade with no stage
- * (0) works the whole duration, side by side with the stages (a helper is there from start to end).
- */
-export type Stages = Partial<Record<WorkerId, number>>;
-
-export const DEFAULT_STAGES: Stages = { "Steel fixer": 1, Carpenter: 2, Mason: 3 };
-
-type TradeNumbers = Partial<Record<WorkerId, number>>;
-
-/** One trade of an activity, with the working days (1 is the activity's first day) it is on site. */
-export interface CrewRow {
-  trade: WorkerId;
-  lines: number;
-  manDays: number;
-  /** Null while the activity has no duration. */
-  from: number | null;
-  to: number | null;
-  days: number | null;
-  /** The most workers on one day. */
-  workers: number | null;
-  /** True when the user set this trade (its days or its workers), false when the system planned it. */
-  edited: boolean;
+/** One scheduled activity: where it sits in working days (0 is the first day) and on the calendar. */
+export interface Placed {
+  id: string;
+  duration: number;
+  startIndex: number;
+  finishIndex: number;
+  start: IsoDate;
+  finish: IsoDate;
+  /** Working days it can slip without moving the project's finish; 0 is the critical path. */
+  floatDays: number;
 }
 
-export interface CrewPlan {
-  duration: number | null;
-  rows: CrewRow[];
-  /** The workers of each row on each working day of the activity: `perDay[day][row]`. */
-  perDay: number[][];
-  total: { lines: number; manDays: number; perDay: number[] };
+export interface Calculated {
+  placed: Map<string, Placed>;
+  /** The first and last day of the whole plan; null when nothing is scheduled. */
+  start: IsoDate | null;
+  finish: IsoDate | null;
 }
 
-const up = (value: number): number => Math.max(1, Math.ceil(value - 1e-9));
-const stageOf = (stages: Stages, trade: WorkerId): number => stages[trade] ?? 0;
-
-/** The trades that have Man Days, in the order of the worker list. */
-function working(tradeDays: TradeNumbers): WorkerId[] {
-  return sortWorkers(Object.keys(tradeDays)).filter((t) => (tradeDays[t] ?? 0) > 0);
-}
-
-/** The working days given to each stage: in proportion to its Man Days, at least one, adding up to `total`. */
-export function shareDays(total: number, weights: readonly number[]): number[] {
-  const sum = weights.reduce((a, b) => a + b, 0);
-  const quota = weights.map((w) => (total * w) / sum);
-  const days = quota.map((q) => Math.max(1, Math.floor(q)));
-  const leftover = (i: number) => quota[i]! - days[i]!;
-  let diff = total - days.reduce((a, b) => a + b, 0);
-  while (diff > 0) {
-    const pick = days.map((_, i) => i).sort((a, b) => leftover(b) - leftover(a))[0]!;
-    days[pick]! += 1;
-    diff -= 1;
-  }
-  while (diff < 0) {
-    const pick = days
-      .map((_, i) => i)
-      .filter((i) => days[i]! > 1)
-      .sort((a, b) => leftover(a) - leftover(b))[0]!;
-    days[pick]! -= 1;
-    diff += 1;
-  }
-  return days;
-}
-
-/**
- * The Crew of one activity for its duration. The stages share the duration in proportion to their
- * Man Days and work one after the other; a trade with no stage works all of it. The workers of a
- * trade are its Man Days over the days it is on site, rounded up. With fewer days than stages the
- * last stages meet on the last day. A trade the user set (`edits`, the workers of each day) keeps
- * its own days and workers.
- */
-export function crewPlan(
-  tradeDays: TradeNumbers,
-  tradeLines: TradeNumbers,
-  activityLines: number,
-  duration: number | null,
-  stages: Stages = DEFAULT_STAGES,
-  edits: CrewEdits = {},
-): CrewPlan {
-  // the first stage first, the trades with no stage last, each group in the order of the trade list
-  const order = (t: WorkerId) => stageOf(stages, t) || Number.MAX_SAFE_INTEGER;
-  const trades = working(tradeDays).sort((x, y) => order(x) - order(y));
-  const window = new Map<WorkerId, [number, number]>();
-  if (duration !== null) {
-    const numbers = [...new Set(trades.map((t) => stageOf(stages, t)).filter((s) => s > 0))].sort(
-      (a, b) => a - b,
-    );
-    const weight = (s: number) =>
-      trades.filter((t) => stageOf(stages, t) === s).reduce((sum, t) => sum + tradeDays[t]!, 0);
-    let first = 1;
-    const spans = new Map<number, [number, number]>();
-    if (duration <= numbers.length)
-      numbers.forEach((s, i) =>
-        spans.set(s, [Math.min(i + 1, duration), Math.min(i + 1, duration)]),
-      );
-    else
-      numbers.forEach((s, i) => {
-        const days = shareDays(duration, numbers.map(weight))[i]!;
-        spans.set(s, [first, first + days - 1]);
-        first += days;
-      });
-    for (const t of trades) window.set(t, spans.get(stageOf(stages, t)) ?? [1, duration]);
-  }
-  const own = (trade: WorkerId): number[] | null => {
-    const list = edits[trade];
-    return duration !== null && list !== undefined && list.length === duration ? list : null;
+/** True when the links form a loop (an activity that waits, through others, for itself). */
+export function hasLoop(links: readonly Link[]): boolean {
+  const next = new Map<string, string[]>();
+  for (const { from, to } of links) next.set(from, [...(next.get(from) ?? []), to]);
+  const state = new Map<string, "visiting" | "done">();
+  const visit = (id: string): boolean => {
+    const seen = state.get(id);
+    if (seen === "done") return false;
+    if (seen === "visiting") return true;
+    state.set(id, "visiting");
+    for (const to of next.get(id) ?? []) if (visit(to)) return true;
+    state.set(id, "done");
+    return false;
   };
-  const rows: CrewRow[] = trades.map((trade) => {
-    const base = {
-      trade,
-      lines: tradeLines[trade] ?? 0,
-      manDays: tradeDays[trade]!,
-    };
-    const list = own(trade);
-    if (list !== null) {
-      const on = list.map((w, i) => (w > 0 ? i + 1 : 0)).filter((d) => d > 0);
-      return {
-        ...base,
-        from: on[0] ?? null,
-        to: on[on.length - 1] ?? null,
-        days: on.length,
-        workers: Math.max(0, ...list),
-        edited: true,
-      };
+  return [...next.keys()].some(visit);
+}
+
+/** True when `to` already waits, directly or not, for `from`: a link from `from` to `to` would then close a loop. */
+export function wouldLoop(links: readonly Link[], from: string, to: string): boolean {
+  if (from === to) return true;
+  const seen = new Set<string>();
+  const stack = [to];
+  while (stack.length > 0) {
+    const id = stack.pop()!;
+    if (id === from) return true;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    for (const link of links) if (link.from === id) stack.push(link.to);
+  }
+  return false;
+}
+
+/** Working days an activity must start no earlier than, given one link and where the predecessor sits. */
+function earliestStart(
+  link: Link,
+  pred: { startIndex: number; finishIndex: number },
+  duration: number,
+): number {
+  switch (link.type) {
+    case "FS":
+      return pred.finishIndex + 1 + link.lag;
+    case "SS":
+      return pred.startIndex + link.lag;
+    case "FF":
+      return pred.finishIndex + link.lag - duration + 1;
+    case "SF":
+      return pred.startIndex + link.lag - duration + 1;
+  }
+}
+
+/** The latest finish of the predecessor, given one link and the latest start and finish of the successor. */
+function latestFinish(link: Link, durationOfPred: number, lateStart: number, lateFinish: number) {
+  switch (link.type) {
+    case "FS":
+      return lateStart - 1 - link.lag;
+    case "SS":
+      return lateStart - link.lag + durationOfPred - 1;
+    case "FF":
+      return lateFinish - link.lag;
+    case "SF":
+      return lateFinish - link.lag + durationOfPred - 1;
+  }
+}
+
+/** Predecessors before successors; null when the links form a loop. */
+function inOrder(ids: readonly string[], links: readonly Link[]): string[] | null {
+  const waiting = new Map(ids.map((id) => [id, 0]));
+  const after = new Map<string, string[]>();
+  for (const { from, to } of links) {
+    waiting.set(to, waiting.get(to)! + 1);
+    after.set(from, [...(after.get(from) ?? []), to]);
+  }
+  const ready = ids.filter((id) => waiting.get(id) === 0);
+  const ordered: string[] = [];
+  while (ready.length > 0) {
+    const id = ready.shift()!;
+    ordered.push(id);
+    for (const to of after.get(id) ?? []) {
+      waiting.set(to, waiting.get(to)! - 1);
+      if (waiting.get(to) === 0) ready.push(to);
     }
-    const [from, to] = window.get(trade) ?? [null, null];
-    const days = from === null || to === null ? null : to - from + 1;
-    return {
-      ...base,
-      from,
-      to,
-      days,
-      workers: days === null ? null : up(tradeDays[trade]! / days),
-      edited: false,
-    };
-  });
-  const perDay = Array.from({ length: duration ?? 0 }, (_, i) =>
-    rows.map((r) => {
-      const list = own(r.trade);
-      if (list !== null) return list[i] ?? 0;
-      return r.from !== null && r.to !== null && i + 1 >= r.from && i + 1 <= r.to ? r.workers! : 0;
-    }),
-  );
-  return {
-    duration,
-    rows,
-    perDay,
-    total: {
-      lines: activityLines,
-      manDays: rows.reduce((sum, r) => sum + r.manDays, 0),
-      perDay: perDay.map((day) => day.reduce((a, b) => a + b, 0)),
-    },
+  }
+  return ordered.length === ids.length ? ordered : null;
+}
+
+/**
+ * The dates of every activity that has a duration: a forward pass gives the earliest start and
+ * finish (never before the project start, links of the four kinds with their lag), a backward pass
+ * from the last finish gives the latest, and the float is the difference. Links to an activity
+ * with no duration are left out. A loop of links is an error.
+ */
+export function calculate(
+  calendar: Calendar,
+  projectStart: IsoDate,
+  durations: Readonly<Record<string, number>>,
+  links: readonly Link[],
+): Calculated {
+  const ids = Object.keys(durations);
+  const used = links.filter((l) => l.from in durations && l.to in durations);
+  const order = inOrder(ids, used);
+  if (!order) throw new RangeError("The links form a loop");
+  if (ids.length === 0) return { placed: new Map(), start: null, finish: null };
+
+  // working day number -> date, made as far as it is needed
+  const first = workingDayOnOrAfter(calendar, projectStart);
+  const days: IsoDate[] = [first];
+  const dateAt = (index: number): IsoDate => {
+    while (days.length <= index) {
+      let next = addCalendarDays(days[days.length - 1]!, 1);
+      while (!isWorkingDay(calendar, next)) next = addCalendarDays(next, 1);
+      days.push(next);
+    }
+    return days[index]!;
   };
-}
 
-/** The same workers on every working day from `from` to `to` (1 is the first day); none on the others. */
-export function evenWorkers(manDays: number, duration: number, from: number, to: number): number[] {
-  const first = Math.max(1, Math.min(from, to));
-  const last = Math.min(duration, Math.max(from, to));
-  const each = up(manDays / (last - first + 1));
-  return Array.from({ length: duration }, (_, i) => (i + 1 >= first && i + 1 <= last ? each : 0));
-}
-
-/**
- * The user types a number of workers on one day. The Man Days of the trade do not change, so the
- * workers added to this day must be taken from other days, and the workers taken off it must be put
- * on others: `owed` is how many are still to place (above 0) or to take (below 0).
- */
-export function typeDay(
-  workers: readonly number[],
-  day: number,
-  value: number,
-): { workers: number[]; owed: number } {
-  const next = [...workers];
-  const now = Math.max(0, Math.min(MAX_WORKERS, Math.round(value)));
-  const owed = (next[day - 1] ?? 0) - now;
-  next[day - 1] = now;
-  return { workers: next, owed };
-}
-
-/** The user picks a day for the owed workers: they are placed on it, or taken from it (as many as it has). */
-export function settleDay(
-  workers: readonly number[],
-  day: number,
-  owed: number,
-): { workers: number[]; owed: number } {
-  const next = [...workers];
-  const have = next[day - 1] ?? 0;
-  if (owed > 0) {
-    const put = Math.min(owed, MAX_WORKERS - have);
-    next[day - 1] = have + put;
-    return { workers: next, owed: owed - put };
+  const into = new Map<string, Link[]>();
+  const out = new Map<string, Link[]>();
+  for (const link of used) {
+    into.set(link.to, [...(into.get(link.to) ?? []), link]);
+    out.set(link.from, [...(out.get(link.from) ?? []), link]);
   }
-  const take = Math.min(have, -owed);
-  next[day - 1] = have - take;
-  return { workers: next, owed: owed + take };
+
+  const early = new Map<string, { startIndex: number; finishIndex: number }>();
+  for (const id of order) {
+    const duration = durations[id]!;
+    let start = 0;
+    for (const link of into.get(id) ?? []) {
+      const pred = early.get(link.from)!;
+      start = Math.max(start, earliestStart(link, pred, duration));
+    }
+    early.set(id, { startIndex: start, finishIndex: start + duration - 1 });
+  }
+  const end = Math.max(...[...early.values()].map((e) => e.finishIndex));
+
+  const late = new Map<string, { start: number; finish: number }>();
+  for (const id of [...order].reverse()) {
+    const duration = durations[id]!;
+    let finish = end;
+    for (const link of out.get(id) ?? []) {
+      const next = late.get(link.to)!;
+      finish = Math.min(finish, latestFinish(link, duration, next.start, next.finish));
+    }
+    late.set(id, { start: finish - duration + 1, finish });
+  }
+
+  const placed = new Map<string, Placed>();
+  for (const id of ids) {
+    const e = early.get(id)!;
+    placed.set(id, {
+      id,
+      duration: durations[id]!,
+      startIndex: e.startIndex,
+      finishIndex: e.finishIndex,
+      start: dateAt(e.startIndex),
+      finish: dateAt(e.finishIndex),
+      floatDays: Math.max(0, late.get(id)!.finish - e.finishIndex),
+    });
+  }
+  return { placed, start: dateAt(0), finish: dateAt(end) };
 }
 
-/**
- * The edits of an activity that still fit: one entry for each day of its duration, and enough
- * worker days for the Man Days of the trade (a change in either makes the plan automatic again).
- */
-export function usableEdits(
-  edits: CrewEdits | undefined,
-  duration: number | null,
-  tradeDays: TradeNumbers,
-): CrewEdits {
-  const kept: CrewEdits = {};
-  if (!edits || duration === null) return kept;
-  for (const trade of sortWorkers(Object.keys(edits))) {
-    const list = edits[trade];
-    const need = tradeDays[trade] ?? 0;
-    if (
-      list &&
-      list.length === duration &&
-      need > 0 &&
-      list.reduce((a, b) => a + b, 0) >= need - 1e-9
-    )
-      kept[trade] = list;
+/** The bracket of a group or a part: the earliest start, the latest finish, the smallest float. */
+export interface Span {
+  startIndex: number;
+  finishIndex: number;
+  start: IsoDate;
+  finish: IsoDate;
+  /** Working days from the first start to the last finish. */
+  duration: number;
+  floatDays: number;
+}
+
+export function spanOf(items: readonly Placed[]): Span | null {
+  if (items.length === 0) return null;
+  let first = items[0]!;
+  let last = items[0]!;
+  let floatDays = items[0]!.floatDays;
+  for (const item of items) {
+    if (item.startIndex < first.startIndex) first = item;
+    if (item.finishIndex > last.finishIndex) last = item;
+    floatDays = Math.min(floatDays, item.floatDays);
   }
-  return kept;
+  return {
+    startIndex: first.startIndex,
+    finishIndex: last.finishIndex,
+    start: first.start,
+    finish: last.finish,
+    duration: last.finishIndex - first.startIndex + 1,
+    floatDays,
+  };
 }

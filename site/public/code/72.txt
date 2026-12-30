@@ -1,1 +1,4 @@
-export * from "./types";
+/** A path of this app to go back to after sign in; anything else becomes the front page. */
+export function internalPath(path: unknown): string {
+  return typeof path === "string" && /^\/(?![/\\])[\w\-./]*$/.test(path) ? path : "/";
+}

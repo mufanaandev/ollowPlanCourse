@@ -1,318 +1,841 @@
-/* the colours of the three curves: planned navy, earned the accent, actual orange */
-.plannedKey {
-  fill: var(--plan);
+"use client";
+
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import {
+  byStartWeek,
+  dayRange,
+  daysLate,
+  earnedRows,
+  earnedTotals,
+  inWorkOrder,
+  plannedCurve,
+  progressPoints,
+  snapshotFor,
+  type EarnedActivity,
+  type EarnedRow,
+  type ProgressSnapshot,
+  type ProjectProgress,
+} from "@/core/earned";
+import type { Cents } from "@/core/engine";
+import { createCalendar, shiftWorkingDays, workingDaysBetween } from "@/core/engine/calendar";
+import { nearestDay } from "@/core/manpower";
+import type { ProjectSettings } from "@/core/project";
+import { calculate, type ProjectSchedule } from "@/core/schedule";
+import { activityAmount, MAX_SPENT_DOLLARS, type Sheet } from "@/core/sheet";
+import { AppShell } from "@/web/ui/AppShell";
+import { Button } from "@/web/ui/Button";
+import { CURRENCY_SIGN, formatDate, formatNumber } from "@/core/format";
+import { Kpis } from "@/web/ui/Kpis";
+import list from "@/web/ui/list.module.css";
+import { useSave } from "@/web/ui/useSave";
+import { useUnsavedGuard } from "@/web/ui/useUnsavedGuard";
+import { useToday } from "@/web/ui/useToday";
+import { ProjectTabs } from "../sheet/ProjectTabs";
+import sheetStyles from "../sheet/sheet.module.css";
+import { CHART_SHARE, LOWEST_CHART } from "../manpower/shares";
+import { IntBox, Refusals } from "../schedule/IntBox";
+import scheduleStyles from "../schedule/schedule.module.css";
+import styles from "../manpower/manpower.module.css";
+import { DollarBox } from "./DollarBox";
+import { EarnedChart } from "./EarnedChart";
+import earned from "./earned.module.css";
+import { EmptyNote } from "@/web/ui/EmptyNote";
+
+interface Props {
+  saved: {
+    id: string;
+    name: string;
+    revision: number;
+    sheet: Sheet;
+    schedule: ProjectSchedule;
+    progress: ProjectProgress;
+    settings: ProjectSettings;
+  };
 }
 
-.earnedKey {
-  fill: var(--accent);
+// the left block takes 35% of the frame (as in Cash flow); the table fills the whole width
+const LEFT_SHARE = 0.35;
+const LEFT_MIN = 340;
+const LEFT_MAX = 560;
+const NARROW = 760;
+const NARROW_CHART = 280;
+
+/** The columns of the table with their width before it is stretched to the frame. */
+const COLUMNS = [
+  ["Activity ID", 84],
+  ["Activity", 240],
+  ["Budget", 100],
+  ["Done %", 96],
+  ["Planned %", 96],
+  ["Planned", 100],
+  ["Earned", 100],
+  ["Actual cost", 120],
+  ["Schedule var.", 110],
+  ["Cost var.", 100],
+  ["SPI", 64],
+  ["CPI", 64],
+] as const;
+
+/** The columns with a typed box: the title, the box and the total sit in the middle of the column. */
+const TYPED_COLUMNS = new Set([3, 7]);
+/** The first two columns (the Activity ID and the name) stay in view when the table scrolls sideways. */
+const STICKY_COLUMNS = 2;
+/** The box of Done % holds 100 at most. */
+const DONE_CHARS = 3;
+/** The box of Actual cost starts at the width of 99,999 and grows with the biggest number, for every row alike. */
+const COST_CHARS_MIN = 6;
+
+/** Whole dollars for a cell, a figure with its sign for a variance. */
+const whole = (cents: Cents) => formatNumber(Math.round(cents / 100), 0);
+const dollars = (cents: Cents) => `${CURRENCY_SIGN}${whole(cents)}`;
+const signedCents = (cents: Cents) => (cents < 0 ? `-${whole(-cents)}` : `+${whole(cents)}`);
+const signedDollars = (cents: Cents) => (cents < 0 ? `-${dollars(-cents)}` : `+${dollars(cents)}`);
+const index = (value: number | null) => (value === null ? "" : value.toFixed(2));
+const percent = (share: number) => `${(share * 100).toFixed(share >= 0.1 || share === 0 ? 0 : 1)}%`;
+
+/** Equal data, whatever the order its keys were typed in. */
+function same(a: unknown, b: unknown): boolean {
+  const stable = (value: unknown): unknown =>
+    value && typeof value === "object"
+      ? Object.fromEntries(
+          Object.entries(value)
+            .sort(([x], [y]) => (x < y ? -1 : 1))
+            .map(([key, v]) => [key, stable(v)]),
+        )
+      : value;
+  return JSON.stringify(stable(a)) === JSON.stringify(stable(b));
 }
 
-.actualKey {
-  fill: var(--trade-4);
+/** A record with `key` set to `value`, or without it when the value is 0 (the default). */
+function withValue(record: Record<string, number>, key: string, value: number) {
+  const next = { ...record };
+  if (value === 0) delete next[key];
+  else next[key] = value;
+  return next;
 }
 
-/* the lines of what was recorded: earned the accent, actual orange; the lines alone, no dots */
-.earnedLine,
-.actualLine {
-  fill: none;
-  stroke-width: 2;
-  stroke-linejoin: round;
-}
+/** Earned Value: how much of the plan is done and what it cost, as at one day, with the forecast of the finish. */
+export function EarnedScreen({ saved }: Props) {
+  const { sheet, settings } = saved;
+  const [progress, setProgress] = useState<ProjectProgress>(saved.progress);
+  const [problem, setProblem] = useState<string | null>(null);
+  // the upper part takes 55% of the height and the table 45%, as in Manpower, Budget and Cash flow
+  const [chartHeight, setChartHeight] = useState(240);
+  const frame = useRef<HTMLDivElement>(null);
+  const [frameWidth, setFrameWidth] = useState(1100);
+  const today = useToday();
+  const save = useSave();
 
-.earnedLine {
-  stroke: var(--accent);
-}
+  // only what was typed is a change: looking at another day is not
+  const unsaved = !same(progress.snapshots, saved.progress.snapshots);
+  useUnsavedGuard(unsaved);
 
-.actualLine {
-  stroke: var(--trade-4);
-  /* wider and under the earned line, so both show when they lie on each other */
-  stroke-width: 3.5;
-}
+  const calendar = useMemo(
+    () =>
+      createCalendar({
+        workingWeekdays: settings.workingWeekdays,
+        holidays: (settings.holidays ?? []).map((h) => h.date),
+      }),
+    [settings],
+  );
+  const calculated = useMemo(
+    () => calculate(calendar, settings.startDate, saved.schedule.durations, saved.schedule.links),
+    [calendar, settings.startDate, saved.schedule.durations, saved.schedule.links],
+  );
+  const { found, skipped } = useMemo(() => {
+    const all: Array<Omit<EarnedActivity, "donePercent" | "actualCents"> & { code: number }> = [];
+    let none = 0;
+    for (const group of sheet.groups)
+      for (const part of group.parts)
+        for (const activity of part.activities) {
+          const cents = activityAmount(activity);
+          if (cents <= 0) continue;
+          const placed = calculated.placed.get(activity.id);
+          if (!placed) {
+            none += 1;
+            continue;
+          }
+          all.push({
+            id: activity.id,
+            code: activity.code,
+            name: activity.name,
+            cents,
+            dates: workingDaysBetween(calendar, placed.start, placed.finish),
+          });
+        }
+    // the table follows the work: the activity that starts first is on top
+    return { found: inWorkOrder(all), skipped: none };
+  }, [sheet, calculated, calendar]);
+  const axis = useMemo(
+    () =>
+      calculated.start && calculated.finish
+        ? workingDaysBetween(calendar, calculated.start, calculated.finish)
+        : [],
+    [calculated, calendar],
+  );
+  const chosen =
+    nearestDay(
+      axis.map((date) => ({ date, total: 0 })),
+      progress.statusDate ?? today,
+    ) ??
+    axis[0] ??
+    "";
+  // what is known on the day: its own record, or the last one before it
+  const current = snapshotFor(progress, chosen);
+  const activities = useMemo<EarnedActivity[]>(
+    () =>
+      found.map((a) => ({
+        ...a,
+        donePercent: current.snapshot.done[a.id] ?? 0,
+        actualCents: (current.snapshot.actual[a.id] ?? 0) * 100,
+      })),
+    [found, current.snapshot],
+  );
+  const planned = useMemo(() => plannedCurve(axis, activities), [axis, activities]);
+  const points = useMemo(
+    () => progressPoints(progress, axis, Object.fromEntries(found.map((a) => [a.id, a.cents]))),
+    [progress, axis, found],
+  );
+  const rows = useMemo(() => earnedRows(activities, chosen), [activities, chosen]);
+  const totals = useMemo(() => earnedTotals(rows), [rows]);
+  // the finish is forecast only when enough is earned, and never past double the planned time
+  const rawLate = totals.forecastable ? daysLate(axis.length, totals.spi) : null;
+  const tooLate = rawLate !== null && rawLate > axis.length;
+  const late = tooLate ? null : rawLate;
+  const lastDay = axis[axis.length - 1];
+  const finish =
+    lastDay === undefined || late === null ? null : shiftWorkingDays(calendar, lastDay, late);
 
-.small {
-  min-height: 24px;
-  padding: 0 var(--space-3);
-  font-size: var(--type-s);
-}
+  // a narrow window: the left block goes on top of the chart and the table scrolls sideways in its frame
+  const narrow = frameWidth < NARROW;
+  // a wide window: the chart and the left block stay in place and only the table scrolls, its Total row at the foot
+  const split = !narrow;
+  const box = useRef<HTMLDivElement>(null);
+  // the width of the scroll bar of the table box (0 while the table fits), measured after each draw
+  const [scrollBar, setScrollBar] = useState(0);
+  useEffect(() => {
+    const width = box.current ? box.current.offsetWidth - box.current.clientWidth : 0;
+    setScrollBar((now) => (now === width ? now : width));
+  }, [chartHeight, frameWidth, split, found.length, scrollBar]);
+  const leftWidth = narrow
+    ? frameWidth - 2
+    : Math.min(LEFT_MAX, Math.max(LEFT_MIN, Math.round(frameWidth * LEFT_SHARE)));
+  const costChars = Math.max(
+    COST_CHARS_MIN,
+    ...Object.values(current.snapshot.actual).map((dollars) => formatNumber(dollars, 0).length),
+  );
+  const base = COLUMNS.reduce((s, [, w]) => s + w, 0);
+  // the table scrolls in its own box, so room is left for its scroll bar and it never needs a sideways one at a normal width
+  const tableWidth = Math.max(frameWidth - 2 - (split ? scrollBar : 0), base);
+  const stretch = Math.max(1, tableWidth / base);
+  const widths = COLUMNS.map(([, w]) => Math.floor(w * stretch));
 
+  const work = useRef<HTMLDivElement>(null);
+  const message = problem ?? save.message;
+  useEffect(() => {
+    const fit = () => {
+      const el = work.current;
+      if (!el) return;
+      const height = Math.max(420, window.innerHeight - el.getBoundingClientRect().top - 12);
+      el.style.height = `${height}px`;
+      const whole = frame.current;
+      if (!whole) return;
+      setFrameWidth(whole.clientWidth);
+      setChartHeight(Math.max(LOWEST_CHART, Math.round(whole.clientHeight * CHART_SHARE)));
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [message, unsaved, skipped, found.length]);
 
-.plannedText {
-  fill: var(--plan);
-}
+  // Enter, Tab and the arrows move to the box of the next activity in the same column
+  const stepBox = (column: string, index: number) => (step: "down" | "up") => {
+    const boxes = frame.current?.querySelectorAll<HTMLInputElement>(
+      `input[data-slot^="${column}:"]`,
+    );
+    const next = boxes?.[index + (step === "down" ? 1 : -1)];
+    next?.focus();
+    return next !== undefined;
+  };
 
-.earnedText {
-  fill: var(--accent);
-}
+  const over = totals.overBudgetCents;
+  const status = (
+    variance: Cents,
+    started: boolean,
+    ahead: string,
+    behind: string,
+    level: string,
+  ) =>
+    !started
+      ? { word: level, tone: earned.idle }
+      : variance >= 0
+        ? { word: ahead, tone: earned.good }
+        : { word: behind, tone: "" };
+  const scheduleStatus = status(
+    totals.scheduleVarianceCents,
+    totals.plannedCents > 0 || totals.earnedCents > 0,
+    totals.scheduleVarianceCents > 0 ? "Ahead of plan" : "On plan",
+    "Behind plan",
+    "Not started",
+  );
+  const costStatus = status(
+    totals.costVarianceCents,
+    totals.actualCents > 0,
+    totals.costVarianceCents > 0 ? "Under budget" : "On budget",
+    "Over budget",
+    "No cost yet",
+  );
 
-.actualText {
-  fill: var(--trade-4);
-}
+  // typing on a day makes the day a record of its own, starting from what was known (the record before it)
+  const edit = (change: (snapshot: ProgressSnapshot) => ProgressSnapshot) => {
+    setProblem(null);
+    setProgress((now) => ({
+      statusDate: chosen,
+      snapshots: { ...now.snapshots, [chosen]: change(snapshotFor(now, chosen).snapshot) },
+    }));
+  };
+  const clearRecord = () => {
+    setProblem(null);
+    setProgress((now) => {
+      const snapshots = { ...now.snapshots };
+      delete snapshots[chosen];
+      return { ...now, snapshots };
+    });
+  };
+  const patch = (change: Partial<ProjectProgress>) => {
+    setProblem(null);
+    setProgress((now) => ({ ...now, ...change }));
+  };
+  // the table lists the activities under the week each one starts in
+  const weeks = useMemo(() => byStartWeek(found, axis[0] ?? ""), [found, axis]);
+  const rowsById = new Map(rows.map((row) => [row.id, row]));
+  const codeOf = new Map(found.map((a) => [a.id, a.code]));
+  // the place of each activity in the whole table, for Enter and Tab down a column
+  const order = new Map(weeks.flatMap((w) => w.items).map((a, i) => [a.id, i]));
+  const cell = (i: number) => ({ width: widths[i], minWidth: widths[i] });
 
-.forecastLine {
-  stroke: var(--trade-4);
-  stroke-width: 2;
-  stroke-dasharray: 6 5;
-}
-
-.forecastText {
-  fill: var(--trade-4);
-  font-size: 11.5px;
-  font-weight: 700;
-  paint-order: stroke;
-  stroke: var(--panel);
-  stroke-width: 4px;
-  stroke-linejoin: round;
-}
-
-/* the left block: the status date, the two variances, the progress bars and the forecast */
-.left {
-  display: flex;
-  flex-direction: column;
-  font-size: var(--type-s);
-}
-
-.pair {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  border-top: 1px solid var(--line);
-}
-
-.pair .variance + .variance {
-  border-left: 1px solid var(--line);
-}
-
-.variance {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding: var(--space-2) var(--space-4) var(--space-3);
-  border-left: 3px solid var(--danger-mark);
-}
-
-.variance.good {
-  border-left-color: var(--typed);
-}
-
-.varianceHead {
-  color: var(--text-strong);
-  font-weight: 700;
-}
-
-.figure {
-  margin-top: var(--space-2);
-  color: var(--danger-mark);
-  font-family: var(--font-mono);
-  font-size: var(--type-xl);
-  line-height: 1.2;
-}
-
-.word {
-  color: var(--danger-mark);
-  font-size: var(--type-s);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-
-.good .figure,
-.good .word,
-.goodText {
-  color: var(--typed);
-}
-
-.fact {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  min-height: 20px;
-}
-
-.fact span:last-child {
-  font-family: var(--font-mono);
-  font-weight: 700;
-}
-
-.bad {
-  color: var(--danger-mark);
-}
-
-.block {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  justify-content: space-between;
-  padding: var(--space-2) var(--space-4) var(--space-3);
-  border-top: 1px solid var(--line);
-}
-
-.blockHead {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  color: var(--text-strong);
-  font-weight: 700;
-}
-
-.hint {
-  color: var(--text-muted);
-  font-weight: 400;
-}
-
-/* a bar of the progress: how much of the budget is planned, earned and spent */
-.bar {
-  display: grid;
-  grid-template-columns: 56px 1fr 52px;
-  align-items: center;
-  gap: var(--space-3);
-  color: var(--text-muted);
-}
-
-.track {
-  height: 12px;
-  background: var(--row-alt);
-}
-
-.track i {
-  display: block;
-  height: 100%;
-}
-
-.bar b {
-  color: var(--text-strong);
-  font-family: var(--font-mono);
-  text-align: right;
-}
-
-/* the table: the typed boxes sit in their cells, the variances turn red under zero */
-table td.cellBox {
-  padding: 2px 4px;
-}
-
-/* the box is as wide as its biggest number (--box-chars figures), the same in every row, and sits in the middle of the column */
-table td.cellBox input {
-  display: block;
-  box-sizing: border-box;
-  width: calc(var(--box-chars) * 1ch + 20px);
-  max-width: 100%;
-  margin: 0 auto;
-  height: 22px;
-  padding: 0 6px;
-  text-align: right;
-  font-weight: 400;
-}
-
-/* the title, the box and the total of a typed column are centred */
-table th.mid.mid,
-table td.mid.mid {
-  text-align: center;
-}
-
-table td.neg {
-  color: var(--danger-mark);
-  font-weight: 700;
-}
-
-/* a negative figure in the dark total row */
-table td.negOnDark {
-  color: var(--danger-on-dark);
-  font-weight: 700;
-}
-
-.idle .figure,
-.idle .word {
-  color: var(--text-muted);
-}
-
-.variance.idle {
-  border-left-color: var(--line-strong);
-}
-
-/* the status date: one thin line in the text colour, no band and no yellow */
-.statusLine {
-  stroke: var(--text-muted);
-  stroke-width: 1;
-}
-
-/* the status date box matches the line: plain border, no yellow */
-.left select.plainBox {
-  border: 1px solid var(--line-strong);
-}
-
-/* the weeks: a faint grey row over the activities that start in it, its date is the heading */
-table tr.groupRow td {
-  background: var(--row-alt);
-  color: var(--text-strong);
-  font-weight: 700;
-}
-
-table tr.groupRow td:first-child {
-  background: var(--row-alt);
-}
-
-/* the activities sit a little in from the week heading */
-table td.indent {
-  padding-left: 22px;
-}
-
-table td.code {
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-}
-
-/* one size for the whole table: the titles small, every figure and name the same */
-table.evm thead th {
-  font-size: var(--type-xs);
-}
-
-table.evm tbody td,
-table.evm tbody td input {
-  font-size: var(--type-m);
-}
-
-/* close rows: a figure and a box fit in 24 px, so more activities show without scrolling */
-table.evm tbody td {
-  height: 24px;
-}
-
-table.evm td.cellBox {
-  padding-top: 1px;
-  padding-bottom: 1px;
-}
-
-table.evm td.cellBox input {
-  height: 20px;
-}
-
-/* the table scrolls inside its own box; the titles stay at its top and the Total row at its foot */
-.tableScroll {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-}
-
-/* with few rows an empty one takes the height left, so the Total stands at the foot */
-.tableScroll table.evm {
-  height: 100%;
-}
-
-table.evm tr.filler td {
-  height: 100%;
-  padding-block: 0;
-}
-
-table.evm thead th {
-  top: -1px;
-  height: 22px;
-  box-sizing: border-box;
-}
-
-table.evm tr.totalRow td {
-  position: sticky;
-  /* a pixel over the edge: the collapsed borders leave a seam where the rows show through */
-  bottom: -1px;
-  z-index: 2;
-}
-
-table.evm tr.totalRow td:first-child {
-  z-index: 3;
+  return (
+    <AppShell
+      active="projects"
+      rail={
+        <ProjectTabs
+          projectId={saved.id}
+          active="earned"
+          locked={unsaved}
+          onLocked={() => setProblem("Save or Cancel your changes before you leave EVM")}
+        />
+      }
+    >
+      <Refusals.Provider value={setProblem}>
+        <div className={`${list.layout} ${list.closed}`}>
+          <div className={list.main}>
+            <div className={`${list.head} ${sheetStyles.figures}`}>
+              <div className={`${list.toolbar} ${sheetStyles.lead}`}>
+                <span className={scheduleStyles.projectName} title={saved.name}>
+                  {saved.name}
+                </span>
+              </div>
+              <Kpis
+                items={[
+                  { label: "Budget", value: dollars(totals.budgetCents) },
+                  { label: "Status date", value: chosen ? formatDate(chosen) : "" },
+                  { label: "Planned", value: dollars(totals.plannedCents) },
+                  { label: "Earned", value: dollars(totals.earnedCents) },
+                  { label: "Actual cost", value: dollars(totals.actualCents) },
+                ]}
+              />
+              {unsaved || save.saving ? (
+                <div className={list.toolbar}>
+                  <span
+                    className={sheetStyles.unsavedDot}
+                    role="img"
+                    aria-label="Not saved"
+                    title="Not saved"
+                  />
+                  <Button
+                    type="button"
+                    disabled={save.saving}
+                    onClick={() => {
+                      // the day being looked at stays
+                      setProgress((now) => ({
+                        statusDate: now.statusDate,
+                        snapshots: saved.progress.snapshots,
+                      }));
+                      setProblem(null);
+                      save.clear();
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    primary
+                    disabled={save.saving}
+                    onClick={() =>
+                      void save.save(`/api/projects/${saved.id}`, "PATCH", {
+                        revision: saved.revision,
+                        progress,
+                      })
+                    }
+                  >
+                    Save
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+            {skipped > 0 ? (
+              <p className={`${list.note} ${sheetStyles.problem}`} role="status">
+                {skipped} {skipped === 1 ? "activity has" : "activities have"} no Duration and
+                {skipped === 1 ? " is" : " are"} not counted.
+              </p>
+            ) : null}
+            {message ? (
+              <p className={`${list.failed} ${sheetStyles.problem}`} role="alert">
+                {message}
+              </p>
+            ) : null}
+            <div className={styles.work} ref={work}>
+              <div
+                className={styles.frame}
+                ref={frame}
+                style={
+                  split
+                    ? { overflow: "hidden", display: "flex", flexDirection: "column" }
+                    : undefined
+                }
+              >
+                <div
+                  style={
+                    split
+                      ? { display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }
+                      : { width: Math.max(frameWidth - 2, base) }
+                  }
+                >
+                  <div
+                    className={styles.chartRow}
+                    style={narrow ? { flexDirection: "column" } : { height: chartHeight }}
+                  >
+                    <div
+                      className={`${styles.toDate} ${earned.left}`}
+                      style={
+                        narrow
+                          ? {
+                              width: leftWidth,
+                              height: "auto",
+                              overflow: "visible",
+                              borderRight: "none",
+                            }
+                          : { width: leftWidth, height: chartHeight, overflowY: "auto" }
+                      }
+                    >
+                      <div className={styles.wdHead}>
+                        <strong>Status date</strong>
+                        {current.recorded ? (
+                          <Button type="button" className={earned.small} onClick={clearRecord}>
+                            Clear record
+                          </Button>
+                        ) : (
+                          <span className={earned.hint}>Not recorded</span>
+                        )}
+                      </div>
+                      {axis.length > 0 ? (
+                        <>
+                          <div className={styles.wdControls}>
+                            <label className={styles.wdLabel}>
+                              Status on
+                              <select
+                                className={`${scheduleStyles.box} ${styles.markerBox} ${earned.plainBox}`}
+                                value={chosen}
+                                aria-label="Status on"
+                                onChange={(e) => patch({ statusDate: e.target.value })}
+                              >
+                                {axis.map((date) => (
+                                  <option key={date} value={date}>
+                                    {formatDate(date)}
+                                    {progress.snapshots[date] ? " ✓" : ""}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <Button type="button" onClick={() => patch({ statusDate: null })}>
+                              Today
+                            </Button>
+                          </div>
+                          <div className={earned.pair}>
+                            <section className={`${earned.variance} ${scheduleStatus.tone}`}>
+                              <div className={earned.varianceHead}>Schedule variance</div>
+                              <div>
+                                <div className={earned.figure}>
+                                  {scheduleStatus.tone === earned.idle
+                                    ? "—"
+                                    : signedDollars(totals.scheduleVarianceCents)}
+                                </div>
+                                <div className={earned.word}>{scheduleStatus.word}</div>
+                              </div>
+                              <div className={earned.fact}>
+                                <span>Schedule index (SPI)</span>
+                                <span>{totals.spiReliable ? index(totals.spi) : "—"}</span>
+                              </div>
+                            </section>
+                            <section className={`${earned.variance} ${costStatus.tone}`}>
+                              <div className={earned.varianceHead}>Cost variance</div>
+                              <div>
+                                <div className={earned.figure}>
+                                  {costStatus.tone === earned.idle
+                                    ? "—"
+                                    : signedDollars(totals.costVarianceCents)}
+                                </div>
+                                <div className={earned.word}>{costStatus.word}</div>
+                              </div>
+                              <div className={earned.fact}>
+                                <span>Cost index (CPI)</span>
+                                <span>{totals.cpiReliable ? index(totals.cpi) : "—"}</span>
+                              </div>
+                            </section>
+                          </div>
+                          <div className={earned.block}>
+                            <div className={earned.blockHead}>Progress</div>
+                            {(
+                              [
+                                ["Planned", totals.plannedCents, "var(--plan)"],
+                                ["Earned", totals.earnedCents, "var(--accent)"],
+                                ["Spent", totals.actualCents, "var(--trade-4)"],
+                              ] as const
+                            ).map(([name, value, colour]) => {
+                              const share =
+                                totals.budgetCents === 0 ? 0 : value / totals.budgetCents;
+                              return (
+                                <div key={name} className={earned.bar}>
+                                  <span>{name}</span>
+                                  <span className={earned.track}>
+                                    <i
+                                      style={{
+                                        width: `${Math.min(100, share * 100)}%`,
+                                        background: colour,
+                                      }}
+                                    />
+                                  </span>
+                                  <b>{percent(share)}</b>
+                                </div>
+                              );
+                            })}
+                          </div>
+                          <div className={earned.block}>
+                            <div className={earned.blockHead}>
+                              Forecast at finish
+                              {totals.forecastable ? null : (
+                                <span className={earned.hint}>Needs 10% earned</span>
+                              )}
+                            </div>
+                            <div className={earned.fact}>
+                              <span>Budget at completion</span>
+                              <span>{dollars(totals.budgetCents)}</span>
+                            </div>
+                            <div className={earned.fact}>
+                              <span>Forecast cost</span>
+                              <span>
+                                {totals.forecastCents === null
+                                  ? "—"
+                                  : dollars(totals.forecastCents)}
+                              </span>
+                            </div>
+                            <div className={earned.fact}>
+                              <span>Still to spend</span>
+                              <span>
+                                {totals.toSpendCents === null ? "—" : dollars(totals.toSpendCents)}
+                              </span>
+                            </div>
+                            <div className={earned.fact}>
+                              <span>
+                                {over !== null && over > 0 ? "Under budget by" : "Over budget by"}
+                              </span>
+                              <span
+                                className={
+                                  over === null
+                                    ? undefined
+                                    : over < 0
+                                      ? earned.bad
+                                      : earned.goodText
+                                }
+                              >
+                                {over === null ? "—" : dollars(Math.abs(over))}
+                              </span>
+                            </div>
+                            <div className={earned.fact}>
+                              <span>Finish if the pace stays</span>
+                              <span className={late || tooLate ? earned.bad : undefined}>
+                                {tooLate
+                                  ? "More than double"
+                                  : finish === null
+                                    ? "—"
+                                    : `${formatDate(finish)}${late ? ` +${late} ${late === 1 ? "day" : "days"}` : ""}`}
+                              </span>
+                            </div>
+                          </div>
+                        </>
+                      ) : null}
+                    </div>
+                    {axis.length > 0 ? (
+                      <EarnedChart
+                        axis={axis}
+                        planned={planned}
+                        budget={totals.budgetCents}
+                        chosen={chosen}
+                        plannedNow={totals.plannedCents}
+                        earnedNow={totals.earnedCents}
+                        actualNow={totals.actualCents}
+                        earnedLine={points.map((p) => ({ date: p.date, cents: p.earnedCents }))}
+                        actualLine={points.map((p) => ({ date: p.date, cents: p.actualCents }))}
+                        forecast={totals.forecastCents}
+                        width={narrow ? frameWidth - 2 : Math.max(300, frameWidth - 2 - leftWidth)}
+                        height={narrow ? NARROW_CHART : chartHeight}
+                        sticky={narrow}
+                        label={dollars}
+                        onChoose={(date) => patch({ statusDate: date })}
+                      />
+                    ) : (
+                      <EmptyNote
+                        title="Nothing is scheduled yet"
+                        hint="Give the activities a Duration in Schedule and the earned value appears here"
+                      />
+                    )}
+                  </div>
+                  <div className={split ? earned.tableScroll : undefined} ref={box}>
+                    <table
+                      className={`${scheduleStyles.paneTable} ${styles.table} ${earned.evm}`}
+                      style={{ width: tableWidth }}
+                    >
+                      <thead>
+                        <tr>
+                          {COLUMNS.map(([name], i) => (
+                            <th
+                              key={name}
+                              className={
+                                i < STICKY_COLUMNS
+                                  ? styles.stick
+                                  : `${scheduleStyles.num} ${styles.periodHead} ${TYPED_COLUMNS.has(i) ? earned.mid : ""}`
+                              }
+                              style={
+                                i < STICKY_COLUMNS
+                                  ? { left: i === 0 ? 0 : widths[0], ...cell(i) }
+                                  : { width: widths[i] }
+                              }
+                            >
+                              {name}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {weeks.map((week) => {
+                          const weekRows = week.items.map((item) => rowsById.get(item.id)!);
+                          const sum = (pick: (row: EarnedRow) => Cents) =>
+                            weekRows.reduce((s, row) => s + pick(row), 0);
+                          return (
+                            <Fragment key={week.start}>
+                              <tr className={earned.groupRow}>
+                                <td
+                                  colSpan={STICKY_COLUMNS}
+                                  className={styles.stick}
+                                  style={{
+                                    left: 0,
+                                    width: widths[0]! + widths[1]!,
+                                    minWidth: widths[0]! + widths[1]!,
+                                  }}
+                                >
+                                  {dayRange(week.start, week.end, formatDate)}
+                                </td>
+                                <td className={scheduleStyles.num}>
+                                  {whole(sum((x) => x.budgetCents))}
+                                </td>
+                                <td />
+                                <td />
+                                <td className={scheduleStyles.num}>
+                                  {whole(sum((x) => x.plannedCents))}
+                                </td>
+                                <td className={scheduleStyles.num}>
+                                  {whole(sum((x) => x.earnedCents))}
+                                </td>
+                                <td className={`${scheduleStyles.num} ${earned.mid}`}>
+                                  {whole(sum((x) => x.actualCents))}
+                                </td>
+                                <td colSpan={4} />
+                              </tr>
+                              {weekRows.map((r) => {
+                                const rowIndex = order.get(r.id)!;
+                                const a = activities.find((x) => x.id === r.id)!;
+                                const typedDone =
+                                  current.recorded && current.snapshot.done[r.id] !== undefined;
+                                const typedCost =
+                                  current.recorded && current.snapshot.actual[r.id] !== undefined;
+                                const started = r.plannedCents > 0 || r.earnedCents > 0;
+                                const spent = r.actualCents > 0;
+                                return (
+                                  <tr key={r.id}>
+                                    <td
+                                      className={`${styles.stick} ${earned.code}`}
+                                      style={{ left: 0, ...cell(0) }}
+                                    >
+                                      {codeOf.get(r.id)}
+                                    </td>
+                                    <td
+                                      className={`${styles.stick} ${earned.indent}`}
+                                      style={{ left: widths[0], ...cell(1) }}
+                                    >
+                                      {r.name}
+                                    </td>
+                                    <td className={scheduleStyles.num}>{whole(r.budgetCents)}</td>
+                                    <td
+                                      className={earned.cellBox}
+                                      style={{ ["--box-chars" as string]: DONE_CHARS }}
+                                    >
+                                      <IntBox
+                                        value={a.donePercent}
+                                        min={0}
+                                        max={100}
+                                        allowEmpty
+                                        label={`Done % of ${r.name}`}
+                                        slot={`done:${r.id}`}
+                                        onStep={stepBox("done", rowIndex)}
+                                        ring={
+                                          typedDone
+                                            ? scheduleStyles.ringUser
+                                            : scheduleStyles.ringSystem
+                                        }
+                                        onCommit={(v) =>
+                                          edit((s) => ({
+                                            ...s,
+                                            done: withValue(s.done, r.id, v ?? 0),
+                                          }))
+                                        }
+                                      />
+                                    </td>
+                                    <td className={scheduleStyles.num}>
+                                      {percent(r.plannedShare)}
+                                    </td>
+                                    <td className={scheduleStyles.num}>{whole(r.plannedCents)}</td>
+                                    <td className={scheduleStyles.num}>{whole(r.earnedCents)}</td>
+                                    <td
+                                      className={earned.cellBox}
+                                      style={{ ["--box-chars" as string]: costChars }}
+                                    >
+                                      <DollarBox
+                                        value={current.snapshot.actual[r.id] ?? 0}
+                                        max={MAX_SPENT_DOLLARS}
+                                        label={`Actual cost of ${r.name}`}
+                                        slot={`actual:${r.id}`}
+                                        onStep={stepBox("actual", rowIndex)}
+                                        ring={
+                                          typedCost
+                                            ? scheduleStyles.ringUser
+                                            : scheduleStyles.ringSystem
+                                        }
+                                        onCommit={(v) =>
+                                          edit((s) => ({
+                                            ...s,
+                                            actual: withValue(s.actual, r.id, v),
+                                          }))
+                                        }
+                                      />
+                                    </td>
+                                    <td
+                                      className={`${scheduleStyles.num} ${started && r.scheduleVarianceCents < 0 ? earned.neg : ""}`}
+                                    >
+                                      {started ? signedCents(r.scheduleVarianceCents) : ""}
+                                    </td>
+                                    <td
+                                      className={`${scheduleStyles.num} ${spent && r.costVarianceCents < 0 ? earned.neg : ""}`}
+                                    >
+                                      {spent ? signedCents(r.costVarianceCents) : ""}
+                                    </td>
+                                    <td
+                                      className={`${scheduleStyles.num} ${r.spi !== null && r.spi < 1 ? earned.neg : ""}`}
+                                    >
+                                      {index(r.spi)}
+                                    </td>
+                                    <td
+                                      className={`${scheduleStyles.num} ${r.cpi !== null && r.cpi < 1 ? earned.neg : ""}`}
+                                    >
+                                      {index(r.cpi)}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </Fragment>
+                          );
+                        })}
+                        {split ? (
+                          <tr className={earned.filler}>
+                            <td
+                              colSpan={STICKY_COLUMNS}
+                              className={styles.stick}
+                              style={{ left: 0 }}
+                            />
+                            <td colSpan={COLUMNS.length - STICKY_COLUMNS} />
+                          </tr>
+                        ) : null}
+                        <tr
+                          className={`${scheduleStyles.paneTotal} ${styles.total} ${earned.totalRow}`}
+                        >
+                          <td
+                            colSpan={STICKY_COLUMNS}
+                            className={styles.stick}
+                            style={{
+                              left: 0,
+                              width: widths[0]! + widths[1]!,
+                              minWidth: widths[0]! + widths[1]!,
+                            }}
+                          >
+                            Total
+                          </td>
+                          <td className={scheduleStyles.num}>{whole(totals.budgetCents)}</td>
+                          <td className={`${scheduleStyles.num} ${earned.mid}`}>
+                            {percent(
+                              totals.budgetCents === 0
+                                ? 0
+                                : totals.earnedCents / totals.budgetCents,
+                            )}
+                          </td>
+                          <td className={scheduleStyles.num}>
+                            {percent(
+                              totals.budgetCents === 0
+                                ? 0
+                                : totals.plannedCents / totals.budgetCents,
+                            )}
+                          </td>
+                          <td className={scheduleStyles.num}>{whole(totals.plannedCents)}</td>
+                          <td className={scheduleStyles.num}>{whole(totals.earnedCents)}</td>
+                          <td className={`${scheduleStyles.num} ${earned.mid}`}>
+                            {whole(totals.actualCents)}
+                          </td>
+                          <td
+                            className={`${scheduleStyles.num} ${totals.scheduleVarianceCents < 0 ? earned.negOnDark : ""}`}
+                          >
+                            {totals.plannedCents > 0 || totals.earnedCents > 0
+                              ? signedCents(totals.scheduleVarianceCents)
+                              : ""}
+                          </td>
+                          <td
+                            className={`${scheduleStyles.num} ${totals.costVarianceCents < 0 && totals.actualCents > 0 ? earned.negOnDark : ""}`}
+                          >
+                            {totals.actualCents > 0 ? signedCents(totals.costVarianceCents) : ""}
+                          </td>
+                          <td className={scheduleStyles.num}>
+                            {totals.spiReliable ? index(totals.spi) : ""}
+                          </td>
+                          <td className={scheduleStyles.num}>
+                            {totals.cpiReliable ? index(totals.cpi) : ""}
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </Refusals.Provider>
+    </AppShell>
+  );
 }

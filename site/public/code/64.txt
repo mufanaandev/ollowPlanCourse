@@ -1,1 +1,331 @@
-export * from "./earned";
+import { spreadEvenly } from "@/core/budget";
+import type { Cents } from "@/core/engine";
+import { addCalendarDays, parseIsoDate, type IsoDate } from "@/core/engine/calendar";
+
+/** What the user recorded on one status date: how much of each activity is done and what it cost so far. */
+export interface ProgressSnapshot {
+  /** Whole percent done of each activity (0 to 100); an activity with no entry is 0. */
+  done: Record<string, number>;
+  /** Whole dollars spent so far on each activity; an activity with no entry is 0. */
+  actual: Record<string, number>;
+}
+
+/** What the user types on the Earned Value page: one record per status date, and the date that is open. */
+export interface ProjectProgress {
+  /** The day the page is open on; null means today (or the nearest working day of the project). */
+  statusDate: IsoDate | null;
+  /** The records by status date; the lines of Earned and Actual join them. */
+  snapshots: Record<IsoDate, ProgressSnapshot>;
+}
+
+export const EMPTY_SNAPSHOT: ProgressSnapshot = { done: {}, actual: {} };
+export const EMPTY_PROGRESS: ProjectProgress = { statusDate: null, snapshots: {} };
+
+/** The first shape of the progress (one record only): it is read as a record of its status date. */
+export interface LegacyProgress {
+  statusDate: IsoDate | null;
+  done: Record<string, number>;
+  actual: Record<string, number>;
+}
+
+/** The progress in the current shape, whatever shape was stored; `fallbackDate` dates a legacy record with no status date. */
+export function normalizeProgress(
+  raw: ProjectProgress | LegacyProgress | undefined,
+  fallbackDate: IsoDate,
+): ProjectProgress {
+  if (raw === undefined) return EMPTY_PROGRESS;
+  if ("snapshots" in raw) return raw;
+  const hasData = Object.keys(raw.done).length > 0 || Object.keys(raw.actual).length > 0;
+  if (!hasData) return { statusDate: raw.statusDate, snapshots: {} };
+  const date = raw.statusDate ?? fallbackDate;
+  return {
+    statusDate: raw.statusDate,
+    snapshots: { [date]: { done: raw.done, actual: raw.actual } },
+  };
+}
+
+/**
+ * What is known on `date`: its own record, or else the latest record before it (carried forward),
+ * or else nothing. `recorded` says the date has a record of its own.
+ */
+export function snapshotFor(
+  progress: ProjectProgress,
+  date: IsoDate,
+): { snapshot: ProgressSnapshot; recorded: boolean } {
+  const own = progress.snapshots[date];
+  if (own) return { snapshot: own, recorded: true };
+  const before = Object.keys(progress.snapshots)
+    .filter((d) => d < date)
+    .sort()
+    .pop();
+  return { snapshot: before ? progress.snapshots[before]! : EMPTY_SNAPSHOT, recorded: false };
+}
+
+/** The earned and spent totals of one record, with the budget of each activity. */
+export interface ProgressPoint {
+  date: IsoDate;
+  earnedCents: Cents;
+  actualCents: Cents;
+}
+
+/**
+ * The points of the Earned and Actual lines: nothing on the first day, then one point for each record,
+ * oldest first. A record dated on a day that is not a working day (a weekend or a holiday) sits on the
+ * working day before it, like the table does; a record before the first day has no point.
+ */
+export function progressPoints(
+  progress: ProjectProgress,
+  axis: readonly IsoDate[],
+  budgets: Readonly<Record<string, Cents>>,
+): ProgressPoint[] {
+  const first = axis[0];
+  if (first === undefined) return [];
+  const byDay = new Map<IsoDate, ProgressPoint>();
+  let at = 0;
+  for (const date of Object.keys(progress.snapshots).sort()) {
+    while (at + 1 < axis.length && axis[at + 1]! <= date) at += 1;
+    const day = axis[at]!;
+    if (day > date) continue;
+    const s = progress.snapshots[date]!;
+    let earned = 0;
+    for (const [id, cents] of Object.entries(budgets))
+      earned += Math.round((cents * (s.done[id] ?? 0)) / 100);
+    const actual = Object.values(s.actual).reduce((sum, dollars) => sum + dollars * 100, 0);
+    byDay.set(day, { date: day, earnedCents: earned, actualCents: actual });
+  }
+  const points = [...byDay.values()];
+  if (points.length === 0) return [];
+  return points[0]!.date === first
+    ? points
+    : [{ date: first, earnedCents: 0, actualCents: 0 }, ...points];
+}
+
+/** One scheduled activity with its budget, the days it is worked on and what the user typed. */
+export interface EarnedActivity {
+  id: string;
+  name: string;
+  cents: Cents;
+  dates: readonly IsoDate[];
+  donePercent: number;
+  actualCents: Cents;
+}
+
+/** The three amounts and the four measures of one activity (or of the whole project) at the status date. */
+export interface EarnedMeasures {
+  budgetCents: Cents;
+  plannedCents: Cents;
+  earnedCents: Cents;
+  actualCents: Cents;
+  /** Earned minus planned: below zero is behind the plan. */
+  scheduleVarianceCents: Cents;
+  /** Earned minus actual: below zero is over the budget. */
+  costVarianceCents: Cents;
+  /** Earned over planned; null while nothing was planned yet. */
+  spi: number | null;
+  /** Earned over actual; null while nothing was spent. */
+  cpi: number | null;
+}
+
+export interface EarnedRow extends EarnedMeasures {
+  id: string;
+  name: string;
+  donePercent: number;
+  /** The share of the activity planned to be done by the status date (0 to 1). */
+  plannedShare: number;
+}
+
+function measures(
+  budgetCents: Cents,
+  plannedCents: Cents,
+  earnedCents: Cents,
+  actualCents: Cents,
+): EarnedMeasures {
+  // the amounts are shown in whole dollars: less than a dollar apart is neither behind nor over
+  const apart = (from: Cents, to: Cents) => (Math.abs(from - to) < 100 ? 0 : from - to);
+  const schedule = apart(earnedCents, plannedCents);
+  const cost = apart(earnedCents, actualCents);
+  return {
+    budgetCents,
+    plannedCents,
+    earnedCents,
+    actualCents,
+    scheduleVarianceCents: schedule,
+    costVarianceCents: cost,
+    spi: plannedCents > 0 ? (schedule === 0 ? 1 : earnedCents / plannedCents) : null,
+    cpi: actualCents > 0 ? (cost === 0 ? 1 : earnedCents / actualCents) : null,
+  };
+}
+
+/** The budget of an activity that falls on its working days up to and including `statusDate`. */
+export function plannedCents(
+  activity: Pick<EarnedActivity, "cents" | "dates">,
+  statusDate: IsoDate,
+) {
+  const parts = spreadEvenly(activity.cents, activity.dates.length);
+  return activity.dates.reduce(
+    (sum, date, i) => (date <= statusDate ? sum + (parts[i] ?? 0) : sum),
+    0,
+  );
+}
+
+/** Every activity at the status date: planned, earned (budget x percent done) and actual. */
+export function earnedRows(
+  activities: readonly EarnedActivity[],
+  statusDate: IsoDate,
+): EarnedRow[] {
+  return activities.map((a) => {
+    const planned = plannedCents(a, statusDate);
+    const earned = Math.round((a.cents * a.donePercent) / 100);
+    return {
+      ...measures(a.cents, planned, earned, a.actualCents),
+      id: a.id,
+      name: a.name,
+      donePercent: a.donePercent,
+      plannedShare: a.cents > 0 ? planned / a.cents : 0,
+    };
+  });
+}
+
+/** The activities in the order the work comes: by the first day of each, and in the order they were given when two start together. */
+export function inWorkOrder<T extends { dates: readonly IsoDate[] }>(
+  activities: readonly T[],
+): T[] {
+  return activities
+    .map((a, i) => ({ a, i }))
+    .sort((x, y) => {
+      const sx = x.a.dates[0] ?? "9999-12-31";
+      const sy = y.a.dates[0] ?? "9999-12-31";
+      return sx < sy ? -1 : sx > sy ? 1 : x.i - y.i;
+    })
+    .map(({ a }) => a);
+}
+
+/** The activities grouped by the week they start in: weeks of seven calendar days counted from `first`, empty weeks left out. */
+export interface WeekGroup<T> {
+  start: IsoDate;
+  end: IsoDate;
+  items: T[];
+}
+
+export function byStartWeek<T extends { dates: readonly IsoDate[] }>(
+  activities: readonly T[],
+  first: IsoDate,
+): Array<WeekGroup<T>> {
+  const day = (iso: IsoDate) => Math.round(parseIsoDate(iso).getTime() / 86_400_000);
+  const weeks = new Map<number, T[]>();
+  for (const a of inWorkOrder(activities)) {
+    const starts = a.dates[0];
+    const week = starts === undefined ? 0 : Math.max(0, Math.floor((day(starts) - day(first)) / 7));
+    weeks.set(week, [...(weeks.get(week) ?? []), a]);
+  }
+  return [...weeks.entries()]
+    .sort(([x], [y]) => x - y)
+    .map(([week, items]) => {
+      const start = addCalendarDays(first, week * 7);
+      return { start, end: addCalendarDays(start, 6), items };
+    });
+}
+
+/**
+ * Two days as one heading, each part written once: "19 to 25 Dec 2026" in one month,
+ * "26 Jan to 01 Feb 2027" in one year, "26 Dec 2026 to 01 Jan 2027" across two years.
+ * `format` writes a day as "DD Mon YYYY".
+ */
+export function dayRange(start: IsoDate, end: IsoDate, format: (day: IsoDate) => string): string {
+  const [d1, m1, y1] = format(start).split(" ");
+  const [d2, m2, y2] = format(end).split(" ");
+  if (y1 !== y2) return `${format(start)} to ${format(end)}`;
+  if (m1 !== m2) return `${d1} ${m1} to ${d2} ${m2} ${y1}`;
+  return d1 === d2 ? format(start) : `${d1} to ${d2} ${m1} ${y1}`;
+}
+
+/** The share of the budget that must be planned (for SPI) or earned (for CPI) before an index says anything. */
+export const MIN_INDEX_SHARE = 0.05;
+/** The share of the budget that must be earned before the cost and the finish are forecast. */
+export const MIN_FORECAST_SHARE = 0.1;
+
+/** The whole project: the activities added up, and what the pace so far says about the finish. */
+export interface EarnedTotals extends EarnedMeasures {
+  /** The indexes of the project are shown only when enough is planned or earned for them to mean something. */
+  spiReliable: boolean;
+  cpiReliable: boolean;
+  /** Enough is done to forecast the cost and the finish. */
+  forecastable: boolean;
+  /** The cost at finish if the cost index stays as it is (budget over cost index); null while it is unknown. */
+  forecastCents: Cents | null;
+  /** What is still to spend to get there: forecast minus actual. */
+  toSpendCents: Cents | null;
+  /** Budget minus forecast: below zero is over the budget at finish. */
+  overBudgetCents: Cents | null;
+}
+
+export function earnedTotals(rows: readonly EarnedRow[]): EarnedTotals {
+  const sum = (pick: (r: EarnedRow) => Cents) => rows.reduce((s, r) => s + pick(r), 0);
+  const base = measures(
+    sum((r) => r.budgetCents),
+    sum((r) => r.plannedCents),
+    sum((r) => r.earnedCents),
+    sum((r) => r.actualCents),
+  );
+  const share = (cents: Cents) => (base.budgetCents > 0 ? cents / base.budgetCents : 0);
+  const cpiReliable = base.cpi !== null && share(base.earnedCents) >= MIN_INDEX_SHARE;
+  const forecastable = cpiReliable && share(base.earnedCents) >= MIN_FORECAST_SHARE;
+  const forecast =
+    forecastable && base.cpi !== null && base.cpi > 0
+      ? Math.round(base.budgetCents / base.cpi)
+      : null;
+  return {
+    ...base,
+    spiReliable: base.spi !== null && share(base.plannedCents) >= MIN_INDEX_SHARE,
+    cpiReliable,
+    forecastable,
+    forecastCents: forecast,
+    toSpendCents: forecast === null ? null : forecast - base.actualCents,
+    overBudgetCents: forecast === null ? null : base.budgetCents - forecast,
+  };
+}
+
+/** The planned value to date at the end of each day of `axis`: the budget spread over the days, added up. */
+export function plannedCurve(
+  axis: readonly IsoDate[],
+  activities: readonly EarnedActivity[],
+): Cents[] {
+  const perDay = new Array<Cents>(axis.length).fill(0);
+  const index = new Map(axis.map((date, i) => [date, i]));
+  for (const a of activities) {
+    const parts = spreadEvenly(a.cents, a.dates.length);
+    a.dates.forEach((date, i) => {
+      const at = index.get(date);
+      if (at !== undefined) perDay[at] = (perDay[at] ?? 0) + (parts[i] ?? 0);
+    });
+  }
+  let running = 0;
+  return perDay.map((cents) => (running += cents));
+}
+
+/**
+ * The working days the project is late by if the pace so far stays: its days over the schedule index,
+ * rounded up, less its days. Zero when it is on time or ahead; null while nothing was planned or done.
+ */
+export function daysLate(projectDays: number, spi: number | null): number | null {
+  if (spi === null || spi <= 0 || projectDays <= 0) return null;
+  return spi >= 1 ? 0 : Math.ceil(projectDays / spi) - projectDays;
+}
+
+/** The progress with every activity that is not in `known` taken out. */
+export function onlyKnownActivities(
+  progress: ProjectProgress,
+  known: ReadonlySet<string>,
+): ProjectProgress {
+  const keep = <T>(record: Record<string, T>) =>
+    Object.fromEntries(Object.entries(record).filter(([id]) => known.has(id)));
+  return {
+    statusDate: progress.statusDate,
+    snapshots: Object.fromEntries(
+      Object.entries(progress.snapshots).map(([date, s]) => [
+        date,
+        { done: keep(s.done), actual: keep(s.actual) },
+      ]),
+    ),
+  };
+}

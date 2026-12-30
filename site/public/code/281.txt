@@ -1,6 +1,173 @@
-import type { Unit } from "@/core/library";
+import type { ChangeEventHandler, ReactNode } from "react";
+import { CURRENCY_SIGN } from "@/core/format";
+import styles from "./fields.module.css";
 
-/** One word for one thing on every screen. */
-export function unitLabel(unit: Unit): string {
-  return unit === "m2" ? "m²" : unit === "m3" ? "m³" : unit;
+interface FieldProps {
+  label: string;
+  /** Shown under the field when the server refused it. */
+  error?: string;
+  children: ReactNode;
+}
+
+/** A label above a control. One word for one thing: the label is the only text. */
+export function Field({ label, error, children }: FieldProps) {
+  return (
+    <label className={styles.field}>
+      <span className={styles.label}>{label}</span>
+      {children}
+      {error ? (
+        <span className={styles.error} role="alert">
+          {error}
+        </span>
+      ) : null}
+    </label>
+  );
+}
+
+interface TextFieldProps {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  error?: string;
+  maxLength?: number;
+  autoFocus?: boolean;
+  /** Says "Optional" inside the empty field. */
+  optional?: boolean;
+  /** Said inside the empty field instead of "Optional": where the value then comes from. */
+  placeholder?: string;
+  /** A number: decimal keyboard, monospace, aligned right. */
+  numeric?: boolean;
+  /** An amount of money: a number with the currency sign in the field. */
+  money?: boolean;
+}
+
+export function TextField(props: TextFieldProps) {
+  const { label, value, onChange, error, maxLength, autoFocus, optional, placeholder, money } =
+    props;
+  const numeric = props.numeric || money;
+  const input = (
+    <input
+      className={numeric ? `${styles.input} ${styles.numeric}` : styles.input}
+      type="text"
+      inputMode={numeric ? "decimal" : undefined}
+      value={value}
+      placeholder={placeholder ?? (optional ? "Optional" : undefined)}
+      maxLength={maxLength}
+      autoFocus={autoFocus}
+      aria-invalid={error ? true : undefined}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  );
+  return (
+    <Field label={label} error={error}>
+      {money ? (
+        <span className={styles.money}>
+          <span className={styles.sign} aria-hidden="true">
+            {CURRENCY_SIGN}
+          </span>
+          {input}
+        </span>
+      ) : (
+        input
+      )}
+    </Field>
+  );
+}
+
+interface SelectFieldProps {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  options: readonly { value: string; label: string }[];
+  error?: string;
+}
+
+export function SelectField({ label, value, onChange, options, error }: SelectFieldProps) {
+  return (
+    <Field label={label} error={error}>
+      <select
+        className={styles.input}
+        value={value}
+        aria-invalid={error ? true : undefined}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </Field>
+  );
+}
+
+interface DateFieldProps {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  error?: string;
+}
+
+export function DateField({ label, value, onChange, error }: DateFieldProps) {
+  return (
+    <Field label={label} error={error}>
+      <input
+        className={`${styles.input} ${styles.mono}`}
+        type="date"
+        value={value}
+        aria-invalid={error ? true : undefined}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </Field>
+  );
+}
+
+interface StepperFieldProps {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  onChange: (value: number) => void;
+  error?: string;
+}
+
+/** A whole number with minus and plus buttons; typing works too. */
+export function StepperField({ label, value, min, max, onChange, error }: StepperFieldProps) {
+  const clamp = (n: number) => Math.min(max, Math.max(min, Math.round(n)));
+  const onType: ChangeEventHandler<HTMLInputElement> = (e) => {
+    const n = Number(e.target.value);
+    if (e.target.value !== "" && Number.isFinite(n)) onChange(clamp(n));
+  };
+  return (
+    <Field label={label} error={error}>
+      <span className={styles.stepper}>
+        <button
+          type="button"
+          className={styles.stepButton}
+          aria-label={`${label}: less`}
+          disabled={value <= min}
+          onClick={() => onChange(clamp(value - 1))}
+        >
+          −
+        </button>
+        <input
+          className={`${styles.stepValue} ${styles.mono}`}
+          type="text"
+          inputMode="numeric"
+          value={value}
+          aria-invalid={error ? true : undefined}
+          onChange={onType}
+        />
+        <button
+          type="button"
+          className={styles.stepButton}
+          aria-label={`${label}: more`}
+          disabled={value >= max}
+          onClick={() => onChange(clamp(value + 1))}
+        >
+          +
+        </button>
+      </span>
+    </Field>
+  );
 }

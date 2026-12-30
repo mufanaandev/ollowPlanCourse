@@ -1,34 +1,37 @@
-// A press that is under way, so a blur caused by the keyboard can be told from one caused by a click.
-let pressed = false;
-if (typeof window !== "undefined") {
-  window.addEventListener("pointerdown", () => (pressed = true), true);
-  const release = () => setTimeout(() => (pressed = false));
-  window.addEventListener("pointerup", release, true);
-  window.addEventListener("pointercancel", release, true);
+"use client";
+
+import { createContext, type ReactNode, useContext, useMemo } from "react";
+import { allWorkers, colourAt, type Worker, type WorkerId } from "@/core/library/workers";
+
+interface Workers {
+  /** The built-in workers and the user's own, in the order of every list and column. */
+  workers: readonly Worker[];
+  nameOf: (id: WorkerId) => string;
+  /** Picks the chart colour of a worker: the same on every page. */
+  colourOf: (id: WorkerId) => number;
 }
 
-/**
- * Runs when the click that is under way arrives. A message shown while the button is still down
- * would move the rows under the pointer; heard on the way down, as a cell stops the click on its
- * way up. With no press under way (the box was left with Tab or Enter) there is nothing to wait
- * for and it runs at once, or it would show at some later click. A press that ends without a click
- * (dragged away) runs it too, when the pointer is released.
- */
-export function afterClick(run: () => void): void {
-  if (!pressed) {
-    run();
-    return;
-  }
-  let done = false;
-  const once = () => {
-    if (done) return;
-    done = true;
-    window.removeEventListener("click", once, true);
-    window.removeEventListener("pointerup", later, true);
-    run();
-  };
-  // the click follows the release at once; a release without a click comes here after it
-  const later = () => setTimeout(once);
-  window.addEventListener("click", once, true);
-  window.addEventListener("pointerup", later, true);
+const Context = createContext<readonly Worker[]>(allWorkers());
+
+/** A page gives its screen the user's workers. */
+export function WorkersProvider({
+  workers,
+  children,
+}: {
+  workers: readonly Worker[];
+  children: ReactNode;
+}) {
+  return <Context.Provider value={workers}>{children}</Context.Provider>;
+}
+
+export function useWorkers(): Workers {
+  const workers = useContext(Context);
+  return useMemo(() => {
+    const places = new Map(workers.map((w, i) => [w.id, i]));
+    return {
+      workers,
+      nameOf: (id) => workers[places.get(id) ?? -1]?.name ?? id,
+      colourOf: (id) => colourAt(id, places.get(id) ?? 0),
+    };
+  }, [workers]);
 }

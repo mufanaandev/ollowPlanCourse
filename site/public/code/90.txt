@@ -1,20 +1,12 @@
-import type { ProjectStatus } from "./status";
+/** Where a project stands: a draft being built, a job in progress, a job that is finished. */
+export const PROJECT_STATUSES = ["draft", "active", "done"] as const;
+export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
 
-/** One row of the register. */
-export interface ProjectSummary {
-  id: string;
-  /** Order of creation, for example "P-001". */
-  number: string;
-  name: string;
-  client: string;
-  location: string;
-  status: ProjectStatus;
-  /** Floors above the ground ("G + n"), or null when the sheet has no floors. */
-  middleFloors: number | null;
-  startDate: string;
-  /** The last day of the Schedule; null while no activity has a duration. */
-  finishDate: string | null;
-  totalCents: number;
-  createdAt: string;
-  updatedAt: string;
-}
+/** What a project is before anyone says otherwise, and what an older record without a status is. */
+export const DEFAULT_STATUS: ProjectStatus = "draft";
+
+export const STATUS_LABELS: Record<ProjectStatus, string> = {
+  draft: "Draft",
+  active: "Active",
+  done: "Done",
+};

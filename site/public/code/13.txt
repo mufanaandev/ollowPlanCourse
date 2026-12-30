@@ -1,10 +1,26 @@
-import { deviceName } from "@/core/account/device";
-import { changePassword } from "@/server/account";
-import { protectedRoute, readJson, Reply } from "@/server/http";
-import { sessionCookie } from "@/server/sessions";
+// The latest sign ins, refused tries and account changes.
+//   npm run security-log
+import { connect } from "./account.mjs";
 
-export const POST = protectedRoute("account:self", async ({ request, user }) => {
-  const device = deviceName(request.headers.get("user-agent"));
-  const { token } = await changePassword(user.id, await readJson(request), device);
-  return new Reply({ changed: true }, sessionCookie(token));
-});
+const { client, db } = await connect();
+try {
+  const events = await db
+    .collection("security_events")
+    .find()
+    .sort({ at: -1 })
+    .limit(100)
+    .toArray();
+  const emails = new Map(
+    (await db.collection("users").find().toArray()).map((u) => [u._id.toHexString(), u.email]),
+  );
+  console.table(
+    events.map(({ at, type, userId, emailHash, ip }) => ({
+      at: at.toLocaleString(),
+      type,
+      account: emails.get(userId) ?? emailHash?.slice(0, 12) ?? "",
+      ip: ip ?? "",
+    })),
+  );
+} finally {
+  await client.close();
+}

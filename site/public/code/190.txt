@@ -1,161 +1,171 @@
-// The whole site: what never moves (ground, town, trees) and what stands at a date.
+// The GLSL of the landing page's picture: the sky, the buildings with their sun and shadows, the depth pass.
 import { MATERIAL as M } from "./materials";
-import { cross, Mesh, noise, normalize, type V3 } from "./mesh";
-import { addCrane, addExcavator, addWorkers } from "./plant";
-import { addTower, plan, type Stages, type Tower } from "./tower";
 
-const tower = (x: number, z: number, w: number, floors: number, face: number, lag: number) => ({
-  x,
-  z,
-  w,
-  floors,
-  face,
-  lag,
-});
+const SKY = `
+  uniform vec3 uSun; uniform vec2 uDisc; uniform float uTime, uNight;
+  float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
+  float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+    return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+1.),f.x), f.y); }
+  float fbm(vec2 p){ float s=0., a=.5; for(int i=0;i<5;i++){ s+=a*noise(p); p*=2.03; a*=.5; } return s; }
+  vec3 skyColor(float h){
+    vec3 c = mix(vec3(.96,.66,.45), vec3(.87,.77,.72), smoothstep(0.,.07,h));
+    c = mix(c, vec3(.47,.61,.77), smoothstep(.05,.17,h));
+    c = mix(c, vec3(.11,.25,.43), smoothstep(.14,.36,h));
+    vec3 n = mix(vec3(.20,.13,.17), vec3(.045,.07,.15), smoothstep(0.,.09,h));   // the town's glow, then night
+    n = mix(n, vec3(.008,.015,.045), smoothstep(.07,.34,h));
+    return mix(c, n, uNight);
+  }`;
 
-const TOWERS: Tower[] = [
-  { ...tower(-52, 2, 30, 11, M.STONE, 0.04), foot: plan(-52, 2, 30, 20, 0, -0.42) },
-  { ...tower(-9, -8, 34, 17, M.GLASS, 0), foot: plan(-9, -8, 34, 18, 6.5, 0) },
-  { ...tower(37, -3, 30, 14, M.GLASS, 0.07), foot: plan(37, -3, 30, 17, 5.5, -0.12) },
-];
-const BEHIND: Tower[] = [
-  { ...tower(-30, -16, 16, 13, M.STONE, 0.03), foot: plan(-30, -16, 16, 14, 0, 0.5) },
-  { ...tower(17, -20, 18, 12, M.STONE, 0.06), foot: plan(17, -20, 18, 14, 0, -0.55) },
-];
+export const WORLD_VS = `#version 300 es
+  layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in vec2 aU; layout(location=3) in vec2 aM;
+  uniform mat4 uVP, uLight; out vec3 vP, vN; out vec2 vU, vM; out vec4 vL;
+  void main(){ vP=aP; vN=aN; vU=aU; vM=aM; vL=uLight*vec4(aP,1); gl_Position=uVP*vec4(aP,1); }`;
 
-/** Trees near the site: across, depth, height. */
-const FRONT_TREES: V3[] = [
-  [-108, 14, 17],
-  [-94, 8, 13],
-  [-82, 20, 11],
-  [-71, 30, 7],
-  [-33, 31, 5.5],
-  [-25, 31, 4.6],
-  [14, 31, 5],
-  [22, 31, 6],
-  [68, 30, 7],
-  [78, 18, 12],
-  [90, 10, 16],
-  [104, 16, 12],
-  [116, 6, 18],
-];
-
-/** A trunk and six clumps of small leaves. */
-function addTree(mesh: Mesh, x: number, z: number, size: number, seed: number) {
-  mesh.beam([x, 0, z], [x + (noise(seed) - 0.5), size * 0.55, z], size * 0.035, M.DARK);
-  for (let c = 0; c < 6; c++) {
-    const centre: V3 = [
-      x + (noise(seed + c * 3) - 0.5) * size * 0.7,
-      size * (0.52 + noise(seed + c * 5) * 0.4),
-      z + (noise(seed + c * 7) - 0.5) * size * 0.5,
-    ];
-    const radius = size * (0.16 + noise(seed + c) * 0.1);
-    for (let k = 0; k < 90; k++) {
-      const q = seed * 13 + c * 101 + k;
-      const around = noise(q) * 6.283;
-      const down = Math.acos(2 * noise(q + 0.37) - 1);
-      const out = radius * (0.55 + noise(q + 0.71) * 0.55);
-      const n: V3 = [
-        Math.sin(down) * Math.cos(around),
-        Math.cos(down),
-        Math.sin(down) * Math.sin(around),
-      ];
-      const p: V3 = [
-        centre[0] + n[0] * out * 1.25,
-        centre[1] + n[1] * out * 0.8,
-        centre[2] + n[2] * out,
-      ];
-      const u = normalize(cross(n, [0.3, 1, 0.2]));
-      const v = cross(n, u);
-      const half = size * 0.045;
-      const at = (i: number, j: number): V3 => [
-        p[0] + (u[0] * i + v[0] * j) * half,
-        p[1] + (u[1] * i + v[1] * j) * half,
-        p[2] + (u[2] * i + v[2] * j) * half,
-      ];
-      const tint = Math.min(1, Math.max(0, n[1] * 0.5 + 0.35 + noise(q + 0.9) * 0.4));
-      mesh.quad([at(-1, -1), at(1, -1), at(1, 1), at(-1, 1)], M.LEAF, undefined, tint, [
-        n,
-        n,
-        n,
-        n,
-      ]);
+export const WORLD_FS = `#version 300 es
+  precision highp float; precision highp sampler2DShadow;
+  in vec3 vP, vN; in vec2 vU, vM; in vec4 vL; out vec4 o;
+  uniform vec3 uEye; uniform sampler2DShadow uShadow; ${SKY}
+  float gridline(float v, float step, float w){ float d=abs(fract(v/step+.5)-.5)*step; return 1.-smoothstep(w, w+fwidth(v), d); }
+  float shade(){
+    vec3 q=vL.xyz/vL.w*.5+.5; if(q.x<0.||q.x>1.||q.y<0.||q.y>1.) return 1.;
+    float s=0.; for(int x=-1;x<=1;x++) for(int y=-1;y<=1;y++) s+=texture(uShadow, vec3(q.xy+vec2(x,y)/2600., q.z-.0016));
+    return s/9.;
+  }
+  // what a window sees: the sky, and the town across the street
+  vec3 mirrored(vec3 r, vec3 at){
+    vec3 c = skyColor(max(r.y,0.)*.9+.015);
+    float a = atan(r.x, r.z)*7. + at.x*.035;
+    float roof = .05 + .3*hash(vec2(floor(a),3.)) + .02*hash(vec2(floor(a*4.),9.));
+    float y = r.y + at.y*.0035 - .06;
+    if (y < roof && hash(vec2(floor(a),7.))>.25) {
+      float band = step(.45, fract(y*55.));
+      vec3 wall = mix(vec3(.30,.27,.30), vec3(.98,.78,.55), step(.55, hash(vec2(floor(a),5.))));
+      c = mix(wall*.45, wall, band);
+      if (uNight>.5) c = mix(vec3(.025,.03,.055), vec3(1.,.74,.40), band*step(.62, hash(floor(vec2(a*9., y*55.)))));
     }
+    c += vec3(1.,.8,.55)*pow(max(dot(r,uSun),0.),60.)*1.4*(1.-uNight);
+    return c;
   }
-}
+  void main(){
+    int m = int(vM.x+.5); vec3 n = normalize(vN); vec3 v = normalize(uEye-vP);
+    if (uNight<.5 && (m==${M.LAMP} || m==${M.BEACON})) discard;   // the lamps are only there after dark
+    if (dot(n,v)<0. && m==${M.LEAF}) n=-n;
+    float lit = shade(); float sun = max(dot(n,uSun),0.)*lit;
+    vec3 warm = mix(vec3(1.55,1.12,.72), vec3(.16,.22,.36), uNight), cool = mix(vec3(.34,.43,.62), vec3(.12,.15,.26), uNight);
+    vec3 base = vec3(.6);
+    if (m==${M.CONCRETE}) base = vec3(.52,.50,.47)*(.88+.2*noise(vP.xy*2.3+vP.z));
+    if (m==${M.METAL})    base = vec3(.62,.66,.72);
+    if (m==${M.PAINT})    base = vec3(.86,.55,.07);
+    if (m==${M.DARK})     base = vec3(.07,.09,.12);
+    if (m==${M.BRICK}) {
+      float row = floor(vU.y/.55); vec2 cell = vec2(vU.x/1.3 + .5*mod(row,2.), vU.y/.55);
+      base = vec3(.55,.33,.23)*(.82+.3*hash(floor(cell)));
+      base = mix(base, vec3(.66,.62,.56), max(gridline(vU.y,.55,.04), gridline((vU.x+.65*mod(row,2.)),1.3,.04))*.7);
+      if (fract(vU.x/5.5)>.3 && fract(vU.x/5.5)<.68 && fract((vU.y-6.5)/3.3)>.25) base = vec3(.04,.05,.07);
+    }
+    if (m==${M.GROUND}) {
+      base = mix(vec3(.30,.23,.17), vec3(.42,.34,.25), fbm(vP.xz*.16));
+      if (vP.z>34.) base = mix(vec3(.055,.065,.085), vec3(.8), gridline(vP.z-46.,100.,.22)*step(.5,fract(vP.x*.14)));
+    }
+    if (m==${M.LEAF}) {
+      vec2 q = vU*2.-1.; if (length(q*vec2(1.,1.5)) > .85+.25*noise(vU*9.+vM.y*40.)) discard;
+      base = mix(vec3(.035,.10,.045), vec3(.20,.31,.09), vM.y);
+      sun = (.25+.75*abs(dot(n,uSun)))*lit;
+      sun += pow(max(dot(-v,uSun),0.),3.)*.3;
+    }
+    vec3 col = base*(cool*(.75+.35*n.y) + warm*sun);
+    if (m==${M.STONE}) {
+      float f = fract(vU.y/3.3);
+      vec3 stone = vec3(.80,.70,.55)*(.93+.1*noise(vec2(vU.x*.7,vU.y*3.)));
+      col = stone*(cool*.95 + warm*sun);
+      float win = step(.34,f)*step(f,.82);
+      vec3 pane = mix(vec3(.035,.06,.10), mirrored(reflect(-v,n),vP)*.55, .3+.25*hash(floor(vec2(vU.x/1.9, vU.y/3.3))));
+      pane += vec3(.6,.62,.66)*gridline(vU.x,1.9,.05)*.5;
+      col = mix(col, pane, win);
+      col *= 1.-.45*step(.82,f)*step(f,.9);
+    }
+    if (m==${M.GLASS}) {
+      vec2 cell = floor(vec2(vU.x/1.6, vU.y/1.65));
+      vec3 nn = normalize(n + vec3(hash(cell)-.5, hash(cell+7.)-.5, 0.)*.012);
+      vec3 r = reflect(-v,nn);
+      float fres = .38 + .62*pow(1.-max(dot(v,n),0.),3.);
+      col = vec3(.035,.085,.15) + mirrored(r,vP)*fres*mix(vec3(.82,.92,1.08), vec3(1.12,.98,.82), sun);
+      col += warm*sun*.10;
+      col *= .9+.18*hash(cell+3.);
+      col = mix(col, vec3(.10,.13,.18), gridline(vU.x,1.6,.035)*.7);
+      col = mix(col, vec3(.82,.84,.88)*(cool+warm*sun*.8), gridline(vU.y,3.3,.14));
+      col = mix(col, vec3(.45,.50,.58), gridline(vU.y+1.65,3.3,.04)*.6);
+    }
+    col *= mix(.62, 1., smoothstep(0.,7., vP.y));
+    if (m==${M.GROUND}) col = base*(cool*.9 + warm*sun*.8);
+    // what gives its own light after dark
+    vec3 glow = vec3(0.);
+    if (m==${M.GLASS}) {
+      vec2 room = floor(vec2(vU.x/3.2, vU.y/3.3));
+      float on = step(.5, hash(room+11.)) * step(.2, fract(vU.y/3.3)) * step(fract(vU.y/3.3), .86);
+      glow = mix(vec3(1.,.72,.36), vec3(.75,.88,1.), step(.8,hash(room+4.))) * on * (.55+.35*hash(room)) * (1.-gridline(vU.x,1.6,.06));
+    }
+    if (m==${M.STONE}) {
+      float f = fract(vU.y/3.3);
+      vec2 room = floor(vec2(vU.x/1.9, vU.y/3.3));
+      glow = vec3(1.,.70,.34) * step(.55,hash(room+2.)) * step(.34,f) * step(f,.82) * (1.-gridline(vU.x,1.9,.12)) * .8;
+    }
+    if (m==${M.BRICK} && fract(vU.x/5.5)>.3 && fract(vU.x/5.5)<.68 && fract((vU.y-6.5)/3.3)>.25)
+      glow = vec3(1.,.62,.24) * step(.62, hash(floor(vec2(vU.x/5.5, (vU.y-6.5)/3.3))+9.)) * .75;
+    if (m==${M.CONCRETE}) glow = vec3(1.,.66,.30) * .16 * step(.6, hash(floor(vec2(vP.x/9., vP.y/3.3))));
+    if (m==${M.GROUND}) glow = vec3(1.,.70,.34) * exp(-pow((fract(vP.x/26.)-.5)*26./6., 2.) - pow((vP.z-33.)/7., 2.)) * .5;
+    if (m==${M.PAINT}) glow = vec3(.16,.09,.01);
+    float fog = 1.-exp(-max(-vP.z-25.,0.)*.0042);
+    if (m==${M.FAR}) { fog = .62 + .2*hash(vec2(vP.z,1.)); col = vec3(.20,.24,.35)*(.8+.4*step(.5,fract(vP.y*.45))); }
+    col = mix(col, mix(vec3(.86,.69,.62), vec3(.075,.075,.13), uNight), fog);
+    if (m==${M.FAR}) {
+      vec2 room = floor(vec2(vU.x/1.5, vU.y/2.1));
+      vec2 in_ = fract(vec2(vU.x/1.5, vU.y/2.1));
+      float on = step(.58, hash(room+floor(vP.z))) * step(.25,in_.x) * step(in_.x,.75) * step(.3,in_.y) * step(in_.y,.75);
+      glow = mix(vec3(1.,.76,.40), vec3(.70,.85,1.), step(.82,hash(room+5.))) * on * .9;
+    }
+    col += glow*uNight;
+    if (m==${M.LAMP}) col = vP.y<6.45 ? vec3(.04,.05,.08) : vec3(1.,.86,.55);
+    if (m==${M.BEACON}) col = vec3(1.,.12,.08)*(.55+.45*step(.35,fract(uTime*.8)));
+    o = vec4(col, 1.);
+  }`;
 
-export function stillMesh(): Float32Array {
-  const mesh = new Mesh();
-  mesh.quad(
-    [
-      [-400, 0, 90],
-      [400, 0, 90],
-      [400, 0, -320],
-      [-400, 0, -320],
-    ],
-    M.GROUND,
-  );
-  for (let i = 0; i < 90; i++) {
-    const x = -260 + i * 6 + noise(i) * 4;
-    const z = -110 - noise(i + 1) * 90;
-    mesh.box(x, 0, z, 4 + noise(i + 2) * 8, 6 + noise(i + 3) ** 2 * 34, 8, M.FAR);
-  }
-  for (let x = -118; x < 118; x += 3.2) {
-    mesh.box(x, 0, 27, 3, 2.1, 0.15, M.METAL);
-    mesh.box(x + 1.55, 0, 27.1, 0.14, 2.4, 0.2, M.DARK);
-  }
-  // street lamps before the fence
-  for (let x = -117; x <= 117; x += 26) {
-    mesh.box(x, 0, 33, 0.25, 6.4, 0.25, M.LAMP);
-    mesh.box(x, 6.5, 33, 1.1, 0.5, 0.6, M.LAMP);
-  }
-  const trees: V3[] = [];
-  for (let i = 0; i < 44; i++)
-    trees.push([-125 + i * 5.8 + noise(i) * 4, -48 - noise(i + 8) * 22, 10 + noise(i + 4) * 8]);
-  [...trees, ...FRONT_TREES].forEach(([x, z, size], i) => addTree(mesh, x, z, size, 1 + i * 17));
-  return mesh.floats();
-}
+export const SKY_VS = `#version 300 es
+  out vec2 p; void main(){ vec2 v = vec2((gl_VertexID<<1)&2, gl_VertexID&2); p=v*2.-1.; gl_Position=vec4(p,.9999,1); }`;
 
-export function movingMesh(
-  done: number,
-  time: number,
-  stages: (lag: number) => Stages,
-): Float32Array {
-  const mesh = new Mesh();
-  const tops = TOWERS.map((t) => addTower(mesh, t, stages(t.lag)));
-  BEHIND.forEach((t) => addTower(mesh, t, stages(t.lag)));
-  const finished = done > 0.9;
-  const cycle = (time % 6) / 6;
-  const lift = cycle < 0.6 ? cycle / 0.6 : 1;
-  if (done > 0.1) {
-    const first = Math.min(63, Math.max(30, tops[1]! + 8));
-    const second = Math.min(58, Math.max(26, tops[2]! + 7));
-    addCrane(mesh, {
-      x: 14,
-      z: 10,
-      height: first,
-      angle: finished ? 3.9 : 3.55 + Math.sin(time * 0.35) * 0.25,
-      reach: 34,
-      hook: finished ? 8 : 12 + lift * 12,
-      drop: finished ? 7 : first - 4 - lift * Math.max(1, first - 12 - tops[1]!),
-      load: !finished && cycle < 0.75,
-    });
-    addCrane(mesh, {
-      x: 62,
-      z: 6,
-      height: second,
-      angle: 3.35 + Math.sin(time * 0.27 + 2) * 0.3,
-      reach: 26,
-      hook: 16,
-      drop: 9 + Math.sin(time * 1.1) * 1.5,
-      load: false,
-    });
-  }
-  if (done < 0.3) {
-    addExcavator(mesh, -20, 18, time);
-    for (let i = 0; i < 9; i++)
-      mesh.box(-24 + i * 3.6, 0, 4, 0.5, 1 + 3 * Math.min(1, done / 0.15), 0.5, M.CONCRETE);
-  }
-  if (!finished) addWorkers(mesh, time);
-  return mesh.floats();
-}
+export const SKY_FS = `#version 300 es
+  precision highp float; in vec2 p; out vec4 o; uniform float uShift, uLens, uAspect; ${SKY}
+  void main(){
+    float h = (p.y-uShift)/uLens;                       // height above the horizon
+    vec3 c = skyColor(max(h,0.));
+    vec2 q = vec2(p.x, p.y*uAspect);
+    float d = length(q-vec2(uDisc.x, uDisc.y*uAspect));
+    if (uNight>.5) {                                    // stars, a crescent moon and thin dark clouds
+      for (float k=0.; k<2.; k++) {
+        vec2 g = q*(70.+k*60.), cell = floor(g), at = vec2(hash(cell+k), hash(cell+3.1+k))*.7+.15;
+        float twinkle = .65+.35*sin(uTime*(1.+3.*hash(cell+8.))+40.*hash(cell));
+        c += vec3(.85,.90,1.) * step(.90-.04*k, hash(cell+17.+k)) * smoothstep(.11,.0,length(fract(g)-at)) * twinkle * smoothstep(.02,.16,h) * (1.-.4*k);
+      }
+      float moon = smoothstep(.034,.030,d) * smoothstep(.026,.032, length(q-vec2(uDisc.x-.017, uDisc.y*uAspect+.009)));
+      c += vec3(.55,.65,.95)*exp(-d*11.)*.16;
+      c = mix(c, vec3(.96,.97,1.), moon);
+      float thin = smoothstep(.55,.85, fbm(vec2(q.x*2.2+uTime*.008, q.y*11.) + fbm(q*5.)));
+      c = mix(c, vec3(.07,.08,.14), thin*smoothstep(-.6,-.2,p.y)*smoothstep(.85,.2,p.y)*.5);
+      o = vec4(c + (hash(p*913.)-.5)/255., 1.);
+      return;
+    }
+    c += vec3(1.,.62,.3)*exp(-d*3.2)*.55 + vec3(1.,.86,.62)*exp(-d*14.)*.6;
+    c = mix(c, vec3(1.,.97,.86), smoothstep(.030,.024,d));
+    float cl = smoothstep(.50,.82, fbm(vec2(q.x*2.2+uTime*.008, q.y*11.) + fbm(q*5.)));
+    float band = smoothstep(-.6,-.2,p.y)*smoothstep(.85,.2,p.y);
+    vec3 cloud = mix(vec3(.45,.43,.55), vec3(1.,.72,.50), exp(-d*1.8));
+    c = mix(c, cloud, cl*band*.75);
+    o = vec4(c + (hash(p*913.)-.5)/180., 1.);
+  }`;
+
+export const DEPTH_VS = `#version 300 es
+  layout(location=0) in vec3 aP; layout(location=2) in vec2 aU; layout(location=3) in vec2 aM; uniform mat4 uLight; out vec2 vU; out float vK;
+  void main(){ vU=aU; vK=aM.x; gl_Position=uLight*vec4(aP,1); }`;
+
+export const DEPTH_FS = `#version 300 es
+  precision highp float; in vec2 vU; in float vK; void main(){ int k=int(vK+.5); if(k==${M.LAMP} || k==${M.BEACON}) discard; if(k==${M.LEAF} && length(vU*2.-1.)>.8) discard; }`;

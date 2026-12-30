@@ -1,42 +1,42 @@
 "use client";
 
-import { type ReactNode, useEffect, useRef } from "react";
-import styles from "./dialog.module.css";
+import { useState } from "react";
+import { Button } from "./Button";
+import list from "./list.module.css";
 
 interface Props {
-  title: string;
-  onClose: () => void;
-  children: ReactNode;
+  /** On the button that starts the removal, for example "Remove line". */
+  label: string;
+  /** What is asked before it happens, for example "Remove this line?". */
+  question: string;
+  onConfirm: () => void;
+  disabled?: boolean;
+  /** The button that does it; "Remove" when not given. */
+  confirmLabel?: string;
 }
 
-/** A large pop-up over the page. The browser keeps the focus inside it; Escape and the × shut it. */
-export function Dialog({ title, onClose, children }: Props) {
-  const box = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const el = box.current;
-    if (el && !el.open) el.showModal();
-  }, []);
+/** A removal that asks once: the first press only asks, the second does it. */
+export function ConfirmButton({ label, question, onConfirm, disabled, confirmLabel }: Props) {
+  const [asking, setAsking] = useState(false);
+  if (!asking || disabled)
+    return (
+      <Button type="button" disabled={disabled} onClick={() => setAsking(true)}>
+        {label}
+      </Button>
+    );
   return (
-    <dialog
-      ref={box}
-      className={styles.dialog}
-      aria-label={title}
-      onCancel={(e) => {
-        e.preventDefault();
-        onClose();
-      }}
-      onMouseDown={(e) => {
-        // a click on the dimmed page, outside the box, shuts it
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className={styles.head}>
-        <span>{title}</span>
-        <button type="button" className={styles.close} aria-label="Close" onClick={onClose}>
-          ×
-        </button>
+    <>
+      <p className={list.name} role="alert">
+        {question}
+      </p>
+      <div className={list.actions}>
+        <Button type="button" primary onClick={onConfirm}>
+          {confirmLabel ?? "Remove"}
+        </Button>
+        <Button type="button" onClick={() => setAsking(false)}>
+          Keep
+        </Button>
       </div>
-      <div className={styles.body}>{children}</div>
-    </dialog>
+    </>
   );
 }

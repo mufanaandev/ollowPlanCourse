@@ -1,143 +1,224 @@
-"use client";
-
-import { type KeyboardEvent, memo, useEffect, useRef, useState } from "react";
-import { parseFigure } from "@/core/productivity/figures";
-import type { Figure } from "@/core/resources";
-import { afterClick } from "@/web/ui/afterClick";
-import { formatAmount } from "@/core/format";
-import styles from "./resources.module.css";
-
-/** Where a key takes the open box: down or up the same trade, or along the line to the next trade. */
-export type Step = "down" | "up" | "next" | "previous";
-
-interface Props {
-  figure: Figure;
-  label: string;
-  active: boolean;
-  onOpen: () => void;
-  /** Gives the figure the user typed, or null for an emptied box. */
-  onCommit: (value: number | null) => void;
-  onMove: (step: Step) => void;
-  onClose: () => void;
-  /** Says on the screen why a typed figure was not kept; null takes the words away. */
-  onRefuse: (why: string | null) => void;
+/* the page is filled from the rail to the edge and from the name to the foot: the cards share the room */
+.page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
 }
 
-const REFUSAL = "Prod./Unit is a number from 0.01 to 100,000, with up to three decimals";
-
-const RING: Record<Figure["kind"], string> = {
-  system: styles.system,
-  user: styles.user,
-  emptied: styles.emptied,
-  none: styles.none,
-};
-
-/**
- * A box of Prod./Unit: the units one worker of a trade does in a day on this line. The ring says who
- * filled it (green: the system, orange: the user). A click opens it to type; Enter, Tab and the arrows
- * keep the figure and move on, Escape leaves it as it was.
- */
-export const FigureCell = memo(function FigureCell(props: Props) {
-  const { figure, label, active, onOpen } = props;
-  if (active) return <FigureInput {...props} />;
-  return (
-    <button
-      type="button"
-      className={`${styles.box} ${RING[figure.kind]}`}
-      tabIndex={-1}
-      aria-label={`${label}: type here`}
-      data-system={figure.kind === "emptied" && figure.system !== null ? figure.system : undefined}
-      onClick={onOpen}
-    >
-      {figure.value === null ? null : formatAmount(figure.value)}
-    </button>
-  );
-});
-
-/** The text of a typed box as a figure; empty is null (the trade does not work here), undefined is not a figure. */
-function parseTyped(text: string): number | null | undefined {
-  if (text.trim() === "") return null;
-  return parseFigure(text) ?? undefined;
+div.top {
+  padding-inline: 0;
 }
 
-function FigureInput({ figure, label, onCommit, onMove, onClose, onRefuse }: Props) {
-  const field = useRef<HTMLInputElement>(null);
-  const [text, setText] = useState(figure.value === null ? "" : String(figure.value));
-  const [bad, setBad] = useState(false);
-  // a key that leaves the box also makes it lose focus: only the first of the two counts
-  const left = useRef(false);
+.grid {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(2, 1fr);
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
 
-  useEffect(() => {
-    field.current?.focus({ preventScroll: true });
-    field.current?.select();
-    field.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, []);
+@media (max-width: 1399px) {
+  .grid {
+    grid-template-rows: none;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
 
-  /** True when the box may be left: the figure was kept, or it did not change. */
-  const keep = (): boolean => {
-    const typed = parseTyped(text);
-    if (typed === undefined) {
-      setBad(true);
-      return false;
-    }
-    if (typed !== figure.value) onCommit(typed);
-    return true;
-  };
+@media (max-width: 1023px) {
+  .grid {
+    grid-template-rows: none;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 
-  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      left.current = true;
-      onRefuse(null);
-      onClose();
-      return;
-    }
-    const step: Step | null =
-      e.key === "Enter"
-        ? e.shiftKey
-          ? "up"
-          : "down"
-        : e.key === "Tab"
-          ? e.shiftKey
-            ? "previous"
-            : "next"
-          : e.key === "ArrowDown"
-            ? "down"
-            : e.key === "ArrowUp"
-              ? "up"
-              : null;
-    if (step === null) return;
-    e.preventDefault();
-    if (!keep()) {
-      onRefuse(REFUSAL);
-      return;
-    }
-    left.current = true;
-    onMove(step);
-  };
+.card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
 
-  return (
-    <input
-      ref={field}
-      className={styles.input}
-      type="text"
-      inputMode="decimal"
-      aria-label={label}
-      aria-invalid={bad ? true : undefined}
-      value={text}
-      onChange={(e) => {
-        setText(e.target.value);
-        setBad(false);
-        onRefuse(null);
-      }}
-      onKeyDown={onKeyDown}
-      onBlur={() => {
-        if (left.current) return;
-        left.current = true;
-        // a figure is kept when the user clicks away; text that is not a figure is dropped, and said
-        if (!keep()) afterClick(() => onRefuse(REFUSAL));
-        onClose();
-      }}
-    />
-  );
+.title {
+  margin: 0;
+  padding: var(--space-3);
+  border-bottom: 1px solid var(--line);
+  color: var(--text-strong);
+  font-size: var(--type-s);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.figures {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  padding: var(--space-3);
+}
+
+.figures dt {
+  color: var(--text-muted);
+}
+
+.figures dd {
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-strong);
+  font-family: var(--font-mono);
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* the words of the report header are text, not numbers */
+.words dd {
+  font-family: inherit;
+}
+
+.picture {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-height: 120px;
+  padding: var(--space-3);
+}
+
+.thumb {
+  width: 100%;
+  height: 120px;
+}
+
+.foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--text-strong);
+  font-size: var(--type-s);
+  letter-spacing: 0.12em;
+  text-decoration: none;
+  text-transform: uppercase;
+}
+
+.action:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* chart colours: the same tokens as the pages */
+.plan {
+  fill: var(--plan);
+}
+
+.accent {
+  fill: var(--accent);
+}
+
+.critical {
+  fill: var(--danger);
+}
+
+.axis {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+}
+
+.line,
+.plannedLine,
+.accentLine,
+.tradeLine {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.line {
+  stroke: var(--trade-4);
+}
+
+.plannedLine {
+  stroke: var(--plan);
+}
+
+.accentLine {
+  stroke: var(--accent);
+}
+
+.tradeLine {
+  stroke: var(--trade-4);
+}
+
+.trade0 {
+  fill: var(--trade-0);
+}
+.trade1 {
+  fill: var(--trade-1);
+}
+.trade2 {
+  fill: var(--trade-2);
+}
+.trade3 {
+  fill: var(--trade-3);
+}
+.trade4 {
+  fill: var(--trade-4);
+}
+.trade5 {
+  fill: var(--trade-5);
+}
+.trade6 {
+  fill: var(--trade-6);
+}
+.trade7 {
+  fill: var(--trade-7);
+}
+.trade8 {
+  fill: var(--trade-8);
+}
+.trade9 {
+  fill: var(--trade-9);
+}
+.trade10 {
+  fill: var(--trade-10);
+}
+.trade11 {
+  fill: var(--trade-11);
+}
+.trade12 {
+  fill: var(--trade-12);
+}
+.trade13 {
+  fill: var(--trade-13);
+}
+.trade14 {
+  fill: var(--trade-14);
+}
+.trade15 {
+  fill: var(--trade-15);
+}
+.trade16 {
+  fill: var(--trade-16);
+}
+.trade17 {
+  fill: var(--trade-17);
+}
+
+/* a file that could not be saved */
+.problem {
+  color: var(--danger-mark);
+  font-size: var(--type-s);
 }

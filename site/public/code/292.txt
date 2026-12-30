@@ -1,82 +1,205 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
-import { notify } from "./notify";
+import style from "./useRowWindow.module.css";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode, RefObject } from "react";
 
-interface Refusal {
-  message?: string;
-  fields?: string[];
-  code?: string;
+/** A run of rows to draw: `from` is the first, `to` is one past the last. */
+export interface Run {
+  from: number;
+  to: number;
+}
+
+/** Below this width the page scrolls, not the frame, so every row is drawn. */
+const DESKTOP = "(min-width: 900px)";
+/** Rows drawn before the window is measured. */
+const FIRST = 90;
+/** The window moves in steps, so a scroll does not draw again at every pixel. */
+const STEP = 20;
+const FALLBACK_HEIGHT = 25;
+const EVERY: Run = { from: 0, to: Infinity };
+
+type Heights = Readonly<Record<string, number>>;
+
+/** The value that comes most often (heights are rounded to a tenth); the first of equals. */
+export function mostCommon(values: readonly number[]): number | undefined {
+  const count = new Map<number, number>();
+  for (const value of values) {
+    const key = Math.round(value * 10) / 10;
+    count.set(key, (count.get(key) ?? 0) + 1);
+  }
+  let best: number | undefined;
+  let most = 0;
+  for (const [key, n] of count)
+    if (n > most) {
+      best = key;
+      most = n;
+    }
+  return best;
 }
 
 /**
- * Sends one change to the server and reloads the page data. The server decides; this only shows its
- * answer. `save` gives the new record, or null when it was refused.
+ * The usual height of each kind of row, from the rows drawn (a row says its kind in `data-kind`).
+ * The usual one, not the first: a row with its box open or a message under it is taller than the rest.
  */
-export function useSave() {
-  const router = useRouter();
-  const [sending, setSending] = useState(false);
-  const [refreshing, startRefresh] = useTransition();
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [message, setMessage] = useState<string | null>(null);
-
-  const clear = () => {
-    setErrors({});
-    setMessage(null);
-  };
-  const reload = () => startRefresh(() => router.refresh());
-
-  async function save<T>(
-    url: string,
-    method: "POST" | "PATCH" | "DELETE",
-    body: unknown,
-    /** A caller that leaves the page after the save has nothing to reload. */
-    options: { reload?: boolean; done?: string } = {},
-  ): Promise<T | null> {
-    setSending(true);
-    clear();
-    try {
-      const response = await fetch(url, {
-        method,
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (response.ok) {
-        if (options.reload !== false) reload();
-        notify(options.done ?? (method === "DELETE" ? "Removed" : "Saved"));
-        return (await response.json()) as T;
-      }
-      if (response.status === 401) {
-        // no move to the login page here: it would throw away what was typed
-        setMessage("Signed out. Sign in again in a new tab, then save.");
-      } else if (response.status === 409) {
-        // no reload here: it would throw away what was typed
-        setMessage("Changed elsewhere. Reload the page, then enter your change again.");
-      } else if (response.status === 400) {
-        const refusal = (await response.json()) as Refusal;
-        const taken = refusal.code === "name_taken";
-        setErrors(
-          Object.fromEntries(
-            (refusal.fields ?? []).map((f) => [f, taken ? "Name already used" : "Check this"]),
-          ),
-        );
-        if (!taken)
-          setMessage(
-            refusal.message === "Invalid request" ? "Check the fields." : (refusal.message ?? null),
-          );
-      } else {
-        setMessage("Could not save. Try again.");
-      }
-    } catch {
-      setMessage("Could not save. Try again.");
-    } finally {
-      setSending(false);
-    }
-    return null;
+function measure(body: Element): Heights {
+  const seen: Record<string, number[]> = {};
+  for (const row of body.children) {
+    if (!(row instanceof HTMLElement) || row.dataset.gap !== undefined) continue;
+    const height = row.getBoundingClientRect().height;
+    // a hidden copy of a row has no height
+    if (height > 0) (seen[row.dataset.kind ?? ""] ??= []).push(height);
   }
-
-  return { save, saving: sending || refreshing, errors, message, clear };
+  const found: Record<string, number> = {};
+  for (const [kind, heights] of Object.entries(seen)) found[kind] = mostCommon(heights)!;
+  return found;
 }
 
-export type Save = ReturnType<typeof useSave>;
+const sameHeights = (a: Heights, b: Heights) =>
+  Object.keys(b).every((kind) => kind in a && Math.abs(a[kind]! - b[kind]!) < 0.11);
+
+/** The element that scrolls the table: the nearest one above it that has more than it shows. */
+function scrollerOf(el: HTMLElement): HTMLElement | null {
+  for (let e: HTMLElement | null = el; e; e = e.parentElement) {
+    const overflow = getComputedStyle(e).overflowY;
+    if ((overflow === "auto" || overflow === "scroll") && e.scrollHeight > e.clientHeight + 1)
+      return e;
+  }
+  return null;
+}
+
+/** The first row whose bottom is below `y`, with `offsets[i]` the top of row i. */
+export function rowAt(offsets: Float64Array, y: number): number {
+  let low = 0;
+  let high = offsets.length - 2;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (offsets[middle + 1]! > y) high = middle;
+    else low = middle + 1;
+  }
+  return Math.max(0, low);
+}
+
+/** Sorted, merged runs that cover the window and every row that must stay drawn. */
+export function mergeRuns(window: Run, count: number, keep: readonly number[]): Run[] {
+  const to = Math.min(window.to, count);
+  const runs: Run[] = [{ from: Math.min(window.from, to), to }];
+  for (const index of keep)
+    if (index >= 0 && index < count) runs.push({ from: index, to: index + 1 });
+  runs.sort((a, b) => a.from - b.from);
+  const merged: Run[] = [];
+  for (const run of runs) {
+    const last = merged.at(-1);
+    if (last && run.from <= last.to) last.to = Math.max(last.to, run.to);
+    else if (run.to > run.from) merged.push({ ...run });
+  }
+  return merged;
+}
+
+/**
+ * Draws only the rows of a long table that are in sight, with one screen of rows drawn ahead on
+ * each side, so a table of thousands of rows costs as little as one of a hundred. `kinds` gives the
+ * kind of every row; rows of one kind have one height, which is read from the rows drawn (they say
+ * their kind in `data-kind`). The rows left out are stood in for by `Gap` rows of the same height.
+ * `keep` lists rows that stay drawn wherever the scroll is (the open box, a row just added).
+ */
+export function useRowWindow(
+  frame: RefObject<HTMLDivElement | null>,
+  kinds: readonly string[],
+  keep: readonly number[],
+) {
+  const count = kinds.length;
+  const [window_, setWindow] = useState<Run>({ from: 0, to: FIRST });
+  const [heights, setHeights] = useState<Heights>({});
+  const known = useRef<Heights>({});
+
+  /** The top of every row, and at the end the height of the whole table. */
+  const offsets = useMemo(() => {
+    const fallback = Object.values(heights)[0] ?? FALLBACK_HEIGHT;
+    const tops = new Float64Array(count + 1);
+    for (let i = 0; i < count; i++) tops[i + 1] = tops[i]! + (heights[kinds[i]!] ?? fallback);
+    return tops;
+  }, [kinds, count, heights]);
+
+  // after every change of the window, of the rows or of their heights, and on scroll and resize
+  useEffect(() => {
+    const el = frame.current;
+    if (!el) return;
+    const update = () => {
+      const body = el.querySelector("tbody");
+      if (!body) return;
+      if (!globalThis.matchMedia(DESKTOP).matches) {
+        setWindow((now) => (now.to === Infinity ? now : EVERY));
+        return;
+      }
+      const measured = measure(body);
+      if (!sameHeights(known.current, measured)) {
+        known.current = { ...known.current, ...measured };
+        setHeights(known.current);
+      }
+      // how far the body starts above the top edge of what scrolls it, and how much of it is in sight
+      const scroller = scrollerOf(el);
+      const edge = scroller ? scroller.getBoundingClientRect().top : 0;
+      const top = edge - body.getBoundingClientRect().top;
+      const view = scroller ? scroller.clientHeight : globalThis.innerHeight;
+      const from = Math.floor(rowAt(offsets, top - view) / STEP) * STEP;
+      const to = Math.ceil((rowAt(offsets, top + 2 * view) + 1) / STEP) * STEP;
+      setWindow((now) => (now.from === from && now.to === to ? now : { from, to }));
+    };
+    let queued = requestAnimationFrame(update);
+    const later = () => {
+      cancelAnimationFrame(queued);
+      queued = requestAnimationFrame(update);
+    };
+    // a scroll does not bubble: the capture on the document hears whichever element scrolls the table
+    document.addEventListener("scroll", later, { capture: true, passive: true });
+    globalThis.addEventListener("resize", later);
+    const resize = new ResizeObserver(later);
+    resize.observe(el);
+    const media = globalThis.matchMedia(DESKTOP);
+    media.addEventListener("change", later);
+    return () => {
+      cancelAnimationFrame(queued);
+      document.removeEventListener("scroll", later, { capture: true });
+      globalThis.removeEventListener("resize", later);
+      resize.disconnect();
+      media.removeEventListener("change", later);
+    };
+  }, [frame, offsets, window_]);
+
+  const kept = keep.join(",");
+  const runs = useMemo(
+    () => mergeRuns(window_, count, kept === "" ? [] : kept.split(",").map(Number)),
+    [window_, count, kept],
+  );
+  return { runs, offsets };
+}
+
+/** Stands in for the rows not drawn: one empty row as tall as they would be. */
+export function Gap({ height, span }: { height: number; span: number }) {
+  if (height <= 0) return null;
+  return (
+    <tr data-gap="" aria-hidden="true" className={style.gap}>
+      <td colSpan={span} style={{ height }} />
+    </tr>
+  );
+}
+
+/** The rows of the runs, with a Gap where rows are left out. */
+export function drawRows<T>(
+  rows: readonly T[],
+  runs: readonly Run[],
+  offsets: Float64Array,
+  span: number,
+  draw: (row: T, index: number) => ReactNode,
+): ReactNode[] {
+  const out: ReactNode[] = [];
+  let at = 0;
+  for (const run of runs) {
+    out.push(<Gap key={`gap${at}`} height={offsets[run.from]! - offsets[at]!} span={span} />);
+    for (let i = run.from; i < run.to; i++) out.push(draw(rows[i]!, i));
+    at = run.to;
+  }
+  out.push(<Gap key="gap-end" height={offsets[rows.length]! - offsets[at]!} span={span} />);
+  return out;
+}

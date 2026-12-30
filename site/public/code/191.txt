@@ -1,165 +1,161 @@
-// A tower: its plan seen from above, and what stands of it at a date of the sample project.
+// The whole site: what never moves (ground, town, trees) and what stands at a date.
 import { MATERIAL as M } from "./materials";
-import { normalize, type Mesh, type V2, type V3 } from "./mesh";
+import { cross, Mesh, noise, normalize, type V3 } from "./mesh";
+import { addCrane, addExcavator, addWorkers } from "./plant";
+import { addTower, plan, type Stages, type Tower } from "./tower";
 
-const STOREY = 3.3;
-const PODIUM = 6.5;
+const tower = (x: number, z: number, w: number, floors: number, face: number, lag: number) => ({
+  x,
+  z,
+  w,
+  floors,
+  face,
+  lag,
+});
 
-export interface Stages {
-  /** The shares (0 to 1) of the frame, the block walls and the face that stand. */
-  frame: number;
-  walls: number;
-  face: number;
-}
+const TOWERS: Tower[] = [
+  { ...tower(-52, 2, 30, 11, M.STONE, 0.04), foot: plan(-52, 2, 30, 20, 0, -0.42) },
+  { ...tower(-9, -8, 34, 17, M.GLASS, 0), foot: plan(-9, -8, 34, 18, 6.5, 0) },
+  { ...tower(37, -3, 30, 14, M.GLASS, 0.07), foot: plan(37, -3, 30, 17, 5.5, -0.12) },
+];
+const BEHIND: Tower[] = [
+  { ...tower(-30, -16, 16, 13, M.STONE, 0.03), foot: plan(-30, -16, 16, 14, 0, 0.5) },
+  { ...tower(17, -20, 18, 12, M.STONE, 0.06), foot: plan(17, -20, 18, 14, 0, -0.55) },
+];
 
-export interface Tower {
-  x: number;
-  z: number;
-  w: number;
-  floors: number;
-  face: number;
-  /** How much later than the first tower it is built, as a share of the project. */
-  lag: number;
-  foot: Foot;
-}
+/** Trees near the site: across, depth, height. */
+const FRONT_TREES: V3[] = [
+  [-108, 14, 17],
+  [-94, 8, 13],
+  [-82, 20, 11],
+  [-71, 30, 7],
+  [-33, 31, 5.5],
+  [-25, 31, 4.6],
+  [14, 31, 5],
+  [22, 31, 6],
+  [68, 30, 7],
+  [78, 18, 12],
+  [90, 10, 16],
+  [104, 16, 12],
+  [116, 6, 18],
+];
 
-interface Foot {
-  points: V2[];
-  /** The number of pieces of the curved front; 0 for a flat building. */
-  curve: number;
-}
-
-/** The outline of a building: a rectangle, its front bulging out when `bulge` is above 0. */
-export function plan(
-  x: number,
-  z: number,
-  w: number,
-  d: number,
-  bulge: number,
-  turn: number,
-): Foot {
-  const points: V2[] = [];
-  const pieces = bulge ? 22 : 1;
-  for (let i = 0; i <= pieces; i++) {
-    const t = i / pieces;
-    points.push([-w / 2 + w * t, d / 2 + bulge * (1 - (2 * t - 1) ** 2)]);
+/** A trunk and six clumps of small leaves. */
+function addTree(mesh: Mesh, x: number, z: number, size: number, seed: number) {
+  mesh.beam([x, 0, z], [x + (noise(seed) - 0.5), size * 0.55, z], size * 0.035, M.DARK);
+  for (let c = 0; c < 6; c++) {
+    const centre: V3 = [
+      x + (noise(seed + c * 3) - 0.5) * size * 0.7,
+      size * (0.52 + noise(seed + c * 5) * 0.4),
+      z + (noise(seed + c * 7) - 0.5) * size * 0.5,
+    ];
+    const radius = size * (0.16 + noise(seed + c) * 0.1);
+    for (let k = 0; k < 90; k++) {
+      const q = seed * 13 + c * 101 + k;
+      const around = noise(q) * 6.283;
+      const down = Math.acos(2 * noise(q + 0.37) - 1);
+      const out = radius * (0.55 + noise(q + 0.71) * 0.55);
+      const n: V3 = [
+        Math.sin(down) * Math.cos(around),
+        Math.cos(down),
+        Math.sin(down) * Math.sin(around),
+      ];
+      const p: V3 = [
+        centre[0] + n[0] * out * 1.25,
+        centre[1] + n[1] * out * 0.8,
+        centre[2] + n[2] * out,
+      ];
+      const u = normalize(cross(n, [0.3, 1, 0.2]));
+      const v = cross(n, u);
+      const half = size * 0.045;
+      const at = (i: number, j: number): V3 => [
+        p[0] + (u[0] * i + v[0] * j) * half,
+        p[1] + (u[1] * i + v[1] * j) * half,
+        p[2] + (u[2] * i + v[2] * j) * half,
+      ];
+      const tint = Math.min(1, Math.max(0, n[1] * 0.5 + 0.35 + noise(q + 0.9) * 0.4));
+      mesh.quad([at(-1, -1), at(1, -1), at(1, 1), at(-1, 1)], M.LEAF, undefined, tint, [
+        n,
+        n,
+        n,
+        n,
+      ]);
+    }
   }
-  points.push([w / 2, -d / 2], [-w / 2, -d / 2]);
-  const c = Math.cos(turn);
-  const s = Math.sin(turn);
-  return {
-    points: points.map(([px, pz]): V2 => [x + px * c + pz * s, z - px * s + pz * c]),
-    curve: bulge ? pieces : 0,
-  };
 }
 
-const outward = (a: V2, b: V2): V3 => normalize([-(b[1] - a[1]), 0, b[0] - a[0]]);
-const next = (foot: Foot, i: number): V2 => foot.points[(i + 1) % foot.points.length]!;
-
-function floorPlate(mesh: Mesh, foot: Foot, y: number, material: number) {
-  const n = foot.points.length;
-  const mid = foot.points.reduce<V2>((s, p) => [s[0] + p[0] / n, s[1] + p[1] / n], [0, 0]);
-  foot.points.forEach((a, i) => {
-    const b = next(foot, i);
-    const centre: V3 = [mid[0], y, mid[1]];
-    mesh.quad([centre, [a[0], y, a[1]], [b[0], y, b[1]], centre], material);
-  });
-}
-
-/** The walls between two heights; `share` puts up only the first part of the way round. */
-function skin(mesh: Mesh, foot: Foot, low: number, high: number, material: number, share = 1) {
-  const p = foot.points;
-  const count = Math.ceil(p.length * share);
-  let along = 0;
-  p.forEach((a, i) => {
-    const b = next(foot, i);
-    if (i < count) {
-      const round = i < foot.curve;
-      mesh.wall(
-        a,
-        b,
-        low,
-        high,
-        material,
-        along,
-        round
-          ? [outward(p[Math.max(0, i - 1)]!, b), outward(a, p[Math.min(foot.curve, i + 2)]!)]
-          : undefined,
-      );
-    }
-    along += Math.hypot(b[0] - a[0], b[1] - a[1]);
-  });
-}
-
-function columns(mesh: Mesh, foot: Foot, low: number, high: number, size: number) {
-  foot.points.forEach((a, i) => {
-    const b = next(foot, i);
-    if (i < foot.curve) {
-      if (i % 4 === 0) mesh.box(a[0], low, a[1] - 0.5, size, high - low, size, M.CONCRETE);
-      return;
-    }
-    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    for (let k = 0; k <= length / 5.5; k++) {
-      const t = Math.min(1, (k * 5.5) / length);
-      const x = a[0] + (b[0] - a[0]) * t;
-      const z = a[1] + (b[1] - a[1]) * t;
-      mesh.box(x, low, z, size, high - low, size, M.CONCRETE);
-    }
-  });
-}
-
-/** The lift core rising ahead of the floors, with its yellow climbing form and starter posts. */
-function core(mesh: Mesh, tower: Tower, top: number) {
-  const { x, z, w } = tower;
-  mesh.box(x, top - 1, z - 2, w * 0.3, 8, 7, M.CONCRETE);
-  for (let k = 0; k < 3; k++)
-    mesh.box(x, top + 1.4 + k * 2.2, z - 2, w * 0.3 + 0.8, 0.35, 7.8, M.PAINT);
-  tower.foot.points.forEach((p, i) => {
-    if (i % 2 === 0) mesh.box(p[0], top, p[1], 0.25, 1.5, 0.25, M.PAINT);
-  });
-}
-
-/** The open lattice on top of a finished tower. */
-function crown(mesh: Mesh, foot: Foot, y: number) {
-  foot.points.forEach((a, i) => {
-    const b = next(foot, i);
-    mesh.box(a[0], y, a[1], 0.28, 3.4, 0.28, M.METAL);
-    for (const h of [1.6, 3.3]) mesh.beam([a[0], y + h, a[1]], [b[0], y + h, b[1]], 0.14, M.METAL);
-  });
-}
-
-/** Adds what stands of the tower and returns the height it has reached. */
-export function addTower(mesh: Mesh, tower: Tower, stages: Stages): number {
-  const foot = tower.foot;
-  const frame = stages.frame * tower.floors;
-  const face = stages.face * tower.floors;
-  const podium = Math.min(1, frame);
-  if (podium <= 0) return 0;
-  columns(mesh, foot, 0, PODIUM * podium, 0.9);
-  if (face > 0)
-    skin(
-      mesh,
-      foot,
-      0,
-      PODIUM * 0.94,
-      tower.face === M.STONE ? M.DARK : M.GLASS,
-      Math.min(1, face),
-    );
-  for (let i = 0; i < Math.ceil(frame); i++) {
-    const y = PODIUM + i * STOREY;
-    const part = Math.min(1, frame - i);
-    const clad = Math.max(0, Math.min(1, face - i));
-    const block = Math.max(0, Math.min(1, stages.walls * tower.floors - i));
-    if (clad < 1) columns(mesh, foot, y, y + STOREY * Math.min(1, part * 2), 0.55);
-    if (part > 0.5) {
-      skin(mesh, foot, y + STOREY - 0.45, y + STOREY, clad >= 1 ? M.METAL : M.CONCRETE);
-      floorPlate(mesh, foot, y + STOREY, M.CONCRETE);
-    }
-    if (clad < 1 && block > 0) skin(mesh, foot, y, y + STOREY - 0.45, M.BRICK, block);
-    if (clad > 0) skin(mesh, foot, y, y + STOREY, tower.face, clad);
+export function stillMesh(): Float32Array {
+  const mesh = new Mesh();
+  mesh.quad(
+    [
+      [-400, 0, 90],
+      [400, 0, 90],
+      [400, 0, -320],
+      [-400, 0, -320],
+    ],
+    M.GROUND,
+  );
+  for (let i = 0; i < 90; i++) {
+    const x = -260 + i * 6 + noise(i) * 4;
+    const z = -110 - noise(i + 1) * 90;
+    mesh.box(x, 0, z, 4 + noise(i + 2) * 8, 6 + noise(i + 3) ** 2 * 34, 8, M.FAR);
   }
-  const top = PODIUM + Math.min(tower.floors, frame) * STOREY;
-  if (stages.frame > 0 && stages.frame < 1) core(mesh, tower, top);
-  if (stages.face >= 1) crown(mesh, foot, PODIUM + tower.floors * STOREY);
-  return top;
+  for (let x = -118; x < 118; x += 3.2) {
+    mesh.box(x, 0, 27, 3, 2.1, 0.15, M.METAL);
+    mesh.box(x + 1.55, 0, 27.1, 0.14, 2.4, 0.2, M.DARK);
+  }
+  // street lamps before the fence
+  for (let x = -117; x <= 117; x += 26) {
+    mesh.box(x, 0, 33, 0.25, 6.4, 0.25, M.LAMP);
+    mesh.box(x, 6.5, 33, 1.1, 0.5, 0.6, M.LAMP);
+  }
+  const trees: V3[] = [];
+  for (let i = 0; i < 44; i++)
+    trees.push([-125 + i * 5.8 + noise(i) * 4, -48 - noise(i + 8) * 22, 10 + noise(i + 4) * 8]);
+  [...trees, ...FRONT_TREES].forEach(([x, z, size], i) => addTree(mesh, x, z, size, 1 + i * 17));
+  return mesh.floats();
+}
+
+export function movingMesh(
+  done: number,
+  time: number,
+  stages: (lag: number) => Stages,
+): Float32Array {
+  const mesh = new Mesh();
+  const tops = TOWERS.map((t) => addTower(mesh, t, stages(t.lag)));
+  BEHIND.forEach((t) => addTower(mesh, t, stages(t.lag)));
+  const finished = done > 0.9;
+  const cycle = (time % 6) / 6;
+  const lift = cycle < 0.6 ? cycle / 0.6 : 1;
+  if (done > 0.1) {
+    const first = Math.min(63, Math.max(30, tops[1]! + 8));
+    const second = Math.min(58, Math.max(26, tops[2]! + 7));
+    addCrane(mesh, {
+      x: 14,
+      z: 10,
+      height: first,
+      angle: finished ? 3.9 : 3.55 + Math.sin(time * 0.35) * 0.25,
+      reach: 34,
+      hook: finished ? 8 : 12 + lift * 12,
+      drop: finished ? 7 : first - 4 - lift * Math.max(1, first - 12 - tops[1]!),
+      load: !finished && cycle < 0.75,
+    });
+    addCrane(mesh, {
+      x: 62,
+      z: 6,
+      height: second,
+      angle: 3.35 + Math.sin(time * 0.27 + 2) * 0.3,
+      reach: 26,
+      hook: 16,
+      drop: 9 + Math.sin(time * 1.1) * 1.5,
+      load: false,
+    });
+  }
+  if (done < 0.3) {
+    addExcavator(mesh, -20, 18, time);
+    for (let i = 0; i < 9; i++)
+      mesh.box(-24 + i * 3.6, 0, 4, 0.5, 1 + 3 * Math.min(1, done / 0.15), 0.5, M.CONCRETE);
+  }
+  if (!finished) addWorkers(mesh, time);
+  return mesh.floats();
 }

@@ -1,37 +1,19 @@
 "use client";
 
-import { createContext, type ReactNode, useContext, useMemo } from "react";
-import { allWorkers, colourAt, type Worker, type WorkerId } from "@/core/library/workers";
+import { createContext, type ReactNode, useContext } from "react";
+import { allUnits } from "@/core/library/units";
 
-interface Workers {
-  /** The built-in workers and the user's own, in the order of every list and column. */
-  workers: readonly Worker[];
-  nameOf: (id: WorkerId) => string;
-  /** Picks the chart colour of a worker: the same on every page. */
-  colourOf: (id: WorkerId) => number;
-}
+const Context = createContext<readonly string[]>(allUnits());
 
-const Context = createContext<readonly Worker[]>(allWorkers());
-
-/** A page gives its screen the user's workers. */
-export function WorkersProvider({
-  workers,
+/** A page gives its screen the user's units: the built-in ones and the ones added in Settings. */
+export function UnitsProvider({
+  units,
   children,
 }: {
-  workers: readonly Worker[];
+  units: readonly string[];
   children: ReactNode;
 }) {
-  return <Context.Provider value={workers}>{children}</Context.Provider>;
+  return <Context.Provider value={units}>{children}</Context.Provider>;
 }
 
-export function useWorkers(): Workers {
-  const workers = useContext(Context);
-  return useMemo(() => {
-    const places = new Map(workers.map((w, i) => [w.id, i]));
-    return {
-      workers,
-      nameOf: (id) => workers[places.get(id) ?? -1]?.name ?? id,
-      colourOf: (id) => colourAt(id, places.get(id) ?? 0),
-    };
-  }, [workers]);
-}
+export const useUnits = (): readonly string[] => useContext(Context);

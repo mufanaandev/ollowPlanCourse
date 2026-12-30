@@ -1,25 +1,51 @@
-import { connection } from "next/server";
-import { requirePageUser } from "@/server/page-auth";
-import { getLibrary } from "@/server/library";
-import { getSettings } from "@/server/workers";
-import { allUnits } from "@/core/library/units";
-import { UnitsProvider } from "@/web/ui/UnitsContext";
-import { SheetScreen } from "@/web/screens/sheet/SheetScreen";
+import type { Metadata, Viewport } from "next";
+import { Barlow_Semi_Condensed, JetBrains_Mono } from "next/font/google";
+import { cookies } from "next/headers";
+import { Suspense } from "react";
+import { AskHost } from "@/web/ui/Ask";
+import { ComputerOnly } from "@/web/ui/ComputerOnly";
+import { LoadingLine } from "@/web/ui/LoadingLine";
+import { parseTheme, THEME_COOKIE } from "@/web/ui/theme";
+import { Toast } from "@/web/ui/Toast";
+import "./globals.css";
 
-export default async function LibraryPage() {
-  await connection(); // the Library changes per request: never prerender it
-  const user = await requirePageUser("/library");
-  const library = await getLibrary(user.id);
+const sans = Barlow_Semi_Condensed({
+  subsets: ["latin"],
+  weight: ["400"],
+  variable: "--font-barlow",
+  display: "swap",
+});
 
-  // a saved change brings a new revision: the screen starts again from what the server holds
+const mono = JetBrains_Mono({
+  subsets: ["latin"],
+  variable: "--font-jetbrains",
+  display: "swap",
+});
+
+export const metadata: Metadata = {
+  title: "Ollow Plan",
+  description: "Construction planning and estimating",
+  // a private app: nothing of it belongs in a search engine
+  robots: { index: false, follow: false },
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+};
+
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const theme = parseTheme((await cookies()).get(THEME_COOKIE)?.value);
   return (
-    <UnitsProvider units={allUnits((await getSettings(user.id)).units)}>
-      <SheetScreen
-        key={library.revision}
-        saved={library}
-        endpoint="/api/library"
-        active="library"
-      />
-    </UnitsProvider>
+    <html lang="en" data-theme={theme} className={`${sans.variable} ${mono.variable}`}>
+      <body>
+        <ComputerOnly>{children}</ComputerOnly>
+        <AskHost />
+        <Toast />
+        <Suspense>
+          <LoadingLine />
+        </Suspense>
+      </body>
+    </html>
   );
 }

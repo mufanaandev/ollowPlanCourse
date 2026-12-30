@@ -1,67 +1,518 @@
-import type { LinkType } from "@/core/schedule";
-import { ROW } from "./model";
+"use client";
 
-/** A bar in the chart: where it starts and ends sideways and the height of its middle. */
-export interface Box {
-  x1: number;
-  x2: number;
-  y: number;
-}
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createCalendar, workingDaysBetween } from "@/core/engine/calendar";
+import type { Holiday, ProjectSettings } from "@/core/project";
+import { sheetDays, tradeLines, type ProjectProductivity } from "@/core/resources";
+import {
+  addLink,
+  calculate,
+  crewPlan,
+  evenWorkers,
+  recommend,
+  settleDay,
+  suggestedDuration,
+  typeDay,
+  usableEdits,
+  type Link,
+  type ProjectCrew,
+  type ProjectSchedule,
+} from "@/core/schedule";
+import type { WorkerId } from "@/core/library/workers";
+import { activitiesOf, searchWords, type Sheet } from "@/core/sheet";
+import { AppShell } from "@/web/ui/AppShell";
+import { Button } from "@/web/ui/Button";
+import { formatAmount, formatNumber } from "@/core/format";
+import { lineFigures } from "@/web/ui/lineFigures";
+import { Kpis } from "@/web/ui/Kpis";
+import { IntBox, Refusals } from "./IntBox";
+import list from "@/web/ui/list.module.css";
+import { usePhone } from "@/web/ui/usePhone";
+import { useSave } from "@/web/ui/useSave";
+import { askLeave } from "@/web/ui/Ask";
+import { useUnsavedGuard } from "@/web/ui/useUnsavedGuard";
+import { ProjectTabs } from "../sheet/ProjectTabs";
+import sheetStyles from "../sheet/sheet.module.css";
+import { Grid } from "./Grid";
+import { buildRows } from "./model";
+import { Pane, type PaneTab } from "./Pane";
+import styles from "./schedule.module.css";
+import { NoQuantities } from "./NoQuantities";
+import { EmptyNote } from "@/web/ui/EmptyNote";
 
-export interface Route {
-  /** The line, from the point where the link leaves to the tip of the arrow. */
-  d: string;
-  /** The head of the arrow; it is only at the end where the link enters. */
-  arrow: string;
-  /** Where the link leaves: marked with a small dot, so the start is as clear as the end. */
-  from: { x: number; y: number };
-  /** Which way the head points. */
-  points: "right" | "left";
-}
-
-const CLEAR = 10; // the straight run into a bar
-const STUB = 6; // the run out of a bar
-const HEAD = 6;
-const HALF = 2.5;
-
-/**
- * The elbow that joins two bars. It leaves the predecessor at the end the kind names (the finish for
- * FS and FF, the start for SS and SF) and enters the successor at its start (FS, SS) or finish (FF, SF)
- * with an arrow head pointing into the bar, always at the middle of the end of the bar. When there is no
- * room for a straight run (a bar that starts right after the other ends) the link goes round, see below.
- */
-export function routeLink(type: LinkType, from: Box, to: Box): Route {
-  const leaveRight = type === "FS" || type === "FF";
-  const enterLeft = type === "FS" || type === "SS";
-  const sx = leaveRight ? from.x2 : from.x1;
-  const ex = enterLeft ? to.x1 : to.x2;
-  const origin = { x: sx, y: from.y };
-
-  // a bar that starts right after the other ends leaves no room for a straight run into its start:
-  // leave the finish, drop to the line between the rows, run back, and enter the start from the left
-  if (type === "FS" && ex - sx < STUB + CLEAR) {
-    const down = to.y > from.y;
-    const gap = down ? to.y - ROW / 2 : to.y + ROW / 2;
-    const runIn = ex - CLEAR;
-    return {
-      d: `M ${sx} ${from.y} H ${sx + STUB} V ${gap} H ${runIn} V ${to.y} H ${ex}`,
-      arrow: `${ex},${to.y} ${ex - HEAD},${to.y - HALF} ${ex - HEAD},${to.y + HALF}`,
-      from: origin,
-      points: "right",
-    };
-  }
-
-  let bend: number;
-  if (type === "FS") bend = Math.max(sx + STUB, ex - CLEAR);
-  else if (type === "SS") bend = Math.min(sx, ex) - CLEAR;
-  else if (type === "FF") bend = Math.max(sx, ex) + CLEAR;
-  else bend = ex + CLEAR <= sx ? ex + CLEAR : sx - CLEAR;
-  const dir = ex >= bend ? 1 : -1;
-  const base = ex - dir * HEAD;
-  return {
-    d: `M ${sx} ${from.y} H ${bend} V ${to.y} H ${ex}`,
-    arrow: `${ex},${to.y} ${base},${to.y - HALF} ${base},${to.y + HALF}`,
-    from: origin,
-    points: dir === 1 ? "right" : "left",
+interface Props {
+  saved: {
+    id: string;
+    name: string;
+    revision: number;
+    sheet: Sheet;
+    productivity: ProjectProductivity;
+    schedule: ProjectSchedule;
+    settings: ProjectSettings;
   };
+}
+
+/** Schedule: the duration of every activity and the links between them; dates and float are worked out. */
+export function ScheduleScreen({ saved }: Props) {
+  const { sheet, settings } = saved;
+  const [durations, setDurations] = useState(saved.schedule.durations);
+  const [links, setLinks] = useState<Link[]>(saved.schedule.links);
+  const [crew, setCrew] = useState<ProjectCrew>(saved.schedule.crew);
+  // workers of a trade typed on a day and not yet balanced: the user still has to pick the other day
+  const [pending, setPending] = useState<{
+    id: string;
+    trade: WorkerId;
+    workers: number[];
+    day: number;
+    owed: number;
+  } | null>(null);
+  const [recommended, setRecommended] = useState(saved.schedule.recommended);
+  const [workers, setWorkers] = useState(5);
+  const [weekdays, setWeekdays] = useState<number[]>(settings.workingWeekdays);
+  const [holidays, setHolidays] = useState<Holiday[]>(settings.holidays ?? []);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [pickedKey, setPickedKey] = useState<string | null>(null);
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const [dayPx, setDayPx] = useState(18);
+  const [tab, setTab] = useState<PaneTab>("details");
+  const [paneOpen, setPaneOpen] = useState(false);
+  const [paneHeight, setPaneHeight] = useState(270);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [noQuantities, setNoQuantities] = useState(false);
+  const save = useSave();
+  // the words in the search box: the table lists only the activities that have all of them
+  const [search, setSearch] = useState("");
+  const words = useMemo(() => searchWords(search), [search]);
+
+  const calendarChanged = useMemo(
+    () =>
+      JSON.stringify({ weekdays, holidays }) !==
+      JSON.stringify({ weekdays: settings.workingWeekdays, holidays: settings.holidays ?? [] }),
+    [weekdays, holidays, settings],
+  );
+  const unsaved = useMemo(
+    () =>
+      calendarChanged ||
+      JSON.stringify({
+        durations,
+        links,
+        crew,
+        available: saved.schedule.available,
+        recommended,
+      }) !== JSON.stringify(saved.schedule),
+    [calendarChanged, durations, links, crew, recommended, saved.schedule],
+  );
+  // a Crew change waiting for its other day is not saved either, and would go without a word
+  const dirty = unsaved || pending !== null;
+  useUnsavedGuard(dirty);
+  const mayDropPending = async () => pending === null || (await askLeave());
+
+  const calendar = useMemo(
+    () => createCalendar({ workingWeekdays: weekdays, holidays: holidays.map((h) => h.date) }),
+    [weekdays, holidays],
+  );
+  const holidayNames = useMemo(() => new Map(holidays.map((h) => [h.date, h.name])), [holidays]);
+  const calculated = useMemo(
+    () => calculate(calendar, settings.startDate, durations, links),
+    [calendar, settings.startDate, durations, links],
+  );
+  const totals = useMemo(() => sheetDays(sheet, saved.productivity), [sheet, saved.productivity]);
+  const rows = useMemo(
+    () => buildRows(sheet, totals, calculated.placed, collapsed, saved.name, words),
+    [sheet, totals, calculated.placed, collapsed, saved.name, words],
+  );
+  const activities = useMemo(
+    () =>
+      sheet.groups.flatMap((group) =>
+        group.parts.flatMap((part) =>
+          part.activities.map((a) => ({
+            id: a.id,
+            code: a.code,
+            name: a.name,
+            group: group.name,
+            part: part.name,
+            lines: a.lines.length,
+            manDays: totals.activities.get(a.id)?.total ?? 0,
+          })),
+        ),
+      ),
+    [sheet, totals],
+  );
+  const chosen = activities.find((a) => a.id === selected) ?? null;
+  // the trades of the chosen activity, and who works on which working day of its duration
+  const placedChosen = chosen ? calculated.placed.get(chosen.id) : undefined;
+  const chosenTrades: Partial<Record<WorkerId, number>> = chosen
+    ? (totals.activities.get(chosen.id)?.trades ?? {})
+    : {};
+  const chosenCrew = useMemo(() => {
+    const activity = chosen && activitiesOf(sheet).find((a) => a.id === chosen.id);
+    if (!chosen || !activity) return null;
+    const duration = placedChosen?.duration ?? null;
+    const trades = totals.activities.get(chosen.id)?.trades ?? {};
+    const edits = usableEdits(crew[chosen.id], duration, trades);
+    if (pending?.id === chosen.id) edits[pending.trade] = pending.workers;
+    return crewPlan(
+      trades,
+      tradeLines(activity, saved.productivity),
+      chosen.lines,
+      duration,
+      undefined,
+      edits,
+    );
+  }, [chosen, sheet, totals, saved.productivity, placedChosen, crew, pending]);
+  const chosenDates = useMemo(
+    () =>
+      placedChosen ? workingDaysBetween(calendar, placedChosen.start, placedChosen.finish) : [],
+    [calendar, placedChosen],
+  );
+
+  // the work area takes the height that is left under the page's own bars; on a phone the page
+  // scrolls and the style sheet gives the grid its height
+  const phone = usePhone();
+  const work = useRef<HTMLDivElement>(null);
+  const message = problem ?? save.message;
+  // without a single link every activity starts on the first day, which reads as a very short job
+  const unlinked = links.length === 0 && calculated.placed.size > 1;
+  useEffect(() => {
+    const fit = () => {
+      const el = work.current;
+      if (!el) return;
+      if (phone) el.style.height = "";
+      else
+        el.style.height = `${Math.max(460, window.innerHeight - el.getBoundingClientRect().top - 12)}px`;
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [message, dirty, phone, unlinked]);
+
+  // the Crew of the chosen activity: a trade is set by its first and last day, or day by day
+  const setTradeWorkers = (id: string, trade: WorkerId, workers: number[] | null) =>
+    setCrew((now) => {
+      const mine = { ...now[id] };
+      if (workers === null) delete mine[trade];
+      else mine[trade] = workers;
+      const next = { ...now };
+      if (Object.keys(mine).length === 0) delete next[id];
+      else next[id] = mine;
+      return next;
+    });
+  const crewWindow = (trade: WorkerId, from: number, to: number) => {
+    if (!chosen || !placedChosen) return;
+    setPending(null);
+    setProblem(null);
+    setTradeWorkers(
+      chosen.id,
+      trade,
+      from === 0 ? null : evenWorkers(chosenTrades[trade] ?? 0, placedChosen.duration, from, to),
+    );
+  };
+  const crewDay = (trade: WorkerId, day: number, value: number) => {
+    const row = chosenCrew?.rows.findIndex((r) => r.trade === trade) ?? -1;
+    if (!chosen || !chosenCrew || row < 0) return;
+    const now = chosenCrew.perDay.map((d) => d[row] ?? 0);
+    const typed = typeDay(now, day, value);
+    if (typed.owed === 0) return;
+    setProblem(null);
+    setPending({ id: chosen.id, trade, workers: typed.workers, day, owed: typed.owed });
+  };
+  const crewSettle = (day: number) => {
+    if (!pending) return;
+    const done = settleDay(pending.workers, day, pending.owed);
+    if (done.owed === 0) {
+      setTradeWorkers(pending.id, pending.trade, done.workers);
+      setPending(null);
+    } else setPending({ ...pending, workers: done.workers, owed: done.owed });
+  };
+
+  // a link drawn on the chart: a loop is refused, a link between the same two activities is replaced
+  const connect = (from: string, to: string, type: Link["type"]) => {
+    const next = addLink(links, { from, to, type, lag: 0 });
+    if (next === null) setProblem("That link would close a loop");
+    else {
+      setProblem(null);
+      setLinks(next);
+    }
+  };
+
+  // the crew edits that still fit their activity: a changed duration or Man Days gives the plan back to the system
+  const keptCrew = (): ProjectCrew => {
+    const kept: ProjectCrew = {};
+    for (const [id, edits] of Object.entries(crew)) {
+      const fit = usableEdits(
+        edits,
+        calculated.placed.get(id)?.duration ?? null,
+        totals.activities.get(id)?.trades ?? {},
+      );
+      if (Object.keys(fit).length > 0) kept[id] = fit;
+    }
+    return kept;
+  };
+
+  // the days each activity would take with `workers` people of every kind (stages one after the other)
+  const suggestions = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const a of activities) {
+      const trades = totals.activities.get(a.id)?.trades;
+      const days = trades ? suggestedDuration(trades, workers) : null;
+      if (days !== null) map.set(a.id, days);
+    }
+    return map;
+  }, [activities, totals, workers]);
+  const recommendDurations = () => {
+    const next = recommend(
+      { durations, links, crew, available: saved.schedule.available, recommended },
+      suggestions,
+    );
+    setProblem(null);
+    const skipped = activities.length - suggestions.size;
+    const nothing = suggestions.size === 0 && activities.length > 0;
+    setNoQuantities(nothing);
+    setNotice(
+      nothing
+        ? null
+        : `Recommended ${suggestions.size} of ${activities.length} activities` +
+            (skipped > 0 ? `; ${skipped} have no Man Days and were skipped` : ""),
+    );
+    setCrew((now) =>
+      Object.fromEntries(
+        Object.entries(now).filter(([id]) => next.durations[id] === durations[id]),
+      ),
+    );
+    setPending((now) => (now && next.durations[now.id] === durations[now.id] ? now : null));
+    setDurations(next.durations);
+    setRecommended(next.recommended);
+  };
+
+  const toggle = (id: string) =>
+    setCollapsed((now) => {
+      const next = new Set(now);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+
+  return (
+    <AppShell
+      active="projects"
+      tools={
+        <input
+          className={list.search}
+          type="search"
+          placeholder="Search"
+          aria-label="Search"
+          value={search}
+          maxLength={80}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      }
+      rail={
+        <ProjectTabs
+          projectId={saved.id}
+          active="schedule"
+          locked={dirty}
+          onLocked={() => setProblem("Save or Cancel your changes before you leave Schedule")}
+        />
+      }
+    >
+      <Refusals.Provider value={setProblem}>
+        <div className={`${list.layout} ${list.closed}`}>
+          <div className={list.main}>
+            <div className={`${list.head} ${sheetStyles.figures} ${sheetStyles.strip}`}>
+              <div className={`${list.toolbar} ${sheetStyles.lead}`}>
+                <span className={styles.projectName} title={saved.name}>
+                  {saved.name}
+                </span>
+              </div>
+              <Kpis
+                items={[
+                  { label: "Activities", value: formatNumber(activities.length, 0) },
+                  ...lineFigures(sheet),
+                  { label: "Total Man Days", value: formatAmount(totals.total.total), wide: true },
+                ]}
+              />
+              <div className={list.toolbar}>
+                <label className={styles.workers}>
+                  Workers each
+                  <IntBox
+                    value={workers}
+                    min={1}
+                    max={500}
+                    label="Workers each"
+                    onCommit={(v) => setWorkers(v ?? 5)}
+                  />
+                </label>
+                <Button type="button" onClick={recommendDurations}>
+                  Recommend
+                </Button>
+              </div>
+              {dirty || save.saving ? (
+                <div className={list.toolbar}>
+                  <span
+                    className={sheetStyles.unsavedDot}
+                    role="img"
+                    aria-label="Not saved"
+                    title="Not saved"
+                  />
+                  <Button
+                    type="button"
+                    disabled={save.saving}
+                    onClick={() => {
+                      setDurations(saved.schedule.durations);
+                      setLinks(saved.schedule.links);
+                      setCrew(saved.schedule.crew);
+                      setPending(null);
+                      setRecommended(saved.schedule.recommended);
+                      setWeekdays(settings.workingWeekdays);
+                      setHolidays(settings.holidays ?? []);
+                      setProblem(null);
+                      setNotice(null);
+                      save.clear();
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    primary
+                    disabled={save.saving || pending !== null}
+                    onClick={() => {
+                      const kept = keptCrew();
+                      setCrew(kept);
+                      void save.save(`/api/projects/${saved.id}`, "PATCH", {
+                        revision: saved.revision,
+                        schedule: {
+                          durations,
+                          links,
+                          crew: kept,
+                          available: saved.schedule.available,
+                          recommended,
+                        },
+                        ...(calendarChanged
+                          ? { settings: { ...settings, workingWeekdays: weekdays, holidays } }
+                          : {}),
+                      });
+                    }}
+                  >
+                    Save
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+            {message ? (
+              <p className={`${list.failed} ${sheetStyles.problem}`} role="alert">
+                {message}
+              </p>
+            ) : notice && !message ? (
+              <p className={`${list.note} ${sheetStyles.problem}`} role="status">
+                {notice}
+              </p>
+            ) : null}
+            {unlinked ? (
+              <p className={`${list.note} ${sheetStyles.problem}`}>
+                Activities have no links, so they all start on the first day.
+              </p>
+            ) : null}
+            {words.length > 0 &&
+            activities.length > 0 &&
+            !rows.some((r) => r.kind === "activity") ? (
+              <p className={`${list.note} ${sheetStyles.problem}`} role="status">
+                Nothing found
+              </p>
+            ) : null}
+            <div className={styles.work} ref={work}>
+              {activities.length === 0 ? (
+                <EmptyNote
+                  title="No activities yet"
+                  hint="Add a group and its activities in the BOQ and they appear here"
+                />
+              ) : (
+                <>
+                  <Grid
+                    rows={rows}
+                    projectStart={settings.startDate}
+                    planFinish={calculated.finish}
+                    workingWeekdays={weekdays}
+                    holidays={holidayNames}
+                    selected={selected}
+                    onSelect={async (id) => {
+                      if (id !== selected) {
+                        if (!(await mayDropPending())) return;
+                        setPending(null);
+                        setSelected(id);
+                      }
+                      setPickedKey(null);
+                    }}
+                    onToggle={toggle}
+                    onConnect={connect}
+                    durations={durations}
+                    recommended={recommended}
+                    onDuration={(id, value) => {
+                      setProblem(null);
+                      // a new duration gives that activity's plan back to the system, a waiting day with it
+                      setPending((now) => (now?.id === id ? null : now));
+                      setCrew((now) => {
+                        if (!(id in now)) return now;
+                        const next = { ...now };
+                        delete next[id];
+                        return next;
+                      });
+                      setDurations((now) => {
+                        const next = { ...now };
+                        if (value === null) delete next[id];
+                        else next[id] = value;
+                        return next;
+                      });
+                    }}
+                    links={links}
+                    pickedLink={
+                      links.some((l) => `${l.from}>${l.to}` === pickedKey) ? pickedKey : null
+                    }
+                    onPickLink={setPickedKey}
+                    onRemoveLink={(key) => {
+                      setLinks(links.filter((l) => `${l.from}>${l.to}` !== key));
+                      setPickedKey(null);
+                    }}
+                    dayPx={dayPx}
+                    onZoom={setDayPx}
+                  />
+                  <Pane
+                    activity={chosen}
+                    all={activities}
+                    placed={calculated.placed}
+                    links={links}
+                    onLinks={setLinks}
+                    crew={chosenCrew}
+                    crewDates={chosenDates}
+                    crewPending={
+                      pending && pending.id === chosen?.id
+                        ? { trade: pending.trade, day: pending.day, owed: pending.owed }
+                        : null
+                    }
+                    onCrewWindow={crewWindow}
+                    onCrewDay={crewDay}
+                    onCrewSettle={crewSettle}
+                    onCrewCancel={() => setPending(null)}
+                    weekdays={weekdays}
+                    onWeekdays={setWeekdays}
+                    holidays={holidays}
+                    onHolidays={setHolidays}
+                    tab={tab}
+                    onTab={setTab}
+                    open={paneOpen}
+                    onOpen={setPaneOpen}
+                    height={paneHeight}
+                    onResize={setPaneHeight}
+                  />
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+        {noQuantities ? (
+          <NoQuantities projectId={saved.id} onClose={() => setNoQuantities(false)} />
+        ) : null}
+      </Refusals.Provider>
+    </AppShell>
+  );
 }

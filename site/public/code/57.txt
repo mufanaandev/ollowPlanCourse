@@ -1,24 +1,27 @@
-/** What a signed in person sees about their own account. */
+/**
+ * A short name of the browser and system from a user agent. Only words from these lists are ever
+ * kept: the text the caller sent is not stored.
+ */
+const BROWSERS = [
+  [/Edg/, "Edge"],
+  [/OPR|Opera/, "Opera"],
+  [/Firefox|FxiOS/, "Firefox"],
+  [/Chrome|CriOS/, "Chrome"],
+  [/Safari/, "Safari"],
+] as const;
 
-export interface Device {
-  id: string;
-  name: string;
-  lastSeenAt: string;
-  current: boolean;
-}
+const SYSTEMS = [
+  [/iPhone/, "iPhone"],
+  [/iPad/, "iPad"],
+  [/Android/, "Android"],
+  [/Windows/, "Windows"],
+  [/Mac OS/, "Mac"],
+  [/Linux/, "Linux"],
+] as const;
 
-export interface Activity {
-  id: string;
-  at: string;
-  type: string;
-}
-
-export interface AccountView {
-  twoFactor: boolean;
-  required: boolean;
-  passwordMin: number;
-  passwordChangedAt: string | null;
-  lastSignIn: string | null;
-  devices: Device[];
-  activity: Activity[];
+export function deviceName(userAgent: string | null): string {
+  const agent = (userAgent ?? "").slice(0, 400);
+  const browser = BROWSERS.find(([mark]) => mark.test(agent))?.[1];
+  const system = SYSTEMS.find(([mark]) => mark.test(agent))?.[1];
+  return [browser, system].filter(Boolean).join(", ") || "Unknown device";
 }

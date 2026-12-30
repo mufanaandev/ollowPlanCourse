@@ -1,43 +1,138 @@
-// The thin grey icons inside the sign in fields.
-import type { ReactNode } from "react";
+"use client";
 
-function Icon({ children }: { children: ReactNode }) {
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { BrandMark } from "@/web/ui/BrandMark";
+import { Button } from "@/web/ui/Button";
+import { Field, TextField } from "@/web/ui/fields";
+import fields from "@/web/ui/fields.module.css";
+import { EyeIcon, LockIcon, MailIcon } from "./SignInIcons";
+import styles from "./login.module.css";
+
+/** The sign in card as a pop-up over the landing page; Escape, the × or a click beside it shut it. */
+export function SignInDialog({ next, onClose }: { next: string; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const emailBox = useRef<HTMLInputElement>(null);
+  const [shown, setShown] = useState(false);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [needsCode, setNeedsCode] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (dialog.current && !dialog.current.open) dialog.current.showModal();
+    emailBox.current?.focus();
+  }, []);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setSending(true);
+    setMessage(null);
+    try {
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email, password, code: needsCode ? code : undefined }),
+      });
+      if (response.ok) {
+        const answer = (await response.json()) as {
+          needsCode?: boolean;
+          setupTwoFactor?: boolean;
+        };
+        if (answer.needsCode) {
+          if (needsCode) setMessage("Enter the code");
+          setNeedsCode(true);
+        } else window.location.assign(answer.setupTwoFactor ? "/two-factor" : next);
+      } else if (response.status === 429) {
+        setMessage("Too many tries. Wait 15 minutes.");
+      } else if (response.status === 401 || response.status === 400) {
+        setMessage(needsCode ? "Wrong email, password or code" : "Wrong email or password");
+      } else {
+        setMessage("Could not sign in. Try again.");
+      }
+    } catch {
+      setMessage("Could not sign in. Try again.");
+    } finally {
+      setSending(false);
+    }
+  }
+
   return (
-    <svg
-      viewBox="0 0 24 24"
-      width="18"
-      height="18"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
+    <dialog
+      ref={dialog}
+      className={styles.popup}
+      aria-label="Sign in"
+      onClose={onClose}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      {children}
-    </svg>
+      <form className={`${styles.card} ${styles.signIn}`} onSubmit={submit} noValidate>
+        <button type="button" className={styles.close} aria-label="Close" onClick={onClose}>
+          ×
+        </button>
+        <h2 className={`${styles.title} ${styles.brand}`}>
+          <BrandMark className={styles.mark} />
+          Ollow Plan
+        </h2>
+        <Field label="Email">
+          <span className={styles.boxed}>
+            <span className={styles.icon}>
+              <MailIcon />
+            </span>
+            <input
+              ref={emailBox}
+              className={`${fields.input} ${styles.withIcon}`}
+              type="email"
+              autoComplete="username"
+              value={email}
+              maxLength={254}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </span>
+        </Field>
+        {/* not one <label> around the box: a click on the word would press the eye */}
+        <div className={fields.field}>
+          <label className={fields.label} htmlFor="password">
+            Password
+          </label>
+          <span className={styles.boxed}>
+            <span className={styles.icon}>
+              <LockIcon />
+            </span>
+            <input
+              id="password"
+              className={`${fields.input} ${styles.withIcon} ${styles.withEye}`}
+              type={shown ? "text" : "password"}
+              autoComplete="current-password"
+              value={password}
+              maxLength={128}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            <button
+              type="button"
+              className={styles.eye}
+              aria-label={shown ? "Hide password" : "Show password"}
+              aria-pressed={shown}
+              onClick={() => setShown(!shown)}
+            >
+              <EyeIcon struck={shown} />
+            </button>
+          </span>
+        </div>
+        {needsCode ? (
+          <TextField label="Code" value={code} onChange={setCode} maxLength={32} autoFocus />
+        ) : null}
+        {message ? (
+          <p className={styles.error} role="alert">
+            {message}
+          </p>
+        ) : null}
+        <Button primary type="submit" disabled={sending}>
+          Sign in
+        </Button>
+      </form>
+    </dialog>
   );
 }
-
-export const MailIcon = () => (
-  <Icon>
-    <rect x="3" y="5" width="18" height="14" rx="1" />
-    <path d="M3.5 6.5 12 13l8.5-6.5" />
-  </Icon>
-);
-
-export const LockIcon = () => (
-  <Icon>
-    <rect x="5" y="11" width="14" height="10" rx="1" />
-    <path d="M8 11V8a4 4 0 0 1 8 0v3M12 15v2" />
-  </Icon>
-);
-
-/** An open eye, or a struck one while the password is shown. */
-export const EyeIcon = ({ struck }: { struck: boolean }) => (
-  <Icon>
-    <path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z" />
-    <circle cx="12" cy="12" r="2.8" />
-    {struck ? <path d="M4 20 20 4" /> : null}
-  </Icon>
-);

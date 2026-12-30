@@ -1,305 +1,146 @@
-.bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--gutter);
-  border-bottom: 1px solid var(--line);
+"use client";
+
+import { type FormEvent, useEffect, useState } from "react";
+import { BUILTIN_WORK_TYPES } from "@/core/library/workTypes";
+import {
+  parseFigures,
+  sameFigures,
+  sameTexts,
+  textsOf,
+  type FigureTexts,
+} from "@/core/productivity/figures";
+import type { ResolvedWorkType } from "@/core/productivity/merge";
+import { Button } from "@/web/ui/Button";
+import { ConfirmButton } from "@/web/ui/ConfirmButton";
+import { TextField } from "@/web/ui/fields";
+import { unitLabel } from "@/web/ui/labels";
+import list from "@/web/ui/list.module.css";
+import type { Save } from "@/web/ui/useSave";
+import { FigureFields } from "./FigureFields";
+
+interface Props {
+  type: ResolvedWorkType;
+  usedBy: number;
+  revision: number;
+  save: Save;
+  /** Told while something is typed and not saved, so the screen can ask before it is left. */
+  onDirty: (dirty: boolean) => void;
+  onRemoved: () => void;
 }
 
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
+/** One work type: its figures (and, for the user's own, its name and note). A change reaches every line that uses it. */
+export function WorkTypePanel({ type, usedBy, revision, save, onDirty, onRemoved }: Props) {
+  const [name, setName] = useState(type.name);
+  const [note, setNote] = useState(type.note);
+  const [texts, setTexts] = useState<FigureTexts>(() => textsOf(type.perWorker));
 
-/* Fixed layout: every column has the width written here and a long name is cut inside its cell,
-   so no text runs into the next column. The table is as wide as its columns and scrolls inside
-   its frame when the screen is narrower. */
-.table,
-.workTypes {
-  table-layout: fixed;
-}
+  const parsed = parseFigures(texts);
+  const changed =
+    !sameFigures(parsed.perWorker, type.perWorker) ||
+    (type.own && (name !== type.name || note !== type.note));
+  const valid = parsed.ok && name.trim() !== "";
+  // by what stands in the boxes, so a figure that does not read yet counts too
+  const dirty =
+    name !== type.name || note !== type.note || !sameTexts(texts, textsOf(type.perWorker));
+  useEffect(() => {
+    onDirty(dirty);
+    return () => onDirty(false);
+  }, [dirty, onDirty]);
 
-/* refCol + descCol + unitCol + typeCol, then one column per worker */
-.table {
-  min-width: calc(840px + var(--workers) * 80px);
-}
+  const patch = (body: object) =>
+    save.save(`/api/productivity/work-types/${type.id}`, "PATCH", { revision, ...body });
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!valid || !changed) return;
+    void patch({
+      perWorker: parsed.perWorker,
+      ...(type.own ? { name, note } : {}),
+    });
+  };
+  const cancel = () => {
+    setName(type.name);
+    setNote(type.note);
+    setTexts(textsOf(type.perWorker));
+    save.clear();
+  };
+  const remove = async () => {
+    const url = `/api/productivity/work-types/${type.id}`;
+    if (await save.save(url, "DELETE", { revision })) onRemoved();
+  };
+  const builtin = BUILTIN_WORK_TYPES.find((t) => t.id === type.id);
 
-/* noCol + typeCol + unitCol + sourceCol + usedCol, then one column per worker */
-.workTypes {
-  min-width: calc(640px + var(--workers) * 80px);
-}
+  return (
+    <div className={list.panel}>
+      <h2 className={list.heading}>Work type</h2>
+      <p className={list.name}>{type.name}</p>
+      <p className={`${list.muted} ${list.note}`}>
+        Unit {unitLabel(type.unit)} · {type.own ? "Your own" : "Built in"} · Used by {usedBy}{" "}
+        {usedBy === 1 ? "line" : "lines"}
+      </p>
+      {type.note && !type.own ? <p className={list.note}>{type.note}</p> : null}
+      <p className={`${list.muted} ${list.note}`}>
+        A change here is used by every line that has this work type.
+      </p>
 
-.noCol {
-  width: 48px;
-}
+      <form className={list.form} onSubmit={submit} noValidate>
+        {type.own ? (
+          <>
+            <TextField
+              label="Name"
+              value={name}
+              onChange={setName}
+              error={save.errors.name}
+              maxLength={120}
+            />
+            <TextField
+              label="Note"
+              value={note}
+              onChange={setNote}
+              error={save.errors.note}
+              maxLength={200}
+              optional
+            />
+          </>
+        ) : null}
+        <FigureFields
+          unit={type.unit}
+          texts={texts}
+          onChange={setTexts}
+          error={save.errors.perWorker}
+        />
+        {save.message ? (
+          <p className={list.failed} role="alert">
+            {save.message}
+          </p>
+        ) : null}
+        <div className={list.actions}>
+          <Button type="button" onClick={cancel} disabled={save.saving || !changed}>
+            Cancel
+          </Button>
+          <Button type="submit" primary disabled={save.saving || !changed || !valid}>
+            Save
+          </Button>
+        </div>
+      </form>
 
-.refCol {
-  width: 56px;
-}
+      {type.own ? (
+        <div className={list.actions}>
+          <ConfirmButton
+            label="Remove work type"
+            question="Remove this work type? Its lines go back to the default."
+            disabled={save.saving}
+            onConfirm={() => void remove()}
+          />
+        </div>
+      ) : null}
 
-.descCol {
-  width: 420px;
-}
-
-.unitCol {
-  width: 64px;
-}
-
-.typeCol {
-  width: 300px;
-}
-
-.tradeCol {
-  width: 80px;
-}
-
-.sourceCol {
-  width: 130px;
-}
-
-.usedCol {
-  width: 96px;
-}
-
-/* a cell that holds a cut name: it must not let the name push into the next column */
-table td.clipCell {
-  overflow: hidden;
-}
-
-/* the long trade names go over two or three lines; `table th` of the list is more specific than a plain class */
-table th.tradeHead {
-  padding: var(--space-1);
-  line-height: 1.2;
-  letter-spacing: 0.04em;
-  vertical-align: middle;
-  white-space: normal;
-}
-
-/* the levels of the work breakdown, as in the Library */
-table.table tbody tr.group td {
-  background: var(--wbs-1);
-  color: var(--wbs-1-text);
-  font-size: var(--type-s);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-
-table.table tbody tr.part td {
-  background: var(--wbs-mid);
-  color: var(--text-strong);
-}
-
-table.table tbody tr.activity td {
-  background: var(--wbs-2);
-  color: var(--text-strong);
-}
-
-.heading {
-  color: var(--text-muted);
-}
-
-/* the second line of a trade head and of a figure: what the number counts */
-.perWorker {
-  display: block;
-  margin-top: 2px;
-  font-size: var(--type-s);
-  letter-spacing: 0;
-  text-transform: none;
-  opacity: 0.8;
-}
-
-.perDay {
-  display: block;
-  margin-top: 1px;
-  color: var(--text-muted);
-  font-family: var(--font-sans, inherit);
-  font-size: var(--type-s);
-  line-height: 1;
-}
-
-/* The first columns stay in place while the trades scroll sideways. Lines: Ref, Description, Unit,
-   Work type (offsets are the widths above: 56, 56+420, 56+420+64). Work types: No., Name, Unit. */
-td.s1,
-td.s2,
-td.s3,
-td.s4,
-td.t0,
-td.t1,
-td.t2 {
-  position: sticky;
-  z-index: 1;
-  /* a cell that stays must cover what scrolls under it; the level rows set their own colour */
-  background-color: var(--panel);
-}
-
-table th.s1,
-table th.s2,
-table th.s3,
-table th.s4,
-table th.t0,
-table th.t1,
-table th.t2 {
-  position: sticky;
-  z-index: 3;
-}
-
-.s1 {
-  left: 0;
-}
-.s2 {
-  left: 56px;
-}
-.s3 {
-  left: 476px;
-}
-.s4 {
-  left: 540px;
-}
-.t0 {
-  left: 0;
-}
-.t1 {
-  left: 48px;
-}
-.t2 {
-  left: 348px;
-}
-
-/* a line under the last fixed column, so the edge of the scrolling part is clear */
-.edge {
-  box-shadow: 1px 0 0 var(--line-strong);
-}
-
-/* the row under the mouse: the tint goes over the panel colour, never see-through */
-table.table tbody tr:not(.group, .part, .activity):hover td.s1,
-table.table tbody tr:not(.group, .part, .activity):hover td.s2,
-table.table tbody tr:not(.group, .part, .activity):hover td.s3,
-table.table tbody tr:not(.group, .part, .activity):hover td.s4,
-table.workTypes tbody tr:hover td.t0,
-table.workTypes tbody tr:hover td.t1,
-table.workTypes tbody tr:hover td.t2 {
-  background: linear-gradient(var(--accent-fill), var(--accent-fill)), var(--panel);
-}
-
-/* a small mark where the user changed a figure or the work type of a line */
-.dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-left: var(--space-1);
-  border-radius: 50%;
-  background: var(--accent);
-  vertical-align: middle;
-}
-
-/* the same mark in front of a cut name: it stays on the name's line and never shrinks */
-.dotBefore {
-  display: inline-block;
-  flex: none;
-  vertical-align: middle;
-  width: 6px;
-  height: 6px;
-  margin-right: var(--space-1);
-  border-radius: 50%;
-  background: var(--accent);
-}
-
-/* the trades of the figure fields: two columns where there is room, one on a phone */
-.figures {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-3);
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.figures > legend {
-  grid-column: 1 / -1;
-  padding: 0;
-  margin-bottom: var(--space-1);
-  font-size: var(--type-m);
-}
-
-.figures > p {
-  grid-column: 1 / -1;
-  margin: 0;
-}
-
-@media (max-width: 480px) {
-  .figures {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.figureList {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.figureList li {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-3);
-  font-size: var(--type-m);
-}
-
-.searchLabel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-/* the shared search field grows in a row; in this column it keeps one line and the full width */
-.searchLabel > input {
-  flex: none;
-  max-width: none;
-}
-
-.suggestions {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-/* a whole row is the button; 44 px high so a thumb can hit it */
-.suggestion {
-  width: 100%;
-  min-height: 44px;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--panel);
-  color: var(--text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.suggestion:hover:not(:disabled),
-.suggestion:focus-visible {
-  border-color: var(--accent);
-  background: var(--accent-fill);
-}
-
-.suggestion:disabled {
-  cursor: default;
-  opacity: 0.6;
-}
-
-/* a unit keeps its own letters inside an upper case button */
-.unitText {
-  text-transform: none;
+      {builtin && type.changed.length > 0 ? (
+        <div className={list.actions}>
+          <Button type="button" disabled={save.saving} onClick={() => void patch({ reset: true })}>
+            Back to built-in figures
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
 }

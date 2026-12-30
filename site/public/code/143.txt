@@ -1,21 +1,23 @@
 import "server-only";
-import { ObjectId } from "mongodb";
-import { getDb, securityEventsOf, type SecurityEventType } from "./db";
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 
-/**
- * One line about a sign in or a change to an account, so that an attack can be seen
- * (npm run security-log). Never a password, a code or an e-mail; MongoDB removes it after 180 days.
- */
-export async function recordEvent(
-  type: SecurityEventType,
-  who: { userId?: string; emailHash?: string; ip?: string | null },
-): Promise<void> {
-  const { ip, ...rest } = who;
-  await securityEventsOf(await getDb()).insertOne({
-    _id: new ObjectId(),
-    at: new Date(),
-    type,
-    ...rest,
-    ...(ip ? { ip } : {}),
-  });
+/** Encrypts a value that must be read back (an authenticator secret), with the server's AUTH_KEY. */
+function key(): Buffer {
+  const bytes = Buffer.from(process.env.AUTH_KEY ?? "", "base64");
+  if (bytes.length !== 32) throw new Error("AUTH_KEY must be 32 bytes in base64");
+  return bytes;
+}
+
+export function seal(text: string): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key(), iv);
+  const data = Buffer.concat([cipher.update(text, "utf8"), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), data]).toString("base64");
+}
+
+export function open(sealed: string): string {
+  const bytes = Buffer.from(sealed, "base64");
+  const decipher = createDecipheriv("aes-256-gcm", key(), bytes.subarray(0, 12));
+  decipher.setAuthTag(bytes.subarray(12, 28));
+  return Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString("utf8");
 }

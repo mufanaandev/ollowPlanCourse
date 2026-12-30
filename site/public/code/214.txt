@@ -1,56 +1,158 @@
-.layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
-  min-height: calc(100vh - 82px);
+"use client";
+
+import type { ReactNode } from "react";
+import { STATUS_LABELS, type ProjectStatus } from "@/core/project";
+import { floorsText, groundPlus } from "@/core/sheet";
+import type { ProjectSummary } from "@/core/project";
+import { Button } from "@/web/ui/Button";
+import { changedAgo, formatDate, formatMoney } from "@/core/format";
+import list from "@/web/ui/list.module.css";
+import { ClipName } from "@/web/ui/ClipName";
+import { localDay, useToday } from "@/web/ui/useToday";
+import styles from "./ProjectRegister.module.css";
+import { EmptyRow } from "@/web/ui/EmptyNote";
+
+const STATUS_TAGS: Record<ProjectStatus, string> = {
+  draft: list.tagMuted!,
+  active: list.tagAccent!,
+  done: list.tag!,
+};
+
+/** "G + 5": the Ground floor and the floors above it; the roof is not counted. The full names are in the tooltip. */
+function Floors({ middle }: { middle: number | null }) {
+  if (middle === null) return <span className={list.muted}>—</span>;
+  return <span title={floorsText(middle)}>{groundPlus(middle)}</span>;
 }
 
-.left {
-  min-width: 0;
-  border-right: 1px solid var(--line);
+interface Props {
+  figures: ReactNode;
+  projects: ProjectSummary[];
+  /** The time the page was made on the server, so "Today" reads the same in the browser. */
+  now: string;
+  onNew: () => void;
+  formOpen: boolean;
+  query: string;
 }
 
-.right {
-  min-width: 0;
-}
+export function ProjectRegister({ figures, projects, now, onNew, formOpen, query }: Props) {
+  // the day a project was made is that of the clock here, which the server does not know
+  const inBrowser = useToday() !== "";
+  const needle = query.trim().toLowerCase();
+  const shown = needle
+    ? projects.filter((p) =>
+        `${p.number} ${p.name} ${p.client} ${p.location}`.toLowerCase().includes(needle),
+      )
+    : projects;
 
-/* the side panel is shut: the register takes the whole width */
-.layout.closed {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.closed > .left {
-  border-right: 0;
-}
-
-@media (max-width: 899px) {
-  .layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .left {
-    border-right: 0;
-  }
-
-  .right {
-    border-top: 1px solid var(--line);
-  }
-}
-
-@media (min-width: 900px) {
-  .layout {
-    grid-template-rows: minmax(0, 1fr);
-    height: 100%;
-    min-height: 0;
-  }
-
-  .left {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-  }
-
-  .right {
-    min-height: 0;
-    overflow-y: auto;
-  }
+  return (
+    <section className={styles.register} aria-labelledby="register-title">
+      <div className={list.head}>
+        {figures}
+        <div className={list.toolbar}>
+          <Button
+            type="button"
+            primary
+            className={formOpen ? list.concealed : undefined}
+            onClick={onNew}
+          >
+            + New project
+          </Button>
+        </div>
+      </div>
+      <h2 id="register-title" className={styles.heading}>
+        Register
+      </h2>
+      <div className={styles.frame}>
+        <table
+          className={`${list.table} ${styles.table} ${shown.length === 0 ? styles.blank : ""}`}
+        >
+          <colgroup>
+            <col className={styles.noCol} />
+            <col />
+            <col />
+            <col />
+            <col className={styles.statusCol} />
+            <col className={styles.floorsCol} />
+            <col className={styles.dateCol} />
+            <col className={styles.dateCol} />
+            <col className={styles.totalCol} />
+            <col className={styles.dateCol} />
+            <col className={styles.changedCol} />
+          </colgroup>
+          <thead>
+            <tr>
+              <th>No.</th>
+              <th>Project</th>
+              <th>Client</th>
+              <th>Location</th>
+              <th>Status</th>
+              <th>Floors</th>
+              <th>Start</th>
+              <th>Finish</th>
+              <th className={list.num}>Total</th>
+              <th>Created</th>
+              <th>Changed</th>
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((p) => (
+              <tr
+                key={p.id}
+                onClick={(e) => {
+                  // the whole row opens the project; a click that ended a text selection does not
+                  if (window.getSelection()?.toString()) return;
+                  // through its link, so unsaved work is asked about like on any other link
+                  if ((e.target as Element).closest("a, button")) return;
+                  e.currentTarget.querySelector("a")?.click();
+                }}
+              >
+                <td className={list.muted}>{p.number}</td>
+                <td className={list.nameCell}>
+                  <ClipName name={p.name} href={`/projects/${p.id}`} />
+                </td>
+                <td className={styles.textCell}>
+                  {p.client === "" ? (
+                    <span className={list.muted}>—</span>
+                  ) : (
+                    <ClipName name={p.client} />
+                  )}
+                </td>
+                <td className={styles.textCell}>
+                  {p.location === "" ? (
+                    <span className={list.muted}>—</span>
+                  ) : (
+                    <ClipName name={p.location} />
+                  )}
+                </td>
+                <td>
+                  <span className={STATUS_TAGS[p.status]}>{STATUS_LABELS[p.status]}</span>
+                </td>
+                <td className={list.mono}>
+                  <Floors middle={p.middleFloors} />
+                </td>
+                <td className={list.mono}>{formatDate(p.startDate)}</td>
+                {p.finishDate === null ? (
+                  <td className={`${list.mono} ${list.muted}`}>—</td>
+                ) : (
+                  <td className={list.mono}>{formatDate(p.finishDate)}</td>
+                )}
+                <td className={list.num}>{p.totalCents === 0 ? "—" : formatMoney(p.totalCents)}</td>
+                <td className={list.mono}>
+                  {inBrowser ? formatDate(localDay(new Date(p.createdAt))) : null}
+                </td>
+                <td className={list.muted}>{changedAgo(p.updatedAt, new Date(now))}</td>
+              </tr>
+            ))}
+            {shown.length === 0 ? (
+              <EmptyRow
+                span={11}
+                title={projects.length === 0 ? "No projects yet" : "No match"}
+                size={projects.length === 0 ? "large" : "small"}
+              />
+            ) : null}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
 }

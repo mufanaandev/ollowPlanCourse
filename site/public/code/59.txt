@@ -1,1 +1,125 @@
-export * from "./budget";
+import { splitCents, type Cents } from "@/core/engine";
+import type { IsoDate } from "@/core/engine/calendar";
+import { periodKey, type Period } from "@/core/manpower";
+
+/** One scheduled activity: what it is budgeted at, on which working days it is done, and its group. */
+export interface BudgetActivity {
+  dates: readonly IsoDate[];
+  cents: Cents;
+  group: string;
+}
+
+export type GroupCents = Record<string, Cents>;
+
+/** The budget that falls on one working day, in total and for each group. */
+export interface BudgetDay {
+  date: IsoDate;
+  total: Cents;
+  perGroup: GroupCents;
+}
+
+/** The budget of an activity spread evenly over its working days; the cents left over go to the first days. */
+export function spreadEvenly(cents: Cents, days: number): Cents[] {
+  return days <= 0 ? [] : splitCents(cents, Array<number>(days).fill(1));
+}
+
+/**
+ * The budget of every working day of `axis`: each activity's budget spread over its own days.
+ * `axis` must hold every day of every activity (the screens build it from the project's first to its
+ * last working day); a day that is not on it is skipped, so the total would fall short.
+ */
+export function budgetByDay(
+  axis: readonly IsoDate[],
+  activities: readonly BudgetActivity[],
+): BudgetDay[] {
+  const index = new Map(axis.map((date, i) => [date, i]));
+  const days: BudgetDay[] = axis.map((date) => ({ date, total: 0, perGroup: {} }));
+  for (const { dates, cents, group } of activities) {
+    const parts = spreadEvenly(cents, dates.length);
+    dates.forEach((date, d) => {
+      const day = days[index.get(date) ?? -1];
+      if (!day || !parts[d]) return;
+      day.total += parts[d];
+      day.perGroup[group] = (day.perGroup[group] ?? 0) + parts[d];
+    });
+  }
+  return days;
+}
+
+/** A stretch of days shown as one column: the budget of all of its working days added up. */
+export interface BudgetPeriod {
+  from: IsoDate;
+  to: IsoDate;
+  /** The working days in it. */
+  days: number;
+  total: Cents;
+  perGroup: GroupCents;
+}
+
+/** The days grouped by day, week (Saturday to Friday) or month, each with its budget added up. */
+export function budgetByPeriod(days: readonly BudgetDay[], period: Period): BudgetPeriod[] {
+  const groups: BudgetPeriod[] = [];
+  let key = "";
+  for (const day of days) {
+    const k = periodKey(day.date, period);
+    let group = groups[groups.length - 1];
+    if (!group || k !== key) {
+      group = { from: day.date, to: day.date, days: 0, total: 0, perGroup: {} };
+      groups.push(group);
+      key = k;
+    }
+    group.to = day.date;
+    group.days += 1;
+    group.total += day.total;
+    for (const [name, cents] of Object.entries(day.perGroup))
+      group.perGroup[name] = (group.perGroup[name] ?? 0) + cents;
+  }
+  return groups;
+}
+
+/** What one activity costs in each period: the same spread, added up over the days of the period. */
+export function activityByPeriod(
+  activity: Pick<BudgetActivity, "dates" | "cents">,
+  periods: readonly BudgetPeriod[],
+): Cents[] {
+  const parts = spreadEvenly(activity.cents, activity.dates.length);
+  return periods.map((p) =>
+    activity.dates.reduce(
+      (sum, date, d) => (date >= p.from && date <= p.to ? sum + (parts[d] ?? 0) : sum),
+      0,
+    ),
+  );
+}
+
+/** The whole project: the budget in total, the busiest period, and the average per working day. */
+export function budgetFigures(
+  days: readonly BudgetDay[],
+  periods: readonly BudgetPeriod[],
+): { total: Cents; peak: BudgetPeriod | null; averagePerDay: Cents } {
+  const total = days.reduce((s, d) => s + d.total, 0);
+  const peak = periods.reduce<BudgetPeriod | null>(
+    (top, p) => (top === null || p.total > top.total ? p : top),
+    null,
+  );
+  return { total, peak, averagePerDay: days.length === 0 ? 0 : Math.round(total / days.length) };
+}
+
+/** The cost of each calendar month ("YYYY-MM") from the first to the last, a month with no work as zero. */
+export function monthlyCosts(
+  months: readonly Pick<BudgetPeriod, "from" | "total">[],
+): Array<{ month: string; costCents: Cents }> {
+  if (months.length === 0) return [];
+  const byMonth = new Map(months.map((m) => [m.from.slice(0, 7), m.total]));
+  const first = months[0]!.from.slice(0, 7);
+  const last = months[months.length - 1]!.from.slice(0, 7);
+  const costs: Array<{ month: string; costCents: Cents }> = [];
+  let [year, month] = first.split("-").map(Number) as [number, number];
+  for (;;) {
+    const key = `${year}-${String(month).padStart(2, "0")}`;
+    costs.push({ month: key, costCents: byMonth.get(key) ?? 0 });
+    if (key >= last) break;
+    if (month === 12) [year, month] = [year + 1, 1];
+    else month += 1;
+  }
+  return costs;
+}

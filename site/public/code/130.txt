@@ -1,183 +1,21 @@
-import "server-only";
-import { z } from "zod";
-import { authorize, AuthError, requireUser, type Permission, type SessionUser } from "./auth";
-import { isAllowedHost } from "./hosts";
-import {
-  ConflictError,
-  InvalidInputError,
-  NameTakenError,
-  NotFoundError,
-  ProjectLimitError,
-  TooManyAttemptsError,
-} from "./errors";
-import { tokenFrom } from "./sessions";
+const LOCAL_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?$/i;
 
-const MAX_BODY_BYTES = 1_000_000;
-/** A whole BOQ: the largest project the floors allow is under 1 MB, typed text can make it more. */
-export const MAX_SHEET_BYTES = 4_000_000;
-
-type Params = Record<string, string>;
-interface Context {
-  params: Promise<Params>;
+/** This computer's own names. */
+export function isLocalHost(host: string | null): boolean {
+  return host !== null && LOCAL_HOST.test(host);
 }
 
-export interface Call {
-  request: Request;
-  user: SessionUser;
-  params: Params;
-}
-
-/** A file the caller asked for: a route returns it, and the wrapper sends it as a download. */
-export class Download {
-  constructor(
-    readonly body: Uint8Array,
-    readonly type: string,
-    /** Letters, digits, spaces and dots only: built by the server, never from user text. */
-    readonly filename: string,
-  ) {}
-}
-
-/** An answer that also sets or clears the session cookie. */
-export class Reply {
-  constructor(
-    readonly body: unknown,
-    readonly cookie: string,
-  ) {}
-}
-
-const HEADERS = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
-
-function json(body: unknown, status = 200): Response {
-  return Response.json(body, { status, headers: HEADERS });
-}
+/** The real names the app is served under once deployed (APP_HOSTS, separated by commas). */
+export const appHosts = (value = process.env.APP_HOSTS): string[] =>
+  (value ?? "")
+    .split(",")
+    .map((name) => name.trim().toLowerCase())
+    .filter(Boolean);
 
 /**
- * Same-origin only: a browser page of another site may not call the API. The browser says where a
- * request comes from (Sec-Fetch-Site, Origin); the Origin must be the host the request was sent to.
+ * The app answers only under this computer's own names and the ones in APP_HOSTS. A site that points
+ * its own domain at this address sends its domain in the Host header, and is refused.
  */
-export function isSameOrigin(request: Request): boolean {
-  const site = request.headers.get("sec-fetch-site");
-  if (site === "cross-site" || site === "same-site") return false;
-  const origin = request.headers.get("origin");
-  if (origin === null) return true;
-  try {
-    const host = request.headers.get("host") ?? new URL(request.url).host;
-    return new URL(origin).host === host;
-  } catch {
-    return false;
-  }
-}
-
-function send(result: unknown): Response {
-  if (result instanceof Download)
-    return new Response(result.body as BodyInit, {
-      headers: {
-        ...HEADERS,
-        "Content-Type": result.type,
-        "Content-Disposition": `attachment; filename="${result.filename.replace(/[^A-Za-z0-9. ]/g, " ")}"`,
-      },
-    });
-  if (result instanceof Reply) {
-    const response = json(result.body);
-    response.headers.set("Set-Cookie", result.cookie);
-    return response;
-  }
-  return json(result);
-}
-
-/** Every error leaves as a short, generic answer. */
-function refuse(error: unknown): Response {
-  if (error instanceof AuthError)
-    return json({ error: error.status === 401 ? "unauthenticated" : "forbidden" }, error.status);
-  if (error instanceof TooManyAttemptsError) return json({ error: "too_many_attempts" }, 429);
-  if (error instanceof NotFoundError) return json({ error: "not_found" }, 404);
-  if (error instanceof ConflictError) return json({ error: "conflict" }, 409);
-  if (error instanceof InvalidInputError)
-    return json(
-      {
-        error: "invalid_request",
-        message: error.message,
-        fields: error.fields,
-        code:
-          error instanceof NameTakenError || error instanceof ProjectLimitError
-            ? error.code
-            : undefined,
-      },
-      400,
-    );
-  console.error("Unhandled error in a route", error instanceof Error ? error.name : "unknown");
-  return json({ error: "server_error" }, 500);
-}
-
-/** Our own names only, and no writing from another site. */
-function checkOrigin(request: Request): void {
-  const host = request.headers.get("host") ?? new URL(request.url).host;
-  if (!isAllowedHost(host)) throw new AuthError(403);
-  if (request.method !== "GET" && !isSameOrigin(request)) throw new AuthError(403);
-}
-
-/**
- * Wraps a route handler. Every route goes through here, so each one checks who calls and what they
- * may do before any work. A test fails when a route is added without it.
- */
-export function protectedRoute(
-  permission: Permission,
-  handler: (call: Call) => Promise<unknown>,
-): (request: Request, context: Context) => Promise<Response> {
-  return async (request, context) => {
-    try {
-      const user = await requireUser(tokenFrom(request));
-      authorize(user, permission);
-      checkOrigin(request);
-      return send(await handler({ request, user, params: await context.params }));
-    } catch (error) {
-      return refuse(error);
-    }
-  };
-}
-
-/** For the login and health routes only: nobody is signed in. The route guard test allows no other. */
-export function publicRoute(
-  handler: (request: Request) => Promise<unknown>,
-): (request: Request) => Promise<Response> {
-  return async (request) => {
-    try {
-      checkOrigin(request);
-      return send(await handler(request));
-    } catch (error) {
-      return refuse(error);
-    }
-  };
-}
-
-/** Reads a JSON body of limited size; the shape is checked by the caller with a schema. */
-export async function readJson(request: Request, max = MAX_BODY_BYTES): Promise<unknown> {
-  if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json"))
-    throw new InvalidInputError("Send JSON");
-  const text = await limitedText(request, max);
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new InvalidInputError("Send valid JSON");
-  }
-}
-
-/** The body as text; reading stops as soon as it passes the limit. */
-async function limitedText(request: Request, max: number): Promise<string> {
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  const reader = request.body?.getReader();
-  for (let part = await reader?.read(); part && !part.done; part = await reader!.read()) {
-    size += part.value.byteLength;
-    if (size > max) throw new InvalidInputError("Too large");
-    chunks.push(part.value);
-  }
-  return Buffer.concat(chunks).toString("utf8");
-}
-
-/** A route parameter must be a plain string id. */
-export function idParam(params: Params): string {
-  const parsed = z.string().max(64).safeParse(params.id);
-  if (!parsed.success) throw new NotFoundError();
-  return parsed.data;
+export function isAllowedHost(host: string | null): boolean {
+  return host !== null && (isLocalHost(host) || appHosts().includes(host.toLowerCase()));
 }

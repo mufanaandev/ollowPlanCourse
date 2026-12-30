@@ -1,27 +1,35 @@
-.page {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-  gap: var(--space-4);
-  min-height: 100vh;
-  padding: var(--gutter);
-  text-align: center;
+import type { ReactNode } from "react";
+import styles from "./EmptyNote.module.css";
+
+interface Props {
+  /** One short line that says what is missing or what to do. */
+  title: string;
+  /** A second line, only when the user needs to be told how to go on. */
+  hint?: string;
+  /** "small" for a result of a search or a filter, "large" for a screen with nothing in it yet. */
+  size?: "large" | "small";
+  /** A button that starts the work, shown under the lines. */
+  children?: ReactNode;
 }
 
-.title {
-  color: var(--accent);
-  font-size: var(--type-xl);
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
+/** What a screen says when there is nothing to show: a clear line in the accent colour, centred. */
+export function EmptyNote({ title, hint, size = "large", children }: Props) {
+  return (
+    <div className={`${styles.note} ${size === "small" ? styles.small : ""}`}>
+      <p className={styles.title}>{title}</p>
+      {hint ? <p className={styles.hint}>{hint}</p> : null}
+      {children}
+    </div>
+  );
 }
 
-.home {
-  padding: var(--space-2) var(--space-4);
-  border-radius: 2px;
-  background: var(--table-head);
-  color: var(--table-head-text);
-  letter-spacing: 0.1em;
-  text-decoration: none;
-  text-transform: uppercase;
+/** The same note as one row of a table, across all its columns. */
+export function EmptyRow({ span, ...note }: Props & { span: number }) {
+  return (
+    <tr>
+      <td colSpan={span} className={styles.cell}>
+        <EmptyNote {...note} />
+      </td>
+    </tr>
+  );
 }

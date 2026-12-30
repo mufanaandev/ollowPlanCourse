@@ -1,6 +1,22 @@
-/* the stand-in for the rows not drawn: nothing to see, whatever the stripes or the hover of the list say */
-table tbody tr.gap.gap td {
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
+"use client";
+
+import { useSyncExternalStore } from "react";
+
+const QUERY = "(max-width: 599px)";
+
+const subscribe = (changed: () => void) => {
+  const media = window.matchMedia(QUERY);
+  media.addEventListener("change", changed);
+  return () => media.removeEventListener("change", changed);
+};
+
+/**
+ * True on a phone, for widths the code itself works with (a style sheet cannot change them). The
+ * server does not know the window, so it draws the computer's layout and the phone's follows.
+ */
+export const usePhone = (): boolean =>
+  useSyncExternalStore(
+    subscribe,
+    () => window.matchMedia(QUERY).matches,
+    () => false,
+  );

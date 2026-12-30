@@ -1,34 +1,44 @@
-// Shared by the account scripts: the database and typed answers.
-import { createInterface } from "node:readline";
-import { Writable } from "node:stream";
-import { MongoClient } from "mongodb";
-
-export async function connect() {
-  const client = new MongoClient(process.env.MONGODB_URI ?? "mongodb://127.0.0.1:27017", {
-    serverSelectionTimeoutMS: 5000,
-  });
-  await client.connect();
-  return { client, db: client.db(process.env.MONGODB_DB ?? "ollowplan") };
-}
-
-/** Asks a question; a hidden answer is not shown while it is typed. */
-export function ask(question, { hidden = false } = {}) {
-  // a password is typed by a person, never piped in
-  if (hidden && !process.stdin.isTTY) throw new Error("Run this in your own terminal window");
-  let muted = false;
-  const output = new Writable({
-    write(chunk, encoding, done) {
-      if (!muted) process.stdout.write(chunk, encoding);
-      done();
-    },
-  });
-  const reader = createInterface({ input: process.stdin, output, terminal: true });
-  return new Promise((resolve) => {
-    reader.question(question, (answer) => {
-      reader.close();
-      if (hidden) process.stdout.write("\n");
-      resolve(answer);
-    });
-    muted = hidden;
-  });
+{
+  "name": "ollowplan",
+  "version": "1.0.7",
+  "private": true,
+  "license": "SEE LICENSE IN LICENSE",
+  "scripts": {
+    "dev": "next dev --hostname 127.0.0.1",
+    "build": "next build",
+    "start": "next start --hostname 127.0.0.1",
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "create-admin": "node --env-file-if-exists=.env.local --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/create-admin.mjs",
+    "claim-local-data": "node --env-file-if-exists=.env.local --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/claim-local-data.mjs",
+    "backup": "node --env-file-if-exists=.env.local --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/backup.mjs",
+    "restore": "node --env-file-if-exists=.env.local --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/restore.mjs",
+    "security-log": "node --env-file-if-exists=.env.local --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/security-log.mjs",
+    "format": "prettier --write src \"*.{ts,mjs,json}\" README.md",
+    "check": "npm run typecheck && npm run lint && npm test"
+  },
+  "dependencies": {
+    "mongodb": "^7.10.0",
+    "next": "16.5.2",
+    "pdfkit": "^0.21.0",
+    "qrcode-generator": "^2.0.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "server-only": "^0.0.1",
+    "write-excel-file": "^4.1.21",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/pdfkit": "^0.17.7",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^10",
+    "eslint-config-next": "16.5.2",
+    "fflate": "^0.8.4",
+    "prettier": "^3.10.3",
+    "typescript": "^5",
+    "vitest": "^5.1.2"
+  }
 }

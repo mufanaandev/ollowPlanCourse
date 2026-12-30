@@ -3,12 +3,12 @@ import { connection } from "next/server";
 import { requirePageUser } from "@/server/page-auth";
 import { NotFoundError } from "@/server/errors";
 import { getProject } from "@/server/projects";
-import { EarnedScreen } from "@/web/screens/earned/EarnedScreen";
+import { CashFlowScreen } from "@/web/screens/cashflow/CashFlowScreen";
 
-export default async function EarnedPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function CashFlowPage({ params }: { params: Promise<{ id: string }> }) {
   await connection(); // the project changes per request: never prerender it
   const { id } = await params;
-  const user = await requirePageUser(`/projects/${id}/earned`);
+  const user = await requirePageUser(`/projects/${id}/cashflow`);
   const project = await getProject(user.id, id).catch((error) => {
     if (error instanceof NotFoundError) notFound();
     throw error;
@@ -16,7 +16,7 @@ export default async function EarnedPage({ params }: { params: Promise<{ id: str
 
   // a saved change brings a new revision: the screen starts again from what the server holds
   return (
-    <EarnedScreen
+    <CashFlowScreen
       key={project.revision}
       saved={{
         id: project.id,
@@ -24,7 +24,7 @@ export default async function EarnedPage({ params }: { params: Promise<{ id: str
         revision: project.revision,
         sheet: project.sheet,
         schedule: project.schedule,
-        progress: project.progress,
+        payment: project.payment,
         settings: project.settings,
       }}
     />

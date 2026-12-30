@@ -1,62 +1,21 @@
-import type { WorkerId } from "@/core/library/workers";
-import { DEFAULT_STAGES, type Stages } from "./crew";
-import { MAX_DURATION, type ProjectSchedule } from "./types";
+import { wouldLoop } from "./calc";
+import type { Link, LinkType } from "./types";
 
-/**
- * The days an activity takes with `workers` people in every trade. The stages work one after the
- * other, each as long as its slowest trade, and the trades with no stage work beside them, so it
- * is the longer of the two. Man Days over workers is rounded up (a clean 4 never becomes 5). An
- * activity with no Man Days has no recommendation.
- */
-export function suggestedDuration(
-  tradeDays: Partial<Record<WorkerId, number>>,
-  workers: number,
-  stages: Stages = DEFAULT_STAGES,
-): number | null {
-  if (workers < 1) return null;
-  const stageDays = new Map<number, number>();
-  let whole = 0;
-  for (const [trade, days] of Object.entries(tradeDays) as [WorkerId, number][]) {
-    if (!(days > 0)) continue;
-    const needed = Math.max(1, Math.ceil(days / workers - 1e-9));
-    const stage = stages[trade] ?? 0;
-    if (stage === 0) whole = Math.max(whole, needed);
-    else stageDays.set(stage, Math.max(stageDays.get(stage) ?? 0, needed));
-  }
-  const total = Math.max(
-    whole,
-    [...stageDays.values()].reduce((a, b) => a + b, 0),
-  );
-  return total === 0 ? null : Math.min(MAX_DURATION, total);
-}
-/** Who filled the duration of an activity: the system, the user, a user who emptied the system's, or nobody. */
-export type DurationKind = "system" | "user" | "emptied" | "none";
+/** An end of an activity's bar. */
+export type End = "start" | "finish";
 
-export function durationKind(
-  schedule: Pick<ProjectSchedule, "durations" | "recommended">,
-  id: string,
-): DurationKind {
-  const typed = schedule.durations[id];
-  const advice = schedule.recommended[id];
-  if (typed === undefined) return advice === undefined ? "none" : "emptied";
-  return typed === advice ? "system" : "user";
+/** The kind of link made by joining an end of the predecessor to an end of the successor. */
+export function linkTypeOf(from: End, to: End): LinkType {
+  if (from === "finish") return to === "start" ? "FS" : "FF";
+  return to === "start" ? "SS" : "SF";
 }
 
 /**
- * Puts the recommendations into the schedule. An activity the user has not touched (empty, or still
- * the system's own number) gets the new recommendation; one the user typed or emptied keeps its
- * state, only the number shown as a hint is brought up to date.
+ * The links with a new one added. A link between the same two activities in the same direction is
+ * replaced (a pair has one link). Null when the link would close a loop or ties an activity to itself.
  */
-export function recommend(
-  schedule: ProjectSchedule,
-  suggestions: ReadonlyMap<string, number>,
-): ProjectSchedule {
-  const durations = { ...schedule.durations };
-  const recommended = { ...schedule.recommended };
-  for (const [id, days] of suggestions) {
-    const kind = durationKind(schedule, id);
-    if (kind === "none" || kind === "system") durations[id] = days;
-    recommended[id] = days;
-  }
-  return { ...schedule, durations, recommended };
+export function addLink(links: readonly Link[], link: Link): Link[] | null {
+  if (link.from === link.to || wouldLoop(links, link.from, link.to)) return null;
+  const same = (l: Link) => l.from === link.from && l.to === link.to;
+  return links.some(same) ? links.map((l) => (same(l) ? link : l)) : [...links, link];
 }

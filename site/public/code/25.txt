@@ -1,6 +1,10 @@
-import { protectedRoute, readJson } from "@/server/http";
-import { createWorkType } from "@/server/productivity";
+import { idParam, protectedRoute, readJson } from "@/server/http";
+import { deleteWorkType, updateWorkType } from "@/server/productivity";
 
-export const POST = protectedRoute("productivity:write", async ({ request, user }) =>
-  createWorkType(user.id, await readJson(request)),
+export const PATCH = protectedRoute("productivity:write", async ({ request, user, params }) =>
+  updateWorkType(user.id, idParam(params), await readJson(request)),
+);
+
+export const DELETE = protectedRoute("productivity:write", async ({ request, user, params }) =>
+  deleteWorkType(user.id, idParam(params), await readJson(request)),
 );

@@ -1,10 +1,8 @@
-import { deviceName } from "@/core/account/device";
-import { protectedRoute, readJson, Reply } from "@/server/http";
-import { sessionCookie } from "@/server/sessions";
-import { confirmTwoFactor } from "@/server/two-factor";
+import { protectedRoute, Reply } from "@/server/http";
+import { clearedCookie, endSession, tokenFrom } from "@/server/sessions";
 
-export const POST = protectedRoute("account:self", async ({ request, user }) => {
-  const device = deviceName(request.headers.get("user-agent"));
-  const { recovery, token } = await confirmTwoFactor(user.id, await readJson(request), device);
-  return new Reply({ recovery }, sessionCookie(token));
+export const POST = protectedRoute("account:self", async ({ request }) => {
+  const token = tokenFrom(request);
+  if (token) await endSession(token);
+  return new Reply({ ok: true }, clearedCookie());
 });

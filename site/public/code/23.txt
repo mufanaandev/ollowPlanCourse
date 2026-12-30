@@ -1,6 +1,6 @@
-import { protectedRoute, readJson } from "@/server/http";
-import { setLineWorkType } from "@/server/productivity";
+import { MAX_SHEET_BYTES, protectedRoute, readJson } from "@/server/http";
+import { saveLibrary } from "@/server/library";
 
-export const PATCH = protectedRoute("productivity:write", async ({ request, user }) =>
-  setLineWorkType(user.id, await readJson(request)),
+export const PATCH = protectedRoute("library:write", async ({ request, user }) =>
+  saveLibrary(user.id, await readJson(request, MAX_SHEET_BYTES)),
 );

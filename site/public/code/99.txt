@@ -1,77 +1,83 @@
-import { formatAmount, formatNumber } from "@/core/format";
-import { sortWorkers, type WorkerId } from "@/core/library/workers";
-import { linesWithoutFigure, sheetDays, type Days } from "@/core/resources";
-import { activitiesOf, linesInSheet } from "@/core/sheet";
-import { REPORT_INFO, type Cell, type ReportData, type ReportInput, type ReportRow } from "./types";
+import { createCalendar, workingDaysBetween, type IsoDate } from "@/core/engine/calendar";
+import type { Cents } from "@/core/engine";
+import { periodKey, type Period } from "@/core/manpower";
+import { calculate } from "@/core/schedule";
+import { activitiesOf, activityAmount, type Sheet } from "@/core/sheet";
+import type { Plan, ReportInput } from "./types";
 
-/** Resource loading: the Man Days of every group, part and activity, and of each trade in them. */
-export function resourcesReport(input: ReportInput): ReportData {
-  const { sheet } = input;
-  const days = sheetDays(sheet, input.productivity);
-  const nameOf = new Map(input.workers.map((w) => [w.id, w.name]));
-  const name = (id: WorkerId) => nameOf.get(id) ?? id;
-  const trades = sortWorkers(Object.keys(days.total.trades));
-  const cells = (label: string, d: Days | undefined, code = ""): Cell[] => [
-    code,
-    label,
-    d?.total ?? 0,
-    ...trades.map((t) => d?.trades[t] ?? null),
-  ];
+export function planOf(input: ReportInput): Plan {
+  const { settings, schedule } = input;
+  const calendar = createCalendar({
+    workingWeekdays: settings.workingWeekdays,
+    holidays: (settings.holidays ?? []).map((h) => h.date),
+  });
+  const calculated = calculate(calendar, settings.startDate, schedule.durations, schedule.links);
+  const axis =
+    calculated.start && calculated.finish
+      ? workingDaysBetween(calendar, calculated.start, calculated.finish)
+      : [];
+  return { calendar, calculated, axis };
+}
 
-  const rows: ReportRow[] = [];
-  for (const group of sheet.groups) {
-    rows.push({ style: "group", cells: cells(group.name, days.groups.get(group.id)) });
-    for (const part of group.parts) {
-      if (part.name !== null)
-        rows.push({ style: "part", cells: cells(part.name, days.parts.get(part.id)) });
-      for (const activity of part.activities)
-        rows.push({
-          style: "activity",
-          cells: cells(activity.name, days.activities.get(activity.id), String(activity.code)),
+/** A priced activity that has a place in the Schedule. */
+export interface ScheduledCost {
+  id: string;
+  code: number;
+  name: string;
+  cents: Cents;
+  group: string;
+  dates: IsoDate[];
+}
+
+/** The priced activities that are scheduled, in the order of the sheet; the others are counted, as the pages do. */
+export function scheduledCosts(
+  sheet: Sheet,
+  plan: Plan,
+): { items: ScheduledCost[]; skipped: number; leftOut: Cents } {
+  const items: ScheduledCost[] = [];
+  let skipped = 0;
+  let leftOut = 0;
+  const uses = new Map<string, number>();
+  for (const activity of activitiesOf(sheet))
+    uses.set(activity.name, (uses.get(activity.name) ?? 0) + 1);
+  for (const group of sheet.groups)
+    for (const part of group.parts)
+      for (const activity of part.activities) {
+        const cents = activityAmount(activity);
+        if (cents <= 0) continue;
+        const placed = plan.calculated.placed.get(activity.id);
+        if (!placed) {
+          skipped += 1;
+          leftOut += cents;
+          continue;
+        }
+        items.push({
+          id: activity.id,
+          code: activity.code,
+          // the same name on several floors: the part says which one
+          name:
+            uses.get(activity.name)! > 1
+              ? `${activity.name}, ${part.name ?? group.name}`
+              : activity.name,
+          cents,
+          group: group.id,
+          dates: workingDaysBetween(plan.calendar, placed.start, placed.finish),
         });
-    }
-  }
-  rows.push({ style: "total", cells: cells("Total", days.total) });
+      }
+  return { items, skipped, leftOut };
+}
 
-  const heaviest = trades.reduce<WorkerId | null>(
-    (top, t) =>
-      top === null || (days.total.trades[t] ?? 0) > (days.total.trades[top] ?? 0) ? t : top,
-    null,
-  );
-  return {
-    kind: "resources",
-    title: REPORT_INFO.resources.title,
-    landscape: REPORT_INFO.resources.landscape,
-    statusDate: null,
-    figures: [
-      { label: "Activities", value: String(activitiesOf(sheet).length) },
-      { label: "Lines", value: formatNumber(linesInSheet(sheet), 0) },
-      {
-        label: "No productivity",
-        value: formatNumber(linesWithoutFigure(sheet, input.productivity).length, 0),
-      },
-      { label: "Total Man Days", value: formatAmount(days.total.total) },
-      { label: "Trades", value: String(trades.length) },
-      { label: "Heaviest trade", value: heaviest === null ? "" : name(heaviest) },
-    ],
-    chart: {
-      kind: "bars",
-      labels: trades.map(name),
-      series: [{ name: "Man Days", values: trades.map((t) => days.total.trades[t] ?? 0) }],
-      stacked: false,
-      unit: "days",
-    },
-    notes: [],
-    chartOnly: true,
-    table: {
-      fixed: 2,
-      columns: [
-        { label: "Activity ID", kind: "text", weight: 8 },
-        { label: "Description", kind: "text", weight: 30 },
-        { label: "Man Days", kind: "number", weight: 10 },
-        ...trades.map((t) => ({ label: name(t), kind: "number" as const, weight: 9 })),
-      ],
-      rows,
-    },
-  };
+/** What a report says about work it could not place, in the words of the pages. */
+export const leftOutNotes = (skipped: number): string[] =>
+  skipped === 0
+    ? []
+    : [
+        `${skipped} ${skipped === 1 ? "activity has" : "activities have"} no Duration and ${skipped === 1 ? "is" : "are"} not counted.`,
+      ];
+
+/** Weeks while they are few enough to be columns of a page, months after that. */
+export const MOST_WEEK_COLUMNS = 16;
+export function periodOf(axis: readonly IsoDate[]): Period {
+  const weeks = new Set(axis.map((date) => periodKey(date, "week"))).size;
+  return weeks <= MOST_WEEK_COLUMNS ? "week" : "month";
 }
