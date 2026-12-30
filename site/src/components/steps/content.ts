@@ -286,7 +286,8 @@ export const runSteps: Step[] = [
     id: "step-see-schedule",
     title: "See the man days and the schedule",
     text: [
-      "In your project open Resource Loading, then Schedule.",
+      "In your project open Resource Loading. Type a Prod./Unit on a few lines and Save.",
+      "Prod./Unit is how much one worker does in a day. Then open Schedule.",
       "Give one activity a Duration of 2 days and Save.",
       "You should see Total Man Days in Resource Loading, and a Start and Finish for that activity in Schedule.",
       "If you do not see it: check that no file is left to fill, then press Ctrl+C in the terminal, run npm run dev again and refresh the page.",
