@@ -21,6 +21,8 @@ Eleven videos, one for each number in the Steps panel and in the status line und
 ## 1. How It Works
 At the end: the student knows where planning came from and how Ollow Plan does the whole work. Said with the "How it works" pop up of the site.
 
+The recorded video 1 is a short introduction: the reports the app makes, the history, the app, then code building it. The three parts below are those of the pop up.
+
 1. History: paper, Gantt chart and critical path, computers, what is still hard.
 2. Workflow: from Settings to Reports.
 3. Your turn: what the student will do.
