@@ -13,21 +13,30 @@
   font-weight: 500;
 }
 
-/* The whole window. */
+/* Large, with the page still showing around it. */
 .intro {
-  width: 100%;
-  height: 100%;
-  max-width: none;
-  max-height: none;
-  padding: 0;
+  width: calc(100vw - 80px);
+  height: calc(100vh - 40px);
+  max-width: 1700px;
+  max-height: 1000px;
+  margin: auto;
+  padding: 18px 28px;
   border: 0;
-  background: #000;
+  border-radius: 14px;
+  color: var(--ink);
+  background: var(--paper) url("/network.svg") center / 1440px;
+  box-shadow: 0 30px 80px rgb(0 0 0 / 35%);
 }
 
-.intro video {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
+.intro[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 12px;
+}
+
+.intro::backdrop {
+  background: rgb(19 17 24 / 45%);
+  backdrop-filter: blur(3px);
 }
 
 /* The page behind stays where it is. */
@@ -35,14 +44,29 @@ html:has(.intro[open]) {
   overflow: hidden;
 }
 
-.intro button {
-  position: absolute;
-  right: 24px;
-  bottom: 24px;
-  padding: 8px 20px;
-  border: 0;
-  border-radius: 8px;
-  background: var(--paper);
+.introTop {
+  display: flex;
+  justify-content: space-between;
   color: var(--blue);
-  box-shadow: 0 4px 16px rgb(0 0 0 / 30%);
+}
+
+.introTop button {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.introPicture {
+  position: relative;
+}
+
+/* Fits the room there is, whatever the height of the window. */
+.introPicture img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 10px 26px rgb(44 124 255 / 20%));
 }

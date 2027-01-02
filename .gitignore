@@ -5,6 +5,3 @@ node_modules/
 !.env.example
 next-env.d.ts
 *.tsbuildinfo
-
-# video 1: too large for git
-site/public/video/
