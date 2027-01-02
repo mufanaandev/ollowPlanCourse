@@ -6,7 +6,7 @@ import { Practice } from "@/components/steps/Practice";
 import { problemsFor } from "./problems";
 import "./trouble.css";
 
-export type HelpLink = { label: string; problem: "code" | "node" | "mongo-stopped" | "mongo-missing" };
+export type HelpLink = { label: string; problem: "code" | "node" | "mongo-stopped" | "mongo-missing" | "mac-tools" };
 
 /** A small button in a step that shows one troubleshooting entry there. */
 export function Help({ label, problem }: HelpLink) {

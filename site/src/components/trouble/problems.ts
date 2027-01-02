@@ -17,13 +17,15 @@ export type Problem = {
   commands?: Command[];
   /** A drawn practice of the fix. */
   walkthrough?: Installer;
+  /** Only a Mac has this problem. */
+  macOnly?: boolean;
   /** What is different on a Mac. `null`: a Mac does not have this problem. */
   mac?: Partial<Pick<Problem, "title" | "text" | "commands" | "walkthrough">> | null;
 };
 
 /** The entries of one system. */
 export function problemsFor(mac: boolean): Problem[] {
-  if (!mac) return problems;
+  if (!mac) return problems.filter((problem) => !problem.macOnly);
   return problems.flatMap((problem) => (problem.mac === null ? [] : [{ ...problem, ...problem.mac }]));
 }
 
@@ -100,6 +102,17 @@ export const problems: Problem[] = [
       text: "Use the address the terminal shows. To free the port, find the number in the PID column and put it in place of 1234.",
       commands: [{ command: "lsof -i :3000" }, { command: "kill 1234" }],
     },
+  },
+  {
+    id: "mac-tools",
+    macOnly: true,
+    title: "“Your Command Line Tools are below the minimum supported version”",
+    text: "Apple's tools on this Mac are old. Install the updates in System Settings, General, Software Update. If none is shown, run the first two lines: the first removes the old tools, the second installs them again (press Install and wait). Then install MongoDB again.",
+    commands: [
+      { label: "1. Remove the old tools: it asks for your Mac password", command: "sudo rm -rf /Library/Developer/CommandLineTools" },
+      { label: "2. Install them again", command: "xcode-select --install" },
+      { label: "3. Install MongoDB again", command: "brew install mongodb-community@8.0" },
+    ],
   },
   {
     id: "mongo-missing",
