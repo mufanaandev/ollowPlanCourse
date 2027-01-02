@@ -4,7 +4,7 @@ Eleven videos, one for each number in the Steps panel and in the status line und
 
 | Video | Name | Parts |
 |---|---|---|
-| 1 | How It Works | 3 |
+| 1 | How It Works | 1 |
 | 2 | Start Here | 4 |
 | 3 | Set Up Your Computer | 3 |
 | 4 | Make The Project | 5 |
@@ -19,13 +19,9 @@ Eleven videos, one for each number in the Steps panel and in the status line und
 "Fill" means: open each framed file on the site, copy, paste it into the same file and save.
 
 ## 1. How It Works
-At the end: the student knows where planning came from and how Ollow Plan does the whole work. Said with the "How it works" pop up of the site.
+At the end: the student knows where planning came from and how Ollow Plan does the whole work. Nothing is spoken over it.
 
-The recorded video 1 is a short introduction: the reports the app makes, the history, the app, then code building it. The three parts below are those of the pop up.
-
-1. History: paper, Gantt chart and critical path, computers, what is still hard.
-2. Workflow: from Settings to Reports.
-3. Your turn: what the student will do.
+The "How it works" pop up of the site is this video, over the whole window: a short introduction (the reports the app makes, the history, the app, then code building it).
 
 ## 2. Start Here
 At the end: the student has this course running on their own computer.
