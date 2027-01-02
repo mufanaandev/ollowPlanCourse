@@ -7,7 +7,7 @@ import { saveList, useStoredList } from "@/components/tree/useStoredFlag";
 import data from "@/data/files.json";
 import { StatusLine } from "./StatusLine";
 import { StepCounter } from "./StepCounter";
-import { useGuidePlace } from "./useGuidePlace";
+import { isFirstVisit, useGuidePlace } from "./useGuidePlace";
 import { videos, type GuideStep } from "./videos";
 import "./guide.css";
 
@@ -71,7 +71,8 @@ export function Guide() {
     if (!open) return;
     const elements = findTargets(steps[at].target);
     elements.forEach((element) => element.classList.add("guided"));
-    if (moves > 0) showInMiddle(elements);
+    // A first visit also starts at what the open step talks about, not at the top.
+    if (moves > 0 || isFirstVisit()) showInMiddle(elements);
     return () => elements.forEach((element) => element.classList.remove("guided"));
   }, [at, open, moves]);
 

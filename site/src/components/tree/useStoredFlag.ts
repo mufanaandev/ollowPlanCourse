@@ -17,6 +17,9 @@ export function saveList(list: List, paths: Iterable<string>) {
 /** A yes/no per path, kept in the browser so that a refresh does not lose the student's progress. */
 type List = "done" | "minimized" | "steps";
 
+// The steps behind a student who has the course open: ticked until they say otherwise.
+const start: Partial<Record<List, string[]>> = { steps: ["how-open", "start-download", "start-node", "start-run"] };
+
 const listeners = new Set<() => void>();
 const cache = new Map<List, Set<string>>();
 
@@ -24,7 +27,8 @@ function read(list: List): Set<string> {
   let paths = cache.get(list);
   if (!paths) {
     try {
-      paths = new Set(JSON.parse(localStorage.getItem(`ollow-course:${list}`) ?? "[]"));
+      const saved = localStorage.getItem(`ollow-course:${list}`);
+      paths = new Set(saved ? JSON.parse(saved) : start[list]);
     } catch {
       paths = new Set();
     }
